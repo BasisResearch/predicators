@@ -4,7 +4,7 @@ on: [push]
 
 jobs:
   unit-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -42,7 +42,7 @@ jobs:
         include-hidden-files: true
 
   coverage:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: unit-tests
     steps:
     - uses: actions/checkout@v4
@@ -68,7 +68,7 @@ jobs:
         coverage report --show-missing --skip-covered
 
   static-type-checking:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         python-version: ["3.10.14"]
@@ -96,7 +96,7 @@ jobs:
       run: |
         mypy . --config-file mypy.ini
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         python-version: ["3.10.14"]
@@ -126,7 +126,7 @@ jobs:
       env:
         PYTHONHASHSEED: 0
   yapf:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         python-version: ["3.10.14"]
@@ -148,7 +148,7 @@ jobs:
       env:
         PYTHONHASHSEED: 0
   isort:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         python-version: ["3.10.14"]
@@ -167,7 +167,7 @@ jobs:
       env:
         PYTHONHASHSEED: 0
   docformatter:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         python-version: ["3.10.14"]
