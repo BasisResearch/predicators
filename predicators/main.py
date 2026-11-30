@@ -77,8 +77,8 @@ def main() -> None:
     # Setup logging and directories. A continual run that resumes
     # (--auto_resume) logs into the run directory it continues.
     utils.configure_logging(run_subdir=resumable_run_subdir())
-    os.makedirs(CFG.results_dir, exist_ok=True)
-    os.makedirs(CFG.eval_trajectories_dir, exist_ok=True)
+    utils.makedirs_with_retry(CFG.results_dir)
+    utils.makedirs_with_retry(CFG.eval_trajectories_dir)
 
     # Log initial info
     utils.log_initial_info(str_args)

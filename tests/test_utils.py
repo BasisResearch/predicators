@@ -1,8 +1,10 @@
 """Test cases for utils."""
 import abc
+import errno
+import logging
 import os
 import time
-from typing import Iterator, Optional, Tuple
+from typing import Any, Callable, Iterator, List, Optional, Tuple
 from typing import Type as TypingType
 
 import imageio
@@ -3905,3 +3907,108 @@ def test_get_registered_subclass(monkeypatch):
     monkeypatch.setattr(utils, "get_all_subclasses",
                         lambda _: [_Instrumented, _Named])
     assert utils.get_registered_subclass(_Base, "named") is _Named
+
+
+def _makedirs_losing_race(num_losses: int,
+                          losses: List[str]) -> Callable[..., None]:
+    """An ``os.makedirs`` whose first ``num_losses`` calls fail as a mkdir can
+    when another process makes the same folders at the same moment on a network
+    filesystem.
+
+    ``losses`` collects the paths of the failed calls.
+    """
+    real_makedirs = os.makedirs
+
+    def _makedirs(name: str,
+                  mode: int = 0o777,
+                  exist_ok: bool = False) -> None:
+        if len(losses) < num_losses:
+            losses.append(name)
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT),
+                                    name)
+        real_makedirs(name, mode=mode, exist_ok=exist_ok)
+
+    return _makedirs
+
+
+def test_makedirs_with_retry(tmp_path: Any,
+                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """Processes that start together create the same folders, and a mkdir can
+    fail with ENOENT for a folder that another process has just made.
+
+    A retry gets past that; an error that stays is raised.
+    """
+    pauses: List[float] = []
+    monkeypatch.setattr(utils.time, "sleep", pauses.append)
+    # One lost race, then the folder gets made.
+    losses: List[str] = []
+    monkeypatch.setattr(os, "makedirs", _makedirs_losing_race(1, losses))
+    path = os.path.join(str(tmp_path), "approach", "experiment", "seed0")
+    utils.makedirs_with_retry(path)
+    assert os.path.isdir(path)
+    assert losses == [path]
+    assert pauses == pytest.approx([0.1])
+    # A folder that exists is no error, and takes one attempt.
+    utils.makedirs_with_retry(path)
+    assert len(pauses) == 1
+    # An error that stays is raised after the last attempt, with no pause
+    # after it. The pause doubles between attempts.
+    losses.clear()
+    pauses.clear()
+    monkeypatch.setattr(os, "makedirs", _makedirs_losing_race(100, losses))
+    missing = os.path.join(str(tmp_path), "never", "made")
+    with pytest.raises(FileNotFoundError) as e:
+        utils.makedirs_with_retry(missing, num_attempts=3)
+    assert e.value.filename == missing
+    assert losses == [missing, missing, missing]
+    assert pauses == pytest.approx([0.1, 0.2])
+    assert not os.path.exists(os.path.dirname(missing))
+    # Other errors are not retried.
+    calls: List[str] = []
+    pauses.clear()
+
+    def _denied(name: str, mode: int = 0o777, exist_ok: bool = False) -> None:
+        del mode, exist_ok  # unused
+        calls.append(name)
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), name)
+
+    monkeypatch.setattr(os, "makedirs", _denied)
+    with pytest.raises(PermissionError):
+        utils.makedirs_with_retry(missing)
+    assert calls == [missing]
+    assert not pauses
+
+
+def test_configure_logging_parent_folder_race(
+        tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A launch whose log folder creation loses the folder race once still
+    starts and writes its log files (a Slurm array lost 3 of 10 tasks to this
+    at start-up)."""
+    root = os.path.join(str(tmp_path), "logs") + os.sep
+    utils.reset_config({
+        "approach": "oracle",
+        "experiment_id": "race",
+        "log_file": root,
+    })
+    monkeypatch.setattr(utils.time, "sleep", lambda _: None)
+    losses: List[str] = []
+    monkeypatch.setattr(os, "makedirs", _makedirs_losing_race(1, losses))
+    root_logger = logging.getLogger()
+    handlers_before = root_logger.handlers[:]
+    level_before = root_logger.level
+    try:
+        utils.configure_logging()
+        run_dir = os.path.join(root, CFG.run_subdir)
+        assert CFG.log_file == run_dir
+        assert losses == [run_dir]
+        logging.info("started")
+        for name in ("info.log", "debug.log"):
+            with open(os.path.join(run_dir, name), encoding="utf-8") as f:
+                assert "started" in f.read()
+    finally:
+        for handler in root_logger.handlers[:]:
+            root_logger.removeHandler(handler)
+            handler.close()
+        for handler in handlers_before:
+            root_logger.addHandler(handler)
+        root_logger.setLevel(level_before)
