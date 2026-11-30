@@ -4674,7 +4674,7 @@ def video_run_dir() -> str:
     calls it.
     """
     outdir = os.path.join(CFG.video_dir, CFG.run_subdir)
-    os.makedirs(outdir, exist_ok=True)
+    makedirs_with_retry(outdir)
     _prune_old_video_runs(outdir)
     return outdir
 
@@ -5567,6 +5567,35 @@ def new_run_subdir(root: str = "") -> str:
         now += datetime.timedelta(seconds=1)
 
 
+def makedirs_with_retry(path: str,
+                        num_attempts: int = 8,
+                        first_pause: float = 0.1) -> None:
+    """``os.makedirs(path, exist_ok=True)`` that survives a start-up race.
+
+    Processes that start together (the tasks of a Slurm array) create
+    the same folders at the same moment. On a network filesystem a mkdir
+    can then fail with ENOENT, for a folder or a parent that another
+    process is making or has just made, and ``exist_ok`` covers only
+    EEXIST. The folder shows up a moment later, so a FileNotFoundError
+    gets ``num_attempts`` tries, with a pause that doubles from
+    ``first_pause`` seconds (about 13 seconds in total by default). The
+    last one is raised: a path that stays missing is a real error.
+    """
+    assert num_attempts >= 1
+    for attempt in range(num_attempts):
+        try:
+            os.makedirs(path, exist_ok=True)
+            return
+        except FileNotFoundError as e:
+            if attempt == num_attempts - 1:
+                raise
+            pause = first_pause * 2**attempt
+            logging.warning(
+                "Creating %s failed (%s), attempt %d of %d; next attempt "
+                "in %.1f s.", path, e, attempt + 1, num_attempts, pause)
+            time.sleep(pause)
+
+
 def configure_logging(run_subdir: Optional[str] = None) -> None:
     """Configure logging with colored output.
 
@@ -5599,7 +5628,7 @@ def configure_logging(run_subdir: Optional[str] = None) -> None:
         if not run_subdir:
             CFG.run_subdir = new_run_subdir(CFG.log_file)
         CFG.log_file += CFG.run_subdir
-        os.makedirs(CFG.log_file, exist_ok=True)
+        makedirs_with_retry(CFG.log_file)
         mode = "a" if run_subdir else "w"
 
         # Handler for DEBUG level messages

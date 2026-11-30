@@ -130,7 +130,7 @@ def run_dir() -> str:
     """This run's directory, created."""
     path = os.path.normpath(
         os.path.join(CFG.continual_runs_dir, ensure_run_subdir()))
-    os.makedirs(path, exist_ok=True)
+    utils.makedirs_with_retry(path)
     return path
 
 
