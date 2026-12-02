@@ -18,6 +18,7 @@ import pytest
 
 from predicators import utils
 from predicators.agent_sdk import play_prompts
+from predicators.agent_sdk.arms import EMPIRIC, NO_HARNESS_FITTING
 from predicators.agent_sdk.belief_probe import BeliefProbe, \
     DeclaredValuesProbe, build_probe_namespace
 from predicators.agent_sdk.local_sandbox import _LOCAL_SANDBOX_SYSTEM_PROMPT
@@ -139,30 +140,26 @@ def test_the_check_finds_fit_wording() -> None:
 
 
 def test_config_is_from_assets_without_a_harness_fit() -> None:
-    """Parked, five settings and five seeds, the new class, and EMPIRIC from
-    assets' flags less the switches that act on a harness fit."""
-    assert all(run.approach != NAME for run in _benchmark_runs())
+    """Five settings and five seeds, the new class, and EMPIRIC from assets'
+    settings less the ones that act on a harness fit."""
     runs = _benchmark_runs(approaches=[ARM])
     assert len(runs) == 25
-    full = {(run.env, run.seed): run.flags
-            for run in _benchmark_runs(approaches=["from_assets_opus"])}
     for run in runs:
         assert run.approach == NAME
         assert _get_approach_cls_from_name(run.approach) is \
             AgentContinualFromAssetsNoFittingApproach
-        kept = {
-            name: value
-            for name, value in full[(run.env, run.seed)].items()
-            if name not in DROPPED
-        }
-        assert set(DROPPED) <= set(full[(run.env, run.seed)])
-        assert run.flags == {
-            **kept,
-            "agent_sim_learn_declared_params_only": True,
-            "agent_sim_learn_fit_invisible": True,
-        }
-        assert run.flags["scene_manifest_loader"] is True
-        assert run.flags["continual_rehearsal_gate"] is True
+    assert set(DROPPED) <= set(EMPIRIC)
+    kept = {
+        name: value
+        for name, value in EMPIRIC.items() if name not in DROPPED
+    }
+    assert NO_HARNESS_FITTING == {
+        **kept,
+        "agent_sim_learn_declared_params_only": True,
+        "agent_sim_learn_fit_invisible": True,
+    }
+    assert NO_HARNESS_FITTING["scene_manifest_loader"] is True
+    assert NO_HARNESS_FITTING["continual_rehearsal_gate"] is True
 
 
 def test_arm_needs_its_switches(tmp_path: Any) -> None:

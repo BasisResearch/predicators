@@ -56,7 +56,7 @@ from predicators.structs import Action, Dataset, Object, State, Type
 from scripts.cluster_utils import generate_run_configs
 from tests.agent_sdk.test_prompt_goldens import _check_golden
 from tests.approaches.test_agent_continual_approach import _call, _config, \
-    _result
+    _launch_flags, _result
 # pylint: disable-next=unused-import
 from tests.approaches.test_agent_continual_from_assets_approach import \
     _dispose_test_physics_clients
@@ -369,11 +369,7 @@ def _arm_run(env_name: str = "pybullet_boil", arm: str = ARM) -> Any:
 def _arm_flags(env_name: str = "pybullet_boil",
                arm: str = ARM) -> Dict[str, Any]:
     cfg = _arm_run(env_name, arm)
-    # The launcher pins machine-specific output paths; tests keep their own.
-    flags = {
-        k: v
-        for k, v in cfg.flags.items() if k not in ("log", "continual_runs_dir")
-    }
+    flags = _launch_flags(cfg)
     flags.update(approach=cfg.approach,
                  env=cfg.env,
                  experiment_id=cfg.experiment_id,
@@ -424,22 +420,21 @@ def test_config_is_from_assets_at_point_estimates() -> None:
     cls = _arm_class()
     assert cls.__name__ == "AgentContinualFromAssetsNoUncertaintyApproach"
     assert set(cls.refused_switches) == set(REFUSED_SWITCHES)
-    assert all(run.approach != NAME
-               for run in generate_run_configs(CONFIG, False))
     runs = list(generate_run_configs(CONFIG, False, approaches=[ARM]))
     assert len(runs) == 25
     assert {run.env for run in runs} == set(DOMAINS)
     for run in runs:
         assert run.approach == NAME
         assert not _withheld(f"{run.approach} {run.experiment_id}", ())
-        assert run.flags["continual_point_values_only"] is True
-        assert run.flags["belief_joint_draws"] == 0
+        settings = _launch_flags(run)
+        assert settings["continual_point_values_only"] is True
+        assert settings["belief_joint_draws"] == 0
         for name in NO_UNCERTAINTY_OFF:
-            assert run.flags[name] is False, name
+            assert settings[name] is False, name
         for name in FROM_ASSETS_KEPT:
-            assert run.flags[name] is True, name
+            assert settings[name] is True, name
         for name in REFUSED_SWITCHES + ("continual_belief_window", ):
-            assert name not in run.flags, name
+            assert name not in settings, name
 
 
 @pytest.mark.parametrize(

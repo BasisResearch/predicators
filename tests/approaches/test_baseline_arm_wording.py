@@ -52,7 +52,7 @@ from predicators.structs import Dataset, Task
 from scripts.cluster_utils import generate_run_configs
 from tests.agent_sdk.test_prompt_goldens import _check_golden
 from tests.approaches.test_agent_continual_approach import _call, _config, \
-    _result
+    _launch_flags, _result
 # pylint: disable-next=unused-import
 from tests.approaches.test_agent_continual_from_assets_approach import \
     _dispose_test_physics_clients
@@ -231,11 +231,7 @@ def _violations(arm: str,
 def _arm_flags(arm: str, env_name: str) -> Dict[str, Any]:
     cfg = next(c for c in generate_run_configs(CONFIG, False, approaches=[arm])
                if c.env == env_name)
-    # The launcher pins machine-specific output paths; tests keep their own.
-    flags = {
-        k: v
-        for k, v in cfg.flags.items() if k not in ("log", "continual_runs_dir")
-    }
+    flags = _launch_flags(cfg)
     flags.update(
         approach=cfg.approach,
         env=cfg.env,

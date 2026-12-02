@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from predicators import utils
+from predicators.agent_sdk.arms import ARM_SETTINGS, JOINT_BELIEF
 from predicators.agent_sdk.belief_probe import BeliefProbe
 from predicators.agent_sdk.sandbox_setup import trajectories_path
 from predicators.approaches import create_approach
@@ -24,7 +25,9 @@ from predicators.envs import create_new_env
 from predicators.ground_truth_models import get_gt_options
 from predicators.run.continual import ContinualRun
 from predicators.run.level_players import create_level_player
+from predicators.settings import GlobalSettings
 from predicators.structs import Dataset, Predicate
+from scripts.cluster_utils import generate_run_configs
 from tests.code_sim_learning.test_subclass_model_state import _MemoryModel
 
 
@@ -79,6 +82,42 @@ def _make_approach() -> Any:
                                [t.task for t in env.get_train_tasks()])
     assert isinstance(approach, AgentContinualApproach)
     return env, approach
+
+
+def _shared_benchmark_flags(env_name: str) -> Dict[str, Any]:
+    """The benchmark's shared flags and ``env_name``'s own, over the joint
+    belief every arm starts from, without the machine-specific output paths
+    (tests keep their own)."""
+    cfg = next(c for c in generate_run_configs(
+        "empiric/benchmark.yaml", False, approaches=["oracle_dynamics_opus"])
+               if c.env == env_name)
+    flags = dict(JOINT_BELIEF)
+    flags.update({
+        k: v
+        for k, v in cfg.flags.items() if k not in ("log", "continual_runs_dir")
+    })
+    return flags
+
+
+def _launch_flags(cfg: Any) -> Dict[str, Any]:
+    """The settings a launch of the run config ``cfg`` runs with: its arm's
+    table under its flags, without the machine-specific output paths (tests
+    keep their own)."""
+    flags = dict(ARM_SETTINGS.get(cfg.approach, {}))
+    flags.update({
+        k: v
+        for k, v in cfg.flags.items() if k not in ("log", "continual_runs_dir")
+    })
+    return flags
+
+
+def _bare_arm_flags(approach: str) -> Dict[str, Any]:
+    """Every setting of ``approach``'s arm table at its default, so a test can
+    turn on the settings it is about, one by one."""
+    return {
+        key: getattr(GlobalSettings, key)
+        for key in ARM_SETTINGS[approach]
+    }
 
 
 def _call(approach: Any, name: str, **args: Any) -> str:

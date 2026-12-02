@@ -25,9 +25,8 @@ from predicators.pybullet_helpers import studio_visuals
 from predicators.run.continual import ContinualRun
 from predicators.run.level_players import create_level_player
 from predicators.structs import Dataset, Object, State, Type
-from scripts.cluster_utils import generate_run_configs
-from tests.approaches.test_agent_continual_approach import _call, _config, \
-    _result
+from tests.approaches.test_agent_continual_approach import _bare_arm_flags, \
+    _call, _config, _result, _shared_benchmark_flags
 
 # pylint: disable=protected-access
 
@@ -137,27 +136,27 @@ def _dispose_test_physics_clients(monkeypatch: Any) -> Iterator[None]:
 
 
 def _benchmark_flags(env_name: str) -> Dict[str, Any]:
-    """The benchmark EMPIRIC run's flags on ``env_name``, without the machine-
-    specific output paths (tests keep their own)."""
-    cfg = next(c for c in generate_run_configs(
-        "empiric/benchmark.yaml", False, approaches=["mb_opus"])
-               if c.env == env_name)
-    flags = {
-        k: v
-        for k, v in cfg.flags.items() if k not in ("log", "continual_runs_dir")
-    }
+    """The benchmark's flags on ``env_name`` for a model arm that must have a
+    model on a test level."""
+    flags = _shared_benchmark_flags(env_name)
     # The scripted sessions step raw actions further than the robot moves
     # in one step and end with give_up on a training level, so the two
     # shared rules that refuse those are off unless a test turns them on.
-    flags.update(continual_raw_step_limit=False,
+    flags.update(continual_require_model_on_test=True,
+                 continual_raw_step_limit=False,
                  continual_refuse_training_give_up=False)
     return flags
 
 
 def _arm_flags(settings_of: str = "pybullet_boil") -> Dict[str, Any]:
     """EMPIRIC from assets on Boil, with the benchmark's flags of the
-    ``settings_of`` domain."""
-    flags = _benchmark_flags(settings_of)
+    ``settings_of`` domain.
+
+    The arm's table is at its defaults here but for the settings these
+    tests are about; a test turns on the others itself.
+    """
+    flags = _bare_arm_flags("agent_continual_from_assets")
+    flags.update(_benchmark_flags(settings_of))
     flags.update(FROM_ASSETS_FLAGS,
                  approach="agent_continual_from_assets",
                  env="pybullet_boil",
@@ -762,11 +761,8 @@ def test_declared_material_ranges_cover_the_plausible_range(
 def test_from_assets_needs_the_range_prior(tmp_path: Any) -> None:
     """EMPIRIC from assets refuses to start without the prior its guessed
     starting values need."""
-    flags = _benchmark_flags("pybullet_bridge")
-    flags.update(FROM_ASSETS_FLAGS,
-                 approach="agent_continual_from_assets",
-                 env="pybullet_boil",
-                 code_sim_learning_prior_spans_bounds=False)
+    flags = _arm_flags("pybullet_bridge")
+    flags.update(code_sim_learning_prior_spans_bounds=False)
     _config(tmp_path, **flags)
     env = create_new_env("pybullet_boil", do_cache=False, use_gui=False)
     with pytest.raises(ValueError, match="prior_spans_bounds"):

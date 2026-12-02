@@ -1,9 +1,10 @@
 # Arguments and flags every EMPIRIC run shares: the continual protocol
 # (the agent plays the levels of one environment, train then test,
-# through the sandboxed skills), observation noise, and the principled
-# joint belief that every arm but No uncertainty carries.
+# through the sandboxed skills), the observation noise and the model.
 # benchmark.yaml includes this file with envs.yaml and approaches.yaml.
-# Env FLAGS override approach FLAGS, which override these.
+# Env FLAGS override approach FLAGS, which override these. What makes an
+# approach its arm is in predicators/agent_sdk/arms.py; a flag here or in
+# an entry overrides it.
 ARGS:
 - debug
 - auto_resume
@@ -44,26 +45,10 @@ FLAGS:
   continual_obs_noise_position: 0.01
   continual_obs_noise_orientation: 0.02
   continual_obs_noise_scalar: 0.0
-  continual_obs_noise_declared: true
+  agent_sdk_model_name: claude-opus-5
   agent_sdk_use_local_sandbox: true
   partially_observable: true
   agent_sdk_max_agent_turns_per_iteration: 10000
   agent_sdk_image_max_px: 900
   continual_max_idle_rounds: 5
   agent_validation_parallel_workers: 6
-  code_sim_learning_rollout_min_posterior_width: 0.1
-  agent_explorer_info_seeking: true
-  agent_explorer_info_seeking_adaptive: true
-  code_sim_learning_interval_belief: true
-  agent_explorer_info_seeking_noise_aware: true
-  code_sim_learning_rollout_noise_filter: true
-  # The joint belief (docs/uncertainty/principled-belief.md): K joint
-  # draws for rehearsal, monitoring and experiment scoring; the prior
-  # stays at its declared centre and explainable segments are pooled.
-  belief_joint_draws: 16
-  code_sim_learning_carry_posterior: false
-  code_sim_learning_rollout_consistency_factor: 0.0
-  code_sim_learning_fit_evidence: true
-  continual_belief_frame: true
-  agent_model_repair: true
-  continual_uncertainty_decisions: true

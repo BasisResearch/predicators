@@ -3057,7 +3057,7 @@ class GlobalSettings:
         """A workaround for global settings that are derived from the
         experiment-specific args."""
 
-        return dict(
+        derived = dict(
             # The method used for perception: now only "trivial" or "sokoban".
             perceiver=defaultdict(lambda: "trivial", {
                 "sokoban": "sokoban",
@@ -3239,6 +3239,23 @@ class GlobalSettings:
                 "cover_place_hard": 0.0,
             })[args.get("env", "")],
         )
+        # A benchmark arm is its approach with the settings of its table.
+        derived.update(arm_settings(args.get("approach", "")))
+        return derived
+
+
+def arm_settings(approach: str) -> Dict[str, Any]:
+    """The settings that make ``approach`` its benchmark arm, or none.
+
+    The tables live in ``agent_sdk/arms.py``, which the sandbox's python
+    may not import; there the settings keep their defaults.
+    """
+    try:
+        # pylint: disable-next=import-outside-toplevel
+        from predicators.agent_sdk.arms import ARM_SETTINGS
+    except ImportError:
+        return {}
+    return dict(ARM_SETTINGS.get(approach, {}))
 
 
 def get_allowed_query_type_names() -> Set[str]:

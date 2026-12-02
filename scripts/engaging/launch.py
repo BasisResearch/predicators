@@ -19,7 +19,7 @@ preemptable partition instead:
 To launch a subset of the config's envs, approaches or seeds:
 
     python scripts/engaging/launch.py -c empiric/benchmark.yaml \
-        --round fan_fix_r1 --envs fan --approaches mb_opus --seeds 2-4
+        --round fan_fix_r1 --envs fan --approaches from_assets_opus --seeds 2-4
 
 Agent runs draw on a Claude account's usage limit. To spread a launch's
 runs over several accounts (token files under ~/.claude-tokens, see
@@ -94,8 +94,8 @@ def _main() -> None:
         type=str,
         default=None,
         help="Comma-separated approach keys of the config to launch, e.g. "
-        "mb_opus,mf_opus. Defaults to every approach the config does not "
-        "SKIP.")
+        "from_assets_opus,direct_opus. Defaults to every approach the "
+        "config does not SKIP.")
     parser.add_argument(
         "--seeds",
         type=str,

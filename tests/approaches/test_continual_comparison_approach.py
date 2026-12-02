@@ -11,6 +11,7 @@ import pybullet as p
 import pytest
 
 from predicators import utils
+from predicators.agent_sdk.arms import JOINT_BELIEF, NO_EXPLICIT_UNCERTAINTY
 from predicators.agent_sdk.belief_probe import BeliefProbe
 from predicators.agent_sdk.tools.program_synthesis import \
     STANDALONE_PROBE_ABSENT
@@ -29,37 +30,53 @@ from scripts.cluster_utils import SingleSeedRunConfig, config_to_cmd_flags, \
 from tests.approaches.test_agent_continual_approach import _call, _config, \
     _result
 
-# The benchmark: seven arms (six approach classes; the scene-package arm
-# shares the model-free class) on the five settings, five seeds each.
+# The benchmark: nine arms (eight approach classes; Direct + scene shares
+# the Direct class) on the five settings, five seeds each.
 CONFIG = "empiric/benchmark.yaml"
-ARM_COUNT = 7
-CLASS_COUNT = 6
+ARM_COUNT = 9
+CLASS_COUNT = 8
 SEEDS = set(range(5))
-# The comparison arm outside the benchmark. It reuses the standalone arm's
-# run config, less what the standalone entry sets for that arm alone.
-UNBENCHMARKED = ("agent_continual_zero_shot", )
-# The flags the standalone entry sets for that arm alone (no belief shown,
-# no invented predicates, no skill reference file, the scene of each
-# level). The arms above keep the values EMPIRIC has, or the defaults.
-_STANDALONE_ONLY = ("continual_uncertainty_decisions",
-                    "continual_belief_frame",
-                    "program_world_model_invent_predicates",
-                    "continual_provide_skills_reference",
-                    "continual_provide_level_scenes")
+# The twin-backed arms outside the benchmark, which the benchmark's arms
+# derive from. Each runs the benchmark's shared flags with these settings
+# over the joint belief.
+_NO_UNCERTAINTY = {
+    "continual_require_model_on_test": True,
+    "code_sim_learning_rollout_noise_filter": False,
+    "continual_belief_frame": False,
+    "continual_uncertainty_decisions": False,
+    "agent_sim_learn_param_uncertainty": False,
+    "agent_explorer_info_seeking": False,
+    "agent_explorer_info_seeking_adaptive": False,
+    "agent_explorer_info_seeking_noise_aware": False,
+    "code_sim_learning_interval_belief": False,
+    "code_sim_learning_carry_posterior": False,
+    "belief_joint_draws": 0,
+    "continual_obs_noise_declared": False,
+}
+OFF_BENCHMARK: Dict[str, Dict[str, Any]] = {
+    "agent_continual": {
+        "continual_require_model_on_test": True,
+    },
+    "agent_continual_no_fitting": {
+        "continual_require_model_on_test": True,
+        "agent_sim_learn_declared_params_only": True,
+    },
+    "agent_continual_no_uncertainty": _NO_UNCERTAINTY,
+    "agent_continual_zero_shot": {
+        "continual_provide_scene_package": True,
+        "continual_provide_reward_model": True,
+        "domino_goal_names_rehearsal": False,
+    },
+}
 
 
 def _arm_config(domain: str, approach: str) -> SingleSeedRunConfig:
-    """The benchmark run config of ``approach`` on ``domain``."""
-    if approach in UNBENCHMARKED:
-        base = _arm_config(domain, "agent_continual_program_world_model")
-        shared = _arm_config(domain, "agent_continual").flags
-        flags = {
-            key: value
-            for key, value in base.flags.items() if key not in _STANDALONE_ONLY
-        }
-        flags.update(
-            {key: shared[key]
-             for key in _STANDALONE_ONLY if key in shared})
+    """The run config of ``approach`` on ``domain``: the benchmark's own for
+    one of its arms, and the shared flags with the arm's settings for a twin-
+    backed arm outside it."""
+    if approach in OFF_BENCHMARK:
+        base = _arm_config(domain, "agent_continual_oracle_dynamics")
+        flags = {**JOINT_BELIEF, **base.flags, **OFF_BENCHMARK[approach]}
         return dataclasses.replace(base, approach=approach, flags=flags)
     cfg = next(c for c in generate_run_configs(CONFIG, False)
                if c.env == f"pybullet_{domain}" and c.approach == approach)
@@ -113,7 +130,7 @@ def _dispose_test_physics_clients(monkeypatch: Any) -> Iterator[None]:
 
 
 def test_comparison_config_matches_existing_domains(monkeypatch: Any) -> None:
-    """The seven arms share each domain's settings and run paired seeds."""
+    """The nine arms share each domain's settings and run paired seeds."""
     new = list(generate_run_configs(CONFIG, False))
     approaches = {c.approach for c in new}
     assert len(approaches) == CLASS_COUNT
@@ -126,17 +143,11 @@ def test_comparison_config_matches_existing_domains(monkeypatch: Any) -> None:
         parsed = utils.parse_args()
         assert parsed["env"] == cfg.env
         assert parsed["approach"] == cfg.approach
-        no_uncertainty = cfg.approach == "agent_continual_no_uncertainty"
-        if no_uncertainty:
-            assert not cfg.flags["continual_belief_frame"]
-            assert not cfg.flags["code_sim_learning_rollout_noise_filter"]
-            # Same noise as every arm, but not declared to this one.
-            assert not cfg.flags["continual_obs_noise_declared"]
-        seeds.setdefault((cfg.env, cfg.approach), set()).add(parsed["seed"])
+        seeds.setdefault((cfg.env, cfg.experiment_id),
+                         set()).add(parsed["seed"])
         # The EMPIRIC arm is the reference for the domain settings.
-        reference = next(
-            c for c in new
-            if c.env == cfg.env and c.approach == "agent_continual")
+        reference = next(c for c in new if c.env == cfg.env
+                         and c.approach == "agent_continual_from_assets")
         keys = [
             k for k in reference.flags
             if k.startswith(("continual_obs_noise_", "balloons_", "boil_",
@@ -147,10 +158,14 @@ def test_comparison_config_matches_existing_domains(monkeypatch: Any) -> None:
             "continual_levels"
         ]
         for key in keys:
-            if no_uncertainty and key == "continual_obs_noise_declared":
-                continue
             assert cfg.flags[key] == reference.flags[key], (cfg.env, key)
     assert all(s == SEEDS for s in seeds.values())
+    # No explicit uncertainty reads the same noise as every arm, and it is
+    # not declared to this arm.
+    point = NO_EXPLICIT_UNCERTAINTY
+    assert not point["continual_belief_frame"]
+    assert not point["code_sim_learning_rollout_noise_filter"]
+    assert not point["continual_obs_noise_declared"]
 
 
 @pytest.mark.parametrize("flag", [
@@ -160,8 +175,7 @@ def test_comparison_config_matches_existing_domains(monkeypatch: Any) -> None:
 def test_no_uncertainty_rejects_smoothing(flag: str) -> None:
     """A config override cannot silently restore denoising, or the noise
     declaration, in this arm."""
-    cfg = next(c for c in generate_run_configs(CONFIG, False)
-               if c.approach == "agent_continual_no_uncertainty")
+    cfg = _arm_config("boil", "agent_continual_no_uncertainty")
     utils.reset_config({
         **{k: v
            for k, v in cfg.flags.items() if k != "log"}, flag: True

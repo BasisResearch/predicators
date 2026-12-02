@@ -27,7 +27,7 @@ from predicators.structs import Dataset
 from scripts.cluster_utils import generate_run_configs
 from tests.agent_sdk.test_prompt_goldens import _check_golden
 from tests.approaches.test_agent_continual_approach import _call, _config, \
-    _result
+    _launch_flags, _result
 # pylint: disable-next=unused-import
 from tests.approaches.test_agent_continual_from_assets_approach import \
     SCENE_SOURCE, _dispose_test_physics_clients
@@ -134,11 +134,7 @@ def _withheld(text: str, asset: bool = False) -> List[str]:
 def _arm_flags(arm: str, env_name: str = "pybullet_boil") -> Dict[str, Any]:
     cfg = next(c for c in generate_run_configs(CONFIG, False, approaches=[arm])
                if c.env == env_name)
-    # The launcher pins machine-specific output paths; tests keep their own.
-    flags = {
-        k: v
-        for k, v in cfg.flags.items() if k not in ("log", "continual_runs_dir")
-    }
+    flags = _launch_flags(cfg)
     flags.update(approach=cfg.approach,
                  env=cfg.env,
                  continual_render=False,
@@ -208,11 +204,10 @@ def _assert_no_mechanism(scene: Any) -> None:
 
 
 def test_config_is_from_assets_without_what_acts_on_a_model() -> None:
-    """Five settings, five seeds, parked, under a name that says only what the
-    arm has; the planning switches of EMPIRIC from assets are on, and the ones
-    that act on a model file, a fit or a parameter are not."""
+    """Five settings, five seeds, under a name that says only what the arm has;
+    the planning switches of EMPIRIC from assets are on, and the ones that act
+    on a model file, a fit or a parameter are not."""
     names = {run.approach for run in generate_run_configs(CONFIG, False)}
-    assert "agent_continual_from_assets_scene" not in names
     assert "agent_continual_no_learning" not in names
     with pytest.raises(Exception):
         list(
@@ -226,6 +221,7 @@ def test_config_is_from_assets_without_what_acts_on_a_model() -> None:
     for run in runs:
         assert run.approach == "agent_continual_from_assets_scene"
         assert not _withheld(run.approach + " " + run.experiment_id)
+        settings = _launch_flags(run)
         for kept in ("scene_manifest_loader", "scene_observed_sizes",
                      "agent_sim_learn_declared_params_only",
                      "agent_sim_learn_fit_invisible",
@@ -242,9 +238,9 @@ def test_config_is_from_assets_without_what_acts_on_a_model() -> None:
                      "continual_pooled_level_init",
                      "continual_practise_after_reset", "continual_claim_check",
                      "continual_uncertainty_decisions"):
-            assert run.flags[kept] is True, kept
-        assert run.flags["belief_joint_draws"] == 16
-        assert run.flags["continual_belief_window"] == 64
+            assert settings[kept] is True, kept
+        assert settings["belief_joint_draws"] == 16
+        assert settings["continual_belief_window"] == 64
         for dropped in ("continual_require_model_on_test",
                         "code_sim_learning_prior_spans_bounds",
                         "belief_material_lines",
@@ -254,7 +250,7 @@ def test_config_is_from_assets_without_what_acts_on_a_model() -> None:
                         "continual_fit_bound_note",
                         "belief_segment_temperature",
                         "belief_keep_undeclared_materials"):
-            assert dropped not in run.flags, dropped
+            assert dropped not in settings, dropped
 
 
 def test_arm_refuses_a_setup_that_would_give_it_away(tmp_path: Any) -> None:
