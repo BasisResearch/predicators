@@ -5,11 +5,10 @@ at its natural seams and every public name is re-exported here so
 ``bilevel_sketch.X`` attribute-style uses and existing imports keep
 working. New code should import from the specific module:
 
-- ``sketch_types``: shared dataclasses (``GroundSampler``,
-  ``SketchStep``) that parsing constructs and refinement/execution
-  consume.
+- ``sketch_types``: the shared dataclass (``SketchStep``) that parsing
+  constructs and refinement/execution consume.
 - ``sketch_parsing``: the sketch-line grammar - step/plan formatters
-  and the parsers for subgoal / ``~`` ground-sampler annotations and
+  and the parsers for subgoal / ``~`` region annotations and
   continuous params.
 - ``sketch_refinement``: ``refine_sketch`` (backtracking search over
   continuous parameters) and ``refine_and_validate_report``.
@@ -28,12 +27,11 @@ from predicators.agent_sdk.sketch_refinement import DeepestFailure, \
     InfoScorer, RefineOutcome, StepProbeSuggestion, ground_step, \
     refine_and_validate_report, refine_sketch, resolve_refine_timeout, \
     sample_params, suggest_probes
-from predicators.agent_sdk.sketch_types import GroundSampler, SketchStep
+from predicators.agent_sdk.sketch_types import SketchStep
 
 __all__ = [
     "DeepestFailure",
     "ForwardResult",
-    "GroundSampler",
     "InfoScorer",
     "RefineOutcome",
     "SketchStep",

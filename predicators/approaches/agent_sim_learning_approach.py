@@ -534,9 +534,8 @@ class AgentSimLearningApproach(AgentBaseApproach):
 
     _CHECKPOINT_SANDBOX_FILES: Tuple[str,
                                      ...] = ("simulator.py", "predicates.py",
-                                             "ground_samplers.py", "notes.md",
-                                             "journal.md", "attempts.md",
-                                             "strategy.md",
+                                             "notes.md", "journal.md",
+                                             "attempts.md", "strategy.md",
                                              "open_questions.md")
     _CHECKPOINT_SANDBOX_DIRS: Tuple[str, ...] = ("simulator_versions",
                                                  "predicates_versions")

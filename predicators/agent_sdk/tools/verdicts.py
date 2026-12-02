@@ -1,11 +1,9 @@
-"""Task-evaluator verdict helpers and ground-sampler loading."""
+"""Task-evaluator verdict helpers."""
 import logging
 import os
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from predicators.agent_sdk.config import RefinementConfig, SessionConfig
-from predicators.agent_sdk.proposal_exec import build_exec_context, \
-    load_ground_samplers
+from predicators.agent_sdk.config import SessionConfig
 from predicators.agent_sdk.tools.context import ToolContext
 from predicators.structs import State, Task, TaskEvaluator, VLMPredicate
 
@@ -236,39 +234,3 @@ def _sandbox_base(ctx: ToolContext) -> Optional[str]:
     if ctx.sandbox_dir:
         return ctx.sandbox_dir
     return ctx.log_dir or None
-
-
-def _ground_samplers_path(ctx: ToolContext) -> Optional[str]:
-    """Host path of the agent-editable ``ground_samplers.py``."""
-    base = _sandbox_base(ctx)
-    if not base:
-        return None
-    return os.path.join(base, "ground_samplers.py")
-
-
-def load_ground_sampler_fns(
-        ctx: ToolContext) -> Tuple[Dict[str, Any], Optional[str]]:
-    """Load named ground samplers for ``~ my_sampler`` sketch references.
-
-    Reads ``ground_samplers.py`` fresh (the agent edits it between
-    calls) and validates its ``GROUND_SAMPLERS`` dict. Returns ``(fns,
-    error)``: a missing file, or the feature being disabled, is simply
-    ``({}, None)``; a broken file returns an error message for the agent
-    so it can fix the code instead of silently sampling uniformly.
-    """
-    if not RefinementConfig.from_cfg().ground_samplers:
-        return {}, None
-    path = _ground_samplers_path(ctx)
-    if path is None or not os.path.isfile(path):
-        return {}, None
-    with open(path, "r", encoding="utf-8") as f:
-        code = f.read()
-    exec_ctx = build_exec_context(types=ctx.types,
-                                  predicates=ctx.predicates,
-                                  options=ctx.options)
-    fns, warnings, err = load_ground_samplers(code, exec_ctx)
-    if err is not None:
-        return {}, f"Error loading {path}:\n{err}"
-    for warning in warnings:
-        logging.warning("ground_samplers.py: %s", warning)
-    return fns, None

@@ -2361,17 +2361,6 @@ class GlobalSettings:
 
     # Agent bilevel approach settings
     agent_bilevel_max_samples_per_step = 50  # param samples per step
-    # When True, sketch steps may carry GROUND samplers - per-step, per-call
-    # sampling priors that replace uniform sampling for that step. Two
-    # forms after a step's `[params]`: a uniform window `~ [w1, w2]`
-    # (per-dimension half-widths around the proposed params) or a named
-    # code sampler `~ my_sampler` referencing GROUND_SAMPLERS in the
-    # sandbox's ground_samplers.py, loaded fresh on each refine call
-    # (signature (state, subgoal_atoms, rng, objects) -> params, so any
-    # state-conditioned region is expressible). Default False hides the
-    # grammar from the agent and rejects the annotations, keeping baseline
-    # arms free of the channel.
-    agent_bilevel_ground_samplers = False
     # Total options one policy rollout of sim.run_policy may issue: the
     # anti-oscillation bound that converts a retry loop that never
     # progresses into a bounded, attributable failure.

@@ -22,14 +22,13 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, \
     Sequence, Tuple, TypeVar, Union
 
 from predicators import utils
-from predicators.agent_sdk.config import RefinementConfig, ToolSurfaceConfig
+from predicators.agent_sdk.config import ToolSurfaceConfig
 from predicators.agent_sdk.probe_results import ProbeGatherResult, \
     ProbeResult, _BareNameFallbackDict
 from predicators.agent_sdk.tools.context import absolute_rollout_seed
 from predicators.agent_sdk.tools.scene import apply_state_modifications, \
     draw_pybullet_annotation, render_pybullet_image, render_scene_image
-from predicators.agent_sdk.tools.verdicts import _EvalStateCollector, \
-    load_ground_sampler_fns
+from predicators.agent_sdk.tools.verdicts import _EvalStateCollector
 from predicators.code_sim_learning.model_state import memory_written_note
 from predicators.structs import State, Task, excluded_object_type_names
 
@@ -627,9 +626,6 @@ class _RolloutCore:
             types.update(pred.types)
         types.update(o.type for o in cur)
 
-        gs_fns, gs_err = load_ground_sampler_fns(ctx)
-        if gs_err is not None:
-            raise ValueError(gs_err)
         notices: List[str] = []
         sketch_steps = bilevel_sketch.parse_sketch_from_text(
             plan_text,
@@ -639,8 +635,6 @@ class _RolloutCore:
             types=types,
             parse_continuous_params=True,
             strict=True,
-            parse_ground_samplers=RefinementConfig.from_cfg().ground_samplers,
-            ground_sampler_fns=gs_fns or None,
             notices=notices)
         if not sketch_steps:
             raise ValueError(

@@ -303,11 +303,10 @@ print(res)
 
 def test_run_python_probe_strlike_and_region_note(ctx: Any) -> None:
     """ProbeResult supports string slicing/containment, and a `~` region
-    annotation is IGNORED with a NOTE when ground samplers are off (previously
-    a hard error that cost turns of syntax guessing)."""
+    annotation is IGNORED with a NOTE (previously a hard error that cost turns
+    of syntax guessing)."""
     tools = _make_tools(ctx, ["run_python"])
     robot = next(o for o in ctx.current_task.init if o.type.name == "robot")
-    assert not CFG.agent_bilevel_ground_samplers
     code = f"""
 sim.reset()
 res = sim.run("Wait({robot.name}:robot)[] ~ [0.1]", render=False)

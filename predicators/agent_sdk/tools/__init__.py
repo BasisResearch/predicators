@@ -8,7 +8,7 @@ This package replaces the former single-module ``tools.py``. Layout:
 - ``sandbox_guard``: sandbox-escape screening for agent-supplied text.
 - ``budget``: the round's budget footer and the run_python watchdog.
 - ``scene``: scene rendering and state-manipulation helpers.
-- ``verdicts``: task-evaluator verdicts and ground-sampler loading.
+- ``verdicts``: task-evaluator verdicts.
 - ``exploration``: the static ``run_python`` builder, assembled by
   ``assembly.create_mcp_tools``.
 - ``digests``: the type / option / task / trajectory digest renderers
@@ -44,7 +44,7 @@ from predicators.agent_sdk.tools.snapshots import _SnapshotTarget, \
     finalize_versioned_snapshot, make_write_snapshot_hook, restored_version
 from predicators.agent_sdk.tools.synthesis import create_synthesis_tools
 from predicators.agent_sdk.tools.verdicts import evaluate_states_with, \
-    load_ground_sampler_fns, make_solved_check
+    make_solved_check
 
 __all__ = [
     "ALL_TOOL_NAMES",
@@ -65,7 +65,6 @@ __all__ = [
     "finalize_versioned_snapshot",
     "restored_version",
     "get_allowed_tool_list",
-    "load_ground_sampler_fns",
     "make_predicate_quality_loader",
     "make_solved_check",
     "make_write_snapshot_hook",
