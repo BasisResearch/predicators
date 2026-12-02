@@ -25,7 +25,7 @@ def test_launch_config_constructs_both_levels(seed, arm):
         generate_run_configs("empiric/benchmark.yaml",
                              batch_seeds=True,
                              envs=["fan"],
-                             approaches=["mb_opus", "mf_opus"]))
+                             approaches=["from_assets_opus", "direct_opus"]))
     assert len(configs) == 2
     config = configs[arm]
     flags = {

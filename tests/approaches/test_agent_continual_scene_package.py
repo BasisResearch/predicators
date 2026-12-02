@@ -11,9 +11,8 @@ from predicators.ground_truth_models import get_gt_options
 from predicators.run.continual import ContinualRun
 from predicators.run.level_players import create_level_player
 from predicators.structs import Dataset
-from scripts.cluster_utils import generate_run_configs
 from tests.approaches.test_agent_continual_approach import _call, _config, \
-    _result
+    _result, _shared_benchmark_flags
 # pylint: disable-next=unused-import
 from tests.approaches.test_agent_continual_from_assets_approach import \
     _dispose_test_physics_clients
@@ -31,17 +30,11 @@ SCENE_PACKAGE_FLAGS = {
 
 
 def _arm_flags(env_name: str) -> Dict[str, Any]:
-    cfg = next(c for c in generate_run_configs(
-        "empiric/benchmark.yaml", False, approaches=["mb_opus"])
-               if c.env == env_name)
-    # The launcher pins machine-specific output paths; tests keep their own.
-    flags = {
-        k: v
-        for k, v in cfg.flags.items() if k not in ("log", "continual_runs_dir")
-    }
+    flags = _shared_benchmark_flags(env_name)
     flags.update(SCENE_PACKAGE_FLAGS,
-                 approach=cfg.approach,
-                 env=cfg.env,
+                 continual_require_model_on_test=True,
+                 approach="agent_continual",
+                 env=env_name,
                  continual_render=False,
                  continual_make_video=False)
     return flags

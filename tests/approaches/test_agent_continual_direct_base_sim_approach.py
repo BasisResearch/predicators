@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, List
 
 import pytest
 
+from predicators.agent_sdk.arms import ARM_SETTINGS, DIRECT, SCENE_ASSETS
 from predicators.agent_sdk.base_simulator_probe import BaseSimulator, \
     BaseSimulatorProbe, base_simulator_description
 from predicators.agent_sdk.belief_probe import _ProbeCore
@@ -30,7 +31,7 @@ from predicators.structs import Dataset, State
 from scripts.cluster_utils import generate_run_configs
 from tests.agent_sdk.test_prompt_goldens import _check_golden
 from tests.approaches.test_agent_continual_approach import _call, _config, \
-    _result
+    _launch_flags, _result
 # pylint: disable-next=unused-import
 from tests.approaches.test_agent_continual_from_assets_approach import \
     SCENE_SOURCE, _dispose_test_physics_clients
@@ -69,11 +70,7 @@ WORKFLOW_WORDS = ("simulator.py", "predicates.py", "probe_ext.py", "sim.fit",
 def _arm_flags(env_name: str, arm: str = ARM) -> Dict[str, Any]:
     cfg = next(c for c in generate_run_configs(CONFIG, False, approaches=[arm])
                if c.env == env_name)
-    # The launcher pins machine-specific output paths; tests keep their own.
-    flags = {
-        k: v
-        for k, v in cfg.flags.items() if k not in ("log", "continual_runs_dir")
-    }
+    flags = _launch_flags(cfg)
     flags.update(approach=cfg.approach,
                  env=cfg.env,
                  continual_render=False,
@@ -150,38 +147,33 @@ def _assert_no_mechanism(scene: Any) -> None:
 
 
 def test_config_is_direct_plus_scene_with_the_loaded_scene() -> None:
-    """Five settings, five seeds, parked, and the flags of Direct + scene plus
-    the scene loader: no model gate, no harness fit, no rehearsal."""
-    assert all(run.approach != "agent_continual_direct_base_sim"
-               for run in generate_run_configs(CONFIG, False))
+    """Five settings, five seeds, and the settings of Direct + scene plus the
+    scene loader: no model gate, no harness fit, no rehearsal."""
     runs = list(generate_run_configs(CONFIG, False, approaches=[ARM]))
-    scene = {
-        run.env: run
-        for run in generate_run_configs(
-            CONFIG, False, approaches=["mf_scene_package_opus"])
-    }
     assert len(runs) == 25
     assert {run.env for run in runs} == set(DOMAINS)
+    table = ARM_SETTINGS["agent_continual_direct_base_sim"]
     for run in runs:
         assert run.approach == "agent_continual_direct_base_sim"
-        assert run.flags == {
-            **scene[run.env].flags,
-            "scene_manifest_loader": True,
-            "scene_observed_sizes": True,
-            "continual_provide_skills_reference": False,
-            "continual_provide_level_scenes": True,
-            "continual_provide_simulator_source": True,
-        }
-        assert run.flags["continual_provide_scene_package"] is True
-        assert run.flags["continual_provide_reward_model"] is True
-        assert run.flags["continual_uncertainty_decisions"] is False
-        for absent in ("continual_require_model_on_test",
-                       "continual_rehearsal_gate",
-                       "continual_practise_after_reset",
-                       "continual_claim_check", "continual_predictive_check",
-                       "agent_sim_learn_declared_params_only",
-                       "code_sim_learning_prior_spans_bounds"):
-            assert absent not in run.flags, absent
+        # The arm's table sets what makes it the arm, not the entry.
+        assert not set(run.flags) & set(table)
+    assert table == {
+        **DIRECT,
+        **SCENE_ASSETS,
+        "scene_manifest_loader": True,
+        "scene_observed_sizes": True,
+        "continual_provide_simulator_source": True,
+    }
+    assert table["continual_provide_reward_model"] is True
+    assert table["continual_uncertainty_decisions"] is False
+    assert table["continual_provide_skills_reference"] is False
+    for absent in ("continual_require_model_on_test",
+                   "continual_rehearsal_gate",
+                   "continual_practise_after_reset", "continual_claim_check",
+                   "continual_predictive_check",
+                   "agent_sim_learn_declared_params_only",
+                   "code_sim_learning_prior_spans_bounds"):
+        assert absent not in table, absent
 
 
 def test_arm_needs_the_scene_files_and_the_loader(tmp_path: Any) -> None:

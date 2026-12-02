@@ -23,8 +23,8 @@ def test_transfer_comparisons_preserve_arm_contracts(monkeypatch: Any) -> None:
     launch command parses back to it."""
     transfer = list(
         generate_run_configs("empiric/benchmark.yaml", False, envs=["bridge"]))
-    assert len(transfer) == 7 * 5
-    assert len({cfg.approach for cfg in transfer}) == 6
+    assert len(transfer) == 9 * 5
+    assert len({cfg.approach for cfg in transfer}) == 8
     for cfg in transfer:
         assert isinstance(cfg, SingleSeedRunConfig)
         assert cfg.env == "pybullet_bridge"

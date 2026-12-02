@@ -1,6 +1,5 @@
-# The EMPIRIC benchmark: the seven arms (approaches.yaml) on the five
-# settings (envs.yaml), five seeds each, with the principled joint belief
-# (common.yaml).
+# The EMPIRIC benchmark: the nine arms (approaches.yaml) on the five
+# settings (envs.yaml), five seeds each.
 #
 # Every launch names a round, which suffixes the experiment ids
 # (<env>-<arm>_<round>, the run folders under continual_runs_dir), so a
@@ -12,7 +11,7 @@
 # --envs, --approaches and --seeds launch a subset:
 #
 #   python scripts/engaging/launch.py -c empiric/benchmark.yaml \
-#       --round fan_fix_r1 --envs fan --approaches mb_opus --seeds 2-4
+#       --round fan_fix_r1 --envs fan --approaches from_assets_opus --seeds 2-4
 #
 # A launch worth keeping on record gets its own file next to this one,
 # which includes this file and sets ROUND (and SKIP entries or seeds):

@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List
 
+from predicators.agent_sdk.arms import DIRECT
 from predicators.approaches import create_approach
 from predicators.approaches.agent_continual_approach import \
     AgentContinualModelFreeApproach
@@ -11,29 +12,26 @@ from predicators.ground_truth_models import get_gt_options
 from predicators.run.continual import ContinualRun
 from predicators.run.level_players import create_level_player
 from predicators.structs import Dataset
-from scripts.cluster_utils import generate_run_configs
 from tests.approaches.test_agent_continual_approach import _call, _config, \
-    _result
+    _result, _shared_benchmark_flags
 # pylint: disable-next=unused-import
 from tests.approaches.test_agent_continual_from_assets_approach import \
     _dispose_test_physics_clients
 
 # pylint: disable=protected-access
 
-CONFIG = "empiric/benchmark.yaml"
-ARM = "mf_scene_package_opus"
-
 
 def _arm_flags(env_name: str) -> Dict[str, Any]:
-    cfg = next(c for c in generate_run_configs(CONFIG, False, approaches=[ARM])
-               if c.env == env_name)
-    # The launcher pins machine-specific output paths; tests keep their own.
+    # The Direct agent's settings with the skill reference file, which the
+    # model-free class has by default, and the scene files.
     flags = {
         k: v
-        for k, v in cfg.flags.items() if k not in ("log", "continual_runs_dir")
+        for k, v in DIRECT.items() if k != "continual_provide_skills_reference"
     }
-    flags.update(approach=cfg.approach,
-                 env=cfg.env,
+    flags.update(_shared_benchmark_flags(env_name))
+    flags.update(continual_provide_scene_package=True,
+                 approach="agent_continual_model_free",
+                 env=env_name,
                  continual_render=False,
                  continual_make_video=False)
     return flags
@@ -48,20 +46,6 @@ def _make(tmp_path: Any, **overrides: Any) -> Any:
                                [t.task for t in env.get_train_tasks()])
     assert isinstance(approach, AgentContinualModelFreeApproach)
     return env, approach
-
-
-def test_config_is_the_direct_agent_with_the_scene_files() -> None:
-    """Five settings, five seeds, the MF arm with the package flag and none of
-    the model arm's flags."""
-    runs = list(generate_run_configs(CONFIG, False, approaches=[ARM]))
-    assert len(runs) == 25
-    for run in runs:
-        assert run.approach == "agent_continual_model_free"
-        assert run.flags["continual_provide_scene_package"] is True
-        assert run.flags["continual_provide_reward_model"] is True
-        assert run.flags["agent_planner_use_simulator"] is False
-        assert "continual_require_model_on_test" not in run.flags
-        assert "agent_sim_provide_base_sim_source" not in run.flags
 
 
 def test_boil_gets_the_files_and_only_a_task_prompt(tmp_path: Any,

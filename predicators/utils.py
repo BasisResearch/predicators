@@ -58,7 +58,7 @@ from predicators.pretrained_model_interface import GoogleGeminiLLM, \
     GoogleGeminiVLM, LargeLanguageModel, OpenAILLM, OpenAIVLM, OpenRouterLLM, \
     OpenRouterVLM, VisionLanguageModel
 from predicators.pybullet_helpers.joint import JointPositions
-from predicators.settings import CFG, GlobalSettings
+from predicators.settings import CFG, GlobalSettings, arm_settings
 from predicators.structs import NSRT, Action, Array, AtomOptionTrajectory, \
     CausalProcess, DelayDistribution, DerivedPredicate, DummyOption, \
     EntToEntSub, GroundAtom, GroundAtomTrajectory, \
@@ -4832,6 +4832,9 @@ def reset_config_with_parser(parser: ArgumentParser,
     }
     arg_dict.update(vars(default_args))
     if args is not None:
+        # A benchmark arm's settings sit over the defaults and under the
+        # caller's, as on the command line.
+        arg_dict.update(arm_settings(args.get("approach", "")))
         arg_dict.update(args)
     if args is None or "render_state_dpi" not in args:
         # By default, use a small value for the rendering DPI, to avoid
