@@ -32,7 +32,7 @@ from tests.agent_sdk.test_prompt_goldens import _check_golden
 from tests.approaches.test_agent_continual_approach import _call, _config, \
     _result
 # pylint: disable-next=unused-import
-from tests.approaches.test_agent_continual_from_assets_approach import \
+from tests.approaches.test_agent_continual_real_to_sim_approach import \
     SCENE_SOURCE, _dispose_test_physics_clients
 
 # pylint: disable=protected-access
@@ -48,10 +48,11 @@ SIM_CALLS = {
 }
 # The probe core's calls and rollout modes, which the probe behind this
 # arm's ``sim`` does not have: the reports on a model file and the calls
-# that load one, the belief and its draws, and plan search.
-PROBE_CORE_ONLY = ("belief", "run_points", "suggest_probes", "refine", "score",
-                   "validate", "predicates", "check_restore", "task",
-                   "_run_joint_draws", "_run_rehearsal", "_run_belief_draws")
+# that load one, the belief and its draws, plan search and policies.
+PROBE_CORE_ONLY = ("belief", "run_points", "run_policy", "suggest_probes",
+                   "refine", "score", "validate", "predicates",
+                   "check_restore", "task", "_run_joint_draws",
+                   "_run_rehearsal", "_run_belief_draws")
 # The features the engine reads from a body; every other feature of an
 # object is kept from the state a rollout starts from.
 ENGINE_FEATURES = {

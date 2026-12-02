@@ -1,4 +1,4 @@
-"""The scene manifest handed to the arms that receive the scene assets.
+"""The scene manifest handed to the agentic real-to-sim arm.
 
 A real-to-sim pipeline delivers a scene graph: which bodies the scene
 holds, their shapes and meshes, their articulation, and which observed

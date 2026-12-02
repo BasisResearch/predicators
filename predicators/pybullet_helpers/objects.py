@@ -14,7 +14,7 @@ default_orn: Quaternion = (0.0, 0.0, 0.0, 1.0)
 
 # The asset each body was loaded from, keyed by (physics client, body id):
 # the asset path relative to the env assets directory and the global
-# scaling create_object applied. The scene manifest
+# scaling create_object applied. The scene manifest of the real-to-sim arm
 # reads it, so an agent building its own scene gets the same files.
 LOADED_ASSETS: Dict[Tuple[int, int], Tuple[str, float]] = {}
 # The asset build each record was made in. PyBullet reuses the client and

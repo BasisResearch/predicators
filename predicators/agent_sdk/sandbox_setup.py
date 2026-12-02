@@ -14,12 +14,12 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence, Union
+from typing import Any, Dict, Optional, Sequence, Tuple, Union
 
 from predicators.agent_sdk.tools.sandbox_guard import \
-    SANDBOX_ALLOWED_MODULES_PATTERN, SANDBOX_HIDDEN_MODULES_PATTERN, \
-    SANDBOX_INTROSPECTION, SANDBOX_PYTHON_BYPASS_PATTERN, \
-    SANDBOX_SYSTEM_ROOTS, SANDBOX_UNAVAILABLE_SUFFIX
+    SANDBOX_HIDDEN_MODULES_PATTERN, SANDBOX_INTROSPECTION, \
+    SANDBOX_PYTHON_BYPASS_PATTERN, SANDBOX_SYSTEM_ROOTS, \
+    SANDBOX_UNAVAILABLE_SUFFIX, allowed_modules_pattern
 
 logger = logging.getLogger(__name__)
 
@@ -216,7 +216,7 @@ VALIDATE_SANDBOX_SCRIPT = (_VALIDATE_SANDBOX_TEMPLATE.replace(
 # env, see ``pyguard_env``). Where the Bash hook screens command strings,
 # this vetoes the interpreter's own import and open events, so a script
 # cannot reach the hidden predicators modules, any predicators module
-# off the allowlist (SANDBOX_ALLOWED_MODULES_PATTERN), their
+# off the allowlist (sandbox_guard.allowed_modules_pattern), their
 # source, or the harness's run artifacts through computed paths or
 # ``importlib``. Still best effort: it is not OS-level isolation.
 # ---------------------------------------------------------------------------
@@ -530,21 +530,27 @@ def pyguard_env(sandbox_dir: str) -> Dict[str, str]:
     return {"PYTHONPATH": os.pathsep.join(parts)}
 
 
-def write_pyguard(sandbox_dir: str,
-                  repo_root: str,
-                  mounts_file: str = "/proc/self/mounts") -> str:
+def write_pyguard(
+    sandbox_dir: str,
+    repo_root: str,
+    mounts_file: str = "/proc/self/mounts",
+    extra_modules: Sequence[str] = ()
+) -> str:
     """Write the ``sitecustomize`` guard for ``sandbox_dir``; returns its
     directory (the value ``pyguard_env`` puts on PYTHONPATH).
 
     ``mounts_file`` is the mount table the guard reads for other
-    spellings of the repo (tests pass a fake one).
+    spellings of the repo (tests pass a fake one). ``extra_modules`` are
+    predicators modules this sandbox's python may import beside the
+    shared allowlist: the ones an arm's agent is told to import (see
+    ``GeneratedReference.imports``).
     """
     root = os.path.realpath(repo_root)
     guard = pyguard_dir(sandbox_dir)
     os.makedirs(guard, exist_ok=True)
     substitutions = {
         "__HIDDEN_MODULES_PATTERN__": SANDBOX_HIDDEN_MODULES_PATTERN,
-        "__ALLOWED_MODULES_PATTERN__": SANDBOX_ALLOWED_MODULES_PATTERN,
+        "__ALLOWED_MODULES_PATTERN__": allowed_modules_pattern(extra_modules),
         "__UNAVAILABLE_SUFFIX__": SANDBOX_UNAVAILABLE_SUFFIX,
         "__REPO_ROOT__": root,
         "__HIDDEN_DIRS__": list(HIDDEN_REPO_DIRS),
@@ -636,9 +642,15 @@ class GeneratedReference:
     module rewritten to import its copies under ``reference/``, or a
     document built from the level being played (the scene manifest).
     ``origin`` says what it was made from, for listings.
+
+    ``imports`` is for a file the arm's agent is told to import in its
+    own python: the predicators modules that import loads beside the
+    shared allowlist. The sandbox's python guard admits them in this
+    sandbox, and in no other arm's.
     """
     text: str
     origin: str
+    imports: Tuple[str, ...] = ()
 
 
 # Sandbox reference path -> a source file (relative to the repo root, or
@@ -735,7 +747,14 @@ def setup_sandbox_directory(
     #    (loaded through the session env, see pyguard_env).
     (claude_dir / "validate_sandbox.py").write_text(VALIDATE_SANDBOX_SCRIPT,
                                                     encoding="utf-8")
-    write_pyguard(str(sandbox), repo_root)
+    write_pyguard(str(sandbox),
+                  repo_root,
+                  extra_modules=sorted({
+                      module
+                      for source in registry.values()
+                      if isinstance(source, GeneratedReference)
+                      for module in source.imports
+                  }))
 
     # 5. CLAUDE.md
     (sandbox / "CLAUDE.md").write_text(claude_md_content, encoding="utf-8")

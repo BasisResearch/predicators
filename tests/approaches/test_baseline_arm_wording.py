@@ -54,7 +54,7 @@ from tests.agent_sdk.test_prompt_goldens import _check_golden
 from tests.approaches.test_agent_continual_approach import _call, _config, \
     _result
 # pylint: disable-next=unused-import
-from tests.approaches.test_agent_continual_from_assets_approach import \
+from tests.approaches.test_agent_continual_real_to_sim_approach import \
     _dispose_test_physics_clients
 
 # pylint: disable=protected-access
@@ -123,7 +123,7 @@ _STANDALONE: Patterns = [
     (r"\bfit(s|ted|ting)?\b", "the arm has no harness fit"),
     (r"(plan|parameter) search|repeated-trial|predicate scoring",
      "lists calls that the arm's probe does not have"),
-    (r"sim\.(predicates|render|run_async|gather|validate"
+    (r"sim\.(predicates|render|run_policy|run_async|gather|validate"
      r"|residuals)", "calls that the arm's probe does not have"),
     (r"engine-based|evaluator replay", "names the engine replay of a rule"),
 ]

@@ -13,9 +13,10 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, \
-    NamedTuple, Optional, Sequence, Set, Tuple
+from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Dict, \
+    Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
@@ -23,8 +24,8 @@ from predicators import utils
 from predicators.agent_sdk.predictive_check import check_prediction, \
     point_predicts
 from predicators.agent_sdk.preflight_audit import audit_safely
-from predicators.agent_sdk.primitive_policy import primitive_action, \
-    primitive_observation
+from predicators.agent_sdk.primitive_policy import open_primitive_policy, \
+    primitive_action, primitive_observation
 from predicators.agent_sdk.sketch_parsing import parse_sketch_from_text
 from predicators.agent_sdk.tools.context import LiveRehearsal, ToolContext
 from predicators.agent_sdk.tools.digests import render_options_digest
@@ -36,13 +37,13 @@ from predicators.observation_belief import atom_fractions, \
     describe_fractions, uncertain_atoms
 from predicators.observation_noise import ObservationNoise
 from predicators.run.episode import EpisodeOver, EpisodeState
-from predicators.run.interaction import ExecutePlan, ExecuteSkill, \
-    ExecutionObserver, ExecutionProgress, ExecutionRequest, GiveUp, \
-    PrimitiveAction, RequestReset, SkillExecution
+from predicators.run.interaction import ActionSelector, ExecutePlan, \
+    ExecutePolicy, ExecuteSkill, ExecutionObserver, ExecutionProgress, \
+    ExecutionRequest, GiveUp, PrimitiveAction, RequestReset, SkillExecution
 from predicators.run.recording import states_close
 from predicators.settings import CFG
-from predicators.structs import GroundAtom, Predicate, State, Task, _Option, \
-    excluded_object_type_names, step_option_labels
+from predicators.structs import Action, GroundAtom, Predicate, State, Task, \
+    _Option, excluded_object_type_names, step_option_labels
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle through approaches
     from predicators.run.continual import InvocationResult, \
@@ -57,14 +58,18 @@ CONTINUAL_TOOL_NAMES = [
     "skills_invoke",
     "skills_execute_plan",
 ]
+PRIMITIVE_TOOL_NAMES = [
+    "env_observe", "env_step", "env_reset", "give_up", "env_run_policy"
+]
 # The tools of continual_claim_check.
 CLAIM_TOOL_NAMES = ["claims_record", "claims_resolve"]
 # The tool of continual_provide_reward_model on an arm with no run_python.
 REWARD_MODEL_TOOL_NAMES = ["evaluate_trajectory"]
-ALL_CONTINUAL_TOOL_NAMES = (CONTINUAL_TOOL_NAMES + CLAIM_TOOL_NAMES +
-                            REWARD_MODEL_TOOL_NAMES)
-# The tool that drives the robot below the skill library.
-RAW_CONTROL_TOOL_NAMES = ("env_step", )
+ALL_CONTINUAL_TOOL_NAMES = list(
+    dict.fromkeys(CONTINUAL_TOOL_NAMES + PRIMITIVE_TOOL_NAMES +
+                  CLAIM_TOOL_NAMES + REWARD_MODEL_TOOL_NAMES))
+# The tools that drive the robot below the skill library.
+RAW_CONTROL_TOOL_NAMES = ("env_step", "env_run_policy")
 
 
 def play_tool_names(names: Sequence[str]) -> List[str]:
@@ -1156,10 +1161,14 @@ def build_continual_tools(
                                   with_state=with_state,
                                   render_path=render,
                                   env_predicates=env_predicates)
-        # Skill agents need current proprioception too, including before
-        # the first action and after reset. Avoid repeating object data.
-        full = primitive_observation(session)
-        control = {k: full[k] for k in ("joint_positions", "action_space")}
+        control = primitive_observation(session)
+        if "env_run_policy" not in wanted:
+            # Skill agents need current proprioception too, including before
+            # the first action and after reset. Avoid repeating object data.
+            control = {
+                k: control[k]
+                for k in ("joint_positions", "action_space")
+            }
         text = "[control] " + json.dumps(control) + "\n" + text
         return text
 
@@ -1228,6 +1237,72 @@ def build_continual_tools(
             return _text_result(text)
         except Exception as e:  # pylint: disable=broad-except
             return _protocol_error(e)
+
+    @tool(
+        "env_run_policy",
+        "Execute a sandbox Python file defining get_action(observation, "
+        "memory). It returns one low-level vector or None to stop. Each "
+        "action costs one step. Receives the current observable JSON frame, "
+        "joint positions, action-space contract, goal and step counts. "
+        "Memory and module globals persist within this call only. Stops on "
+        "None, max_steps, WIN, GAME_OVER, a cap, or an error." + speed_rule, {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string"
+                },
+                "max_steps": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+            },
+            "required": ["path", "max_steps"],
+        })
+    async def env_run_policy(args: Dict[str, Any]) -> Dict[str, Any]:
+        ended = _ended()
+        if ended is not None:
+            return ended
+        gated = _raw_gated()
+        if gated is not None:
+            return gated
+        progress = ExecutionProgress()
+
+        @asynccontextmanager
+        async def open_controller() -> AsyncIterator[ActionSelector]:
+            if not ctx.sandbox_dir:
+                raise ValueError("policy execution requires a sandbox")
+            obs = session.observe()
+            seconds = min(
+                CFG.agent_sdk_python_call_timeout,
+                obs.ledger.wall_clock_cap_seconds - obs.ledger.active_seconds)
+            async with open_primitive_policy(str(args.get("path", "")),
+                                             ctx.sandbox_dir,
+                                             seconds) as policy:
+
+                async def get_action(
+                        observation: ProtocolObservation) -> Optional[Action]:
+                    values = await policy.action(
+                        primitive_observation(session, observation))
+                    if values is None:
+                        return None
+                    return primitive_action(values, session.action_space)
+
+                yield get_action
+
+        try:
+            await _execute(
+                ExecutePolicy(open_controller, args.get("max_steps", 0)),
+                progress)
+            return _text_result(
+                f"policy applied {progress.steps} step(s)\n" +
+                _observe_text(True, f"policy_{state.charged_calls:04d}"))
+        except Exception as e:  # pylint: disable=broad-except
+            # A step that reaches a run cap is recorded before step() raises.
+            result = _protocol_error(e)
+            result["content"][0]["text"] = (
+                f"policy applied {progress.steps} step(s) before stopping\n" +
+                result["content"][0]["text"])
+            return result
 
     @tool(
         "env_reset",
@@ -1722,6 +1797,7 @@ def build_continual_tools(
         "evaluate_trajectory": evaluate_trajectory,
         "claims_record": claims_record,
         "claims_resolve": claims_resolve,
+        "env_run_policy": env_run_policy,
         "env_observe": env_observe,
         "env_step": env_step,
         "env_reset": env_reset,

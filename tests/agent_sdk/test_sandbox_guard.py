@@ -22,7 +22,8 @@ from predicators.agent_sdk.tools.sandbox_guard import \
     SANDBOX_ALLOWED_MODULES, SANDBOX_ALLOWED_MODULES_PATTERN, \
     SANDBOX_ALLOWED_PACKAGES, SANDBOX_EXTRA_MODULES, \
     SANDBOX_MODEL_FILE_MODULES, _screen_text_for_sandbox_escape, \
-    agent_code_import_refusal, model_file_import_refusal
+    agent_code_import_refusal, allowed_modules_pattern, \
+    model_file_import_refusal
 
 # (text, should_block) — exercised against both the in-process screen and
 # the live hook script (as a Bash command).
@@ -259,6 +260,11 @@ def test_allowed_modules_pattern_is_exact() -> None:
         assert spec is not None, name
         is_package = spec.submodule_search_locations is not None
         assert is_package == (name in SANDBOX_ALLOWED_PACKAGES), name
+    # An arm's own extra modules are admitted exactly as well.
+    wider = re.compile(
+        allowed_modules_pattern(["predicators.pybullet_helpers.link"]))
+    assert wider.fullmatch("predicators.pybullet_helpers.link")
+    assert not wider.fullmatch("predicators.pybullet_helpers.links")
     assert not allowed.fullmatch("predicators.pybullet_helpers.link")
 
 

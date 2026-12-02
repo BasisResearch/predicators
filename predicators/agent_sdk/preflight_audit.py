@@ -23,8 +23,9 @@ from predicators.agent_sdk.tools.budget import suspend_budget_watchdog
 from predicators.agent_sdk.tools.context import absolute_rollout_seed
 from predicators.agent_sdk.tools.verdicts import _EvalStateCollector, \
     evaluate_states_with, task_evaluator
-from predicators.run.interaction import ExecutePlan, ExecuteSkill, \
-    ExecutionProgress, ExecutionRequest, PrimitiveAction, RequestReset
+from predicators.run.interaction import ExecutePlan, ExecutePolicy, \
+    ExecuteSkill, ExecutionProgress, ExecutionRequest, PrimitiveAction, \
+    RequestReset
 from predicators.settings import CFG
 from predicators.structs import Task, step_option_labels
 
@@ -75,6 +76,8 @@ class PreflightAudit:
                        run_step=obs.ledger.run_steps)
             if isinstance(request, RequestReset):
                 row.update(status="not_requested", reason="reset")
+            elif isinstance(request, ExecutePolicy):
+                row["reason"] = "closed-loop raw policy rehearsal unavailable"
             elif not self._simulator.is_file():
                 row["reason"] = "no candidate model"
             elif self._seconds >= CFG.continual_validation_audit_seconds:

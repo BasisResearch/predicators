@@ -89,12 +89,15 @@ SANDBOX_ALLOWED_MODULES = (
 )
 # Packages allowed with every module under them (vendored code).
 SANDBOX_ALLOWED_PACKAGE_TREES = ("predicators.third_party", )
-# Packages allowed beside that set: ``agent_sdk`` and ``code_sim_learning``
-# themselves, which hold nothing an arm lacks. With a package importable,
-# a refusal names the module the code asked for, and the hidden modules
-# under it keep their own message.
+# Modules allowed beside that set. None holds anything an arm lacks:
+# - the policy worker, the harness's own entry point inside a guarded
+#   python (primitive_policy.open_primitive_policy), and its package;
+# - the ``code_sim_learning`` package itself, which holds a docstring.
+#   With it importable, a refusal names the module the code asked for,
+#   and the hidden modules under it keep their own message.
 SANDBOX_EXTRA_MODULES = (
     "predicators.agent_sdk",
+    "predicators.agent_sdk.primitive_policy_worker",
     "predicators.code_sim_learning",
 )
 # The packages among the names above. A name read from a package may be
@@ -107,13 +110,21 @@ SANDBOX_ALLOWED_PACKAGES = (
     "predicators.pybullet_helpers",
 )
 
-# The pattern of the module names agent code may import (``re.fullmatch``).
+
+def allowed_modules_pattern(extra: Sequence[str] = ()) -> str:
+    """The pattern of the module names agent code may import
+    (``re.fullmatch``), with the modules ``extra`` admitted beside the shared
+    list."""
+    exact = SANDBOX_ALLOWED_MODULES + SANDBOX_EXTRA_MODULES + tuple(extra)
+    return "(?:" + "|".join(
+        [re.escape(m) for m in exact] +
+        [re.escape(t) + r"(?:\.\w+)*"
+         for t in SANDBOX_ALLOWED_PACKAGE_TREES]) + ")"
+
+
 # One pattern for both guards: the sandbox python guard
 # (sandbox_setup.write_pyguard) and the text screen below.
-SANDBOX_ALLOWED_MODULES_PATTERN = "(?:" + "|".join(
-    [re.escape(m) for m in SANDBOX_ALLOWED_MODULES + SANDBOX_EXTRA_MODULES] +
-    [re.escape(t) + r"(?:\.\w+)*"
-     for t in SANDBOX_ALLOWED_PACKAGE_TREES]) + ")"
+SANDBOX_ALLOWED_MODULES_PATTERN = allowed_modules_pattern()
 # What a model file (``simulator.py``) may import beside the modules
 # above. The harness loads that file in its own process, and the agent
 # is shown these two imports: the model contract's example imports

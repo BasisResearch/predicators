@@ -78,6 +78,11 @@ class ForwardResult:
     # real, horizon-capped executor would spend to first reach the goal), or
     # None if the goal was never reached.
     actions_to_goal: Optional[int] = None
+    # Closed-loop policy runs only (``execute_policy_forward``): the fatal
+    # policy-code error that ended the episode (get_option raised, returned
+    # an unparsable line, or ungroundable option), or None. Fixed-plan
+    # execution never sets it.
+    policy_error: Optional[str] = None
     # Where execution stopped: the failing step's own post-state when that
     # step ran and failed partway (a real skill that fails leaves the world
     # where it stopped), else ``final_state``. None from callers that do

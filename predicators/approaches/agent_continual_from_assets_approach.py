@@ -44,8 +44,8 @@ class AgentContinualFromAssetsApproach(AgentContinualApproach):
     # rehearsal samples the engine materials the model does not declare
     # (unless belief_keep_undeclared_materials keeps them at the scene's
     # values).
-    # The arms with no harness fit turn this off: they fit nothing, sample
-    # nothing and keep the declared ranges.
+    # The real-to-sim comparison fits nothing, samples nothing and keeps
+    # the declared ranges.
     _belief_over_guesses = True
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:

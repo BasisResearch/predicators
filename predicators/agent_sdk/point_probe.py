@@ -352,6 +352,29 @@ class SimProbe:
         assert isinstance(result, (ProbeResult, ProbeTrialsResult))
         return result
 
+    def run_policy(
+        self,
+        trials: int = 1,
+        seed: Optional[int] = None,
+        source: Optional[str] = None,
+    ) -> Union[ProbeResult, ProbeTrialsResult]:
+        """Run ./policy.py closed-loop FROM THE CURRENT STATE.
+
+        Policy-mode counterpart of ``run``: loads the sandbox's
+        ``policy.py`` fresh (or executes ``source`` directly) and drives
+        its ``get_option(state, memory)`` through your simulator. Option
+        failures land in ``memory['last_failure']`` and the policy is
+        asked again; get_option bugs end the episode.
+
+        Starting from the CURRENT state is the point: perturb or advance
+        the state first (``reset(mods=...)``, a partial ``run``) and
+        check that the policy RECOVERS from off-nominal states, not just
+        the initial one. ``trials=N`` repeats the rollout from the SAME
+        current state on fresh envs (fresh policy memory per trial).
+        Nothing runs in the environment.
+        """
+        return self._probe.run_policy(trials=trials, seed=seed, source=source)
+
     def run_async(self, plan_text: str, **kwargs: Any) -> Any:
         """Launch ``run(plan_text, ...)`` in a forked child; return a handle
         immediately.
