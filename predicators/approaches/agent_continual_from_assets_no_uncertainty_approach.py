@@ -35,13 +35,28 @@ from predicators.agent_sdk.point_probe import reward_model
 from predicators.agent_sdk.sandbox_setup import GeneratedReference, \
     ReferenceFiles
 from predicators.agent_sdk.tools.exploration import ProbeSurface
-from predicators.approaches.agent_continual_ablation_approach import \
-    AgentContinualNoUncertaintyApproach
 from predicators.approaches.agent_continual_from_assets_approach import \
     AgentContinualFromAssetsApproach
 from predicators.code_sim_learning.fit_space import ParamSpec
 from predicators.settings import CFG
 
+# What a point estimate runs without: uncertainty decisions, a parameter
+# belief, information seeking, noise filtering and the joint draws. The arm
+# is not told about the observation noise, and the harness fits its model.
+_POINT_ESTIMATE_OFF = (
+    "continual_uncertainty_decisions",
+    "agent_sim_learn_param_uncertainty",
+    "agent_explorer_info_seeking",
+    "agent_explorer_info_seeking_adaptive",
+    "agent_explorer_info_seeking_noise_aware",
+    "code_sim_learning_interval_belief",
+    "code_sim_learning_carry_posterior",
+    "agent_sim_learn_declared_params_only",
+    "code_sim_learning_rollout_noise_filter",
+    "continual_belief_frame",
+    "belief_joint_draws",
+    "continual_obs_noise_declared",
+)
 # The harness switches this arm refuses. All but the last read a belief,
 # its joint draws or a harness-run rehearsal. Most would do nothing without
 # the draws, and two would refuse every skill request:
@@ -216,7 +231,7 @@ def reference_wording(name: str, source: Any) -> GeneratedReference:
 
 
 class AgentContinualFromAssetsNoUncertaintyApproach(
-        AgentContinualFromAssetsApproach, AgentContinualNoUncertaintyApproach):
+        AgentContinualFromAssetsApproach):
     """Agent-built scene models, a harness fit, point estimates only, and
     nothing withheld named to the agent."""
 
@@ -251,6 +266,10 @@ class AgentContinualFromAssetsNoUncertaintyApproach(
                     "reads that path as its working directory; give this "
                     "arm a name, a menu key and a round that name nothing "
                     "the arm leaves out")
+        wrong = [name for name in _POINT_ESTIMATE_OFF if getattr(CFG, name)]
+        if wrong:
+            raise ValueError("Invalid point-estimate configuration: " +
+                             ", ".join(wrong))
         super().__init__(*args, **kwargs)
 
     @classmethod

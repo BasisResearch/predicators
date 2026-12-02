@@ -16,8 +16,6 @@ from predicators.agent_sdk.belief_probe import BeliefProbe
 from predicators.agent_sdk.tools.program_synthesis import \
     STANDALONE_PROBE_ABSENT
 from predicators.approaches import create_approach
-from predicators.approaches.agent_continual_ablation_approach import \
-    AgentContinualNoUncertaintyApproach
 from predicators.envs import create_new_env
 from predicators.envs.pybullet_env import PyBulletEnv
 from predicators.ground_truth_models import get_gt_options
@@ -39,29 +37,10 @@ SEEDS = set(range(5))
 # The twin-backed arms outside the benchmark, which the benchmark's arms
 # derive from. Each runs the benchmark's shared flags with these settings
 # over the joint belief.
-_NO_UNCERTAINTY = {
-    "continual_require_model_on_test": True,
-    "code_sim_learning_rollout_noise_filter": False,
-    "continual_belief_frame": False,
-    "continual_uncertainty_decisions": False,
-    "agent_sim_learn_param_uncertainty": False,
-    "agent_explorer_info_seeking": False,
-    "agent_explorer_info_seeking_adaptive": False,
-    "agent_explorer_info_seeking_noise_aware": False,
-    "code_sim_learning_interval_belief": False,
-    "code_sim_learning_carry_posterior": False,
-    "belief_joint_draws": 0,
-    "continual_obs_noise_declared": False,
-}
 OFF_BENCHMARK: Dict[str, Dict[str, Any]] = {
     "agent_continual": {
         "continual_require_model_on_test": True,
     },
-    "agent_continual_no_fitting": {
-        "continual_require_model_on_test": True,
-        "agent_sim_learn_declared_params_only": True,
-    },
-    "agent_continual_no_uncertainty": _NO_UNCERTAINTY,
     "agent_continual_zero_shot": {
         "continual_provide_scene_package": True,
         "continual_provide_reward_model": True,
@@ -168,30 +147,13 @@ def test_comparison_config_matches_existing_domains(monkeypatch: Any) -> None:
     assert not point["continual_obs_noise_declared"]
 
 
-@pytest.mark.parametrize("flag", [
-    "continual_belief_frame", "code_sim_learning_rollout_noise_filter",
-    "continual_obs_noise_declared"
-])
-def test_no_uncertainty_rejects_smoothing(flag: str) -> None:
-    """A config override cannot silently restore denoising, or the noise
-    declaration, in this arm."""
-    cfg = _arm_config("boil", "agent_continual_no_uncertainty")
-    utils.reset_config({
-        **{k: v
-           for k, v in cfg.flags.items() if k != "log"}, flag: True
-    })
-    # Contract validation must fail before constructing an environment.
-    with pytest.raises(ValueError, match=flag):
-        AgentContinualNoUncertaintyApproach()
-
-
 @pytest.mark.parametrize("domain",
                          ["boil", "bridge", "fan", "domino", "balloons"])
-@pytest.mark.parametrize("arm",
-                         ["no_fitting", "no_uncertainty", "oracle_dynamics"])
-def test_ablation_play_tools(tmp_path: Any, monkeypatch: Any, arm: str,
-                             domain: str) -> None:
-    """No-uncertainty uses raw observations; tools enforce arm restrictions."""
+def test_oracle_play_tools(tmp_path: Any, monkeypatch: Any,
+                           domain: str) -> None:
+    """The oracle arm's tools offer the supplied model and no way to fit, read
+    or change it."""
+    arm = "oracle_dynamics"
     cfg = _arm_config(domain, f"agent_continual_{arm}")
     _config(tmp_path, **_scripted_flags(cfg, tmp_path))
     env = create_new_env(cfg.env, do_cache=False, use_gui=False)
@@ -203,100 +165,53 @@ def test_ablation_play_tools(tmp_path: Any, monkeypatch: Any, arm: str,
     def query(message: str, *_args: Any, **_kwargs: Any) -> Any:
         ctx = agent._tool_context  # pylint: disable=protected-access
         # The first query's model status matches what the arm can do.
-        if arm == "oracle_dynamics":
-            assert ("the supplied simulator, fixed for the run and not "
-                    "exposed as source") in message
-            assert "sim.fit()" not in message
-        elif arm == "no_fitting":
-            assert "the harness fits nothing" in message
-            assert "sim.fit()" not in message
-        else:
-            assert "call `sim.fit()`" in message
+        assert ("the supplied simulator, fixed for the run and not "
+                "exposed as source") in message
+        assert "sim.fit()" not in message
         observation = _call(agent, "env_observe")
-        # The no-uncertainty arm is not told about the noise at all.
-        assert ("[noise]" in observation) is (arm != "no_uncertainty")
+        assert "[noise]" in observation
         assert "[objects]" in observation
         prompt = agent._play_system_prompt()  # pylint: disable=protected-access
         tool_description = next(t.description for t in ctx.extra_mcp_tools
                                 if t.name == "run_python")
-        if arm == "no_uncertainty":
-            assert "[belief]" not in observation
-            assert "[atoms under the belief]" not in observation
-            assert "No explicit uncertainty handling" in prompt
-            session = agent._play_session  # pylint: disable=protected-access
-            obs = session.observe()
-            assert obs.belief is None
-            assert "do not average, smooth, or filter" in prompt
-            for word in ("Observation noise", "sigma", "noisy", "denoise"):
-                assert word not in prompt, word
-            probe = BeliefProbe(ctx)
-            with pytest.raises(ValueError, match="Explicit uncertainty"):
-                probe.belief()
-            with pytest.raises(ValueError, match="Disagreement"):
-                probe.suggest_probes("")
-            with pytest.raises(ValueError, match="Explicit uncertainty"):
-                probe.run("", physics_sweep=True)
-            with pytest.raises(ValueError, match="Explicit uncertainty"):
-                probe.run("", belief_draws=2)
-            # Numerical fitting remains installed even before any data.
-            assert ctx.probe_fit_provider is not None
-        elif arm == "oracle_dynamics":
-            assert "Oracle dynamics comparison" in prompt
-            assert "not exposed as source" in prompt
-            assert "unavailable" in BeliefProbe(ctx).fit()
-            # The supplied model never enters the sandbox, and nothing the
-            # agent can read names its calibration constants.
-            assert ctx.sandbox_dir is not None
-            assert not os.path.exists(
-                os.path.join(ctx.sandbox_dir, "simulator.py"))
-            paths = agent._resolve_synthesis_paths()  # pylint: disable=protected-access
-            assert os.path.isfile(paths.simulator_file)
-            assert not paths.simulator_file.startswith(ctx.sandbox_dir)
-            # Parameter names appear nowhere the agent reads; the values
-            # appear in no probe report and no sandbox file name (the
-            # query and observation carry unrelated numbers such as skill
-            # ranges, so values are not checked there).
-            reports = [
-                BeliefProbe(ctx).validate(),
-                BeliefProbe(ctx).residuals(),
-                _sandbox_listing(ctx)
-            ]
-            for text in [prompt, message, observation, tool_description
-                         ] + reports:
-                leaked = _leaked_calibration(domain, text, values=False)
-                assert not leaked, (arm, leaked, text[:400])
-            for text in reports:
-                leaked = _leaked_calibration(domain, text, values=True)
-                assert not leaked, (arm, leaked, text[:400])
-            with open(paths.simulator_file, encoding="utf-8") as f:
-                assert re.search(r"AGENT_PARAM_SPECS(: [^=]+)? = \[\]",
-                                 f.read())
-        else:
-            assert "No harness parameter fitting" in prompt
-            assert "Do not implement an optimizer" not in prompt
-            assert "parameter estimation is disabled" in BeliefProbe(ctx).fit()
+        assert "Oracle dynamics comparison" in prompt
+        assert "not exposed as source" in prompt
+        assert "unavailable" in BeliefProbe(ctx).fit()
+        # The supplied model never enters the sandbox, and nothing the
+        # agent can read names its calibration constants.
+        assert ctx.sandbox_dir is not None
+        assert not os.path.exists(os.path.join(ctx.sandbox_dir,
+                                               "simulator.py"))
+        paths = agent._resolve_synthesis_paths()  # pylint: disable=protected-access
+        assert os.path.isfile(paths.simulator_file)
+        assert not paths.simulator_file.startswith(ctx.sandbox_dir)
+        # Parameter names appear nowhere the agent reads; the values
+        # appear in no probe report and no sandbox file name (the
+        # query and observation carry unrelated numbers such as skill
+        # ranges, so values are not checked there).
+        reports = [
+            BeliefProbe(ctx).validate(),
+            BeliefProbe(ctx).residuals(),
+            _sandbox_listing(ctx)
+        ]
+        for text in [prompt, message, observation, tool_description] + reports:
+            leaked = _leaked_calibration(domain, text, values=False)
+            assert not leaked, (arm, leaked, text[:400])
+        for text in reports:
+            leaked = _leaked_calibration(domain, text, values=True)
+            assert not leaked, (arm, leaked, text[:400])
+        with open(paths.simulator_file, encoding="utf-8") as f:
+            assert re.search(r"AGENT_PARAM_SPECS(: [^=]+)? = \[\]", f.read())
         # The run_python description offers only what the arm's probe
         # accepts.
-        if arm in {"oracle_dynamics", "no_fitting"}:
-            assert "sim.fit" not in tool_description
-            assert "PARAMS UNFITTED" not in tool_description
-        else:
-            assert "sim.fit(" in tool_description
-        if arm == "oracle_dynamics":
-            assert "no `simulator.py` to read or write" in tool_description
-            assert "phys_params" not in tool_description
-        else:
-            assert "write `simulator.py`" in tool_description
-        if arm == "no_uncertainty":
-            assert "belief_draws" not in tool_description
-            assert "suggest_probes" not in tool_description
-            assert "physics_sweep=True" not in tool_description
-        elif int(utils.CFG.belief_joint_draws) > 0:
-            # The joint belief's rehearsal replaces belief_draws.
-            assert "joint draws of the belief" in tool_description
-            assert "belief_draws" not in tool_description
-        else:
-            assert "belief_draws" in tool_description
+        assert "sim.fit" not in tool_description
+        assert "PARAMS UNFITTED" not in tool_description
+        assert "no `simulator.py` to read or write" in tool_description
+        assert "phys_params" not in tool_description
+        # The joint belief's rehearsal replaces belief_draws.
+        assert int(utils.CFG.belief_joint_draws) > 0
+        assert "joint draws of the belief" in tool_description
+        assert "belief_draws" not in tool_description
         assert "step applied" in _call(agent,
                                        "env_step",
                                        action=[0.0] *
