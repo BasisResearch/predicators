@@ -32,6 +32,18 @@ _ROBOT_TYPE = Type("robot", ["x"])
 _RESIDUAL_FEATURES = {"domino": ["x"]}
 
 
+@pytest.fixture(autouse=True, scope="module")
+def _default_settings() -> None:
+    """Start this module from the default settings.
+
+    Most tests here read the fit settings without a reset of their own.
+    Settings that an earlier test module left on (a prior that spans the
+    declared range, from an arm's table) sent eight of them down another
+    fit path.
+    """
+    utils.reset_config({})
+
+
 def _trajectory(domino_xs, robot_xs=None):
     """Build a (states, actions) trajectory from per-step feature values."""
     domino = Object("d0", _DOMINO_TYPE)
