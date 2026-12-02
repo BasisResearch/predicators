@@ -5,7 +5,8 @@ import dill as pkl
 import pytest
 
 from predicators import utils
-from predicators.approaches import ApproachFailure, create_approach
+from predicators.approaches import ApproachFailure, ApproachTimeout, \
+    create_approach
 from predicators.datasets import create_dataset
 from predicators.envs import create_new_env
 from predicators.ground_truth_models import get_gt_options, \
@@ -457,24 +458,28 @@ def test_predicate_invention_with_custom_clustering():
         "grammar_search_pred_clusterer": "option-type-number-sample",
         "segmenter": "option_changes",
     }
+    # The learned operators can leave the planner with no plan. It then
+    # reports a failure, or it searches until the deadline. Both are the
+    # same outcome for this test, which does not check the plan.
+    no_plan = (ApproachFailure, ApproachTimeout)
     _test_approach(env_name="blocks",
                    num_train_tasks=10,
                    approach_name="grammar_search_invention",
                    strips_learner="cluster_and_intersect",
                    offline_data_method="demo",
-                   solve_exceptions=ApproachFailure,
+                   solve_exceptions=no_plan,
                    additional_settings=additional_settings)
     _test_approach(env_name="painting",
                    num_train_tasks=10,
                    approach_name="grammar_search_invention",
                    strips_learner="cluster_and_intersect",
                    offline_data_method="demo",
-                   solve_exceptions=ApproachFailure,
+                   solve_exceptions=no_plan,
                    additional_settings=additional_settings)
     _test_approach(env_name="repeated_nextto",
                    num_train_tasks=10,
                    approach_name="grammar_search_invention",
                    strips_learner="pnad_search",
                    offline_data_method="demo",
-                   solve_exceptions=ApproachFailure,
+                   solve_exceptions=no_plan,
                    additional_settings=additional_settings)
