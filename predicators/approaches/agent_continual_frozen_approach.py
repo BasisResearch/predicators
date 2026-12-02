@@ -10,7 +10,6 @@ from predicators.agent_sdk.prompt_templates import render
 from predicators.agent_sdk.tools.exploration import ProbeSurface
 from predicators.approaches.agent_continual_approach import \
     AgentContinualApproach
-from predicators.envs.pybullet_balloons_base import PyBulletBalloonsBaseEnv
 from predicators.settings import CFG
 
 if TYPE_CHECKING:
@@ -201,67 +200,6 @@ class AgentContinualZeroShotApproach(AgentContinualApproach):
     def _rehydrate_from_artifacts(self) -> None:
         self._restore_frozen_model()
         super()._rehydrate_from_artifacts()
-
-
-class AgentContinualSceneOnlyApproach(AgentContinualZeroShotApproach):
-    """Scene-only: the exact scene twin and base calibration, no mechanisms.
-
-    The frozen model is the supplied base simulator with its miscalibrated
-    base constants corrected and nothing else: no mechanism code, no
-    fitting, no model edits. The agent still plans, infers state and
-    adapts from observations. Logs before Sept 18, 2026 carry the arm's
-    former name, agent_continual_oracle_scene.
-    """
-
-    _save_suffix = "AgentContinualSceneOnly"
-    _frozen_prompt_section = "scene_only"
-    _frozen_model_supplied = True
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self._frozen_model_source = self._scene_source()
-
-    @classmethod
-    def get_name(cls) -> str:
-        return "agent_continual_scene_only"
-
-    @staticmethod
-    def _scene_source() -> str:
-        # The supplied base already has exact assets and robot articulation.
-        # Only these domains deliberately miscalibrate base body parameters
-        # in this sweep. Keep the environment's task-generation flags intact.
-        params: Dict[str, float] = {}
-        if CFG.env == "pybullet_domino":
-            params["lateral_friction"] = float(CFG.domino_true_friction)
-        elif CFG.env == "pybullet_balloons":
-            for i, (name, _) in enumerate(PyBulletBalloonsBaseEnv.BOX_PALETTE):
-                params[f"mass_{name}"] = float(CFG.balloons_box_masses[i])
-            params["air_drag"] = float(CFG.balloons_drag)
-        elif CFG.env not in {
-                "pybullet_bridge", "pybullet_fan", "pybullet_boil"
-        }:
-            raise ValueError("Scene-only calibration not audited for " +
-                             CFG.env)
-        # Declared as no parameter at all: the probe's reports and the
-        # predicate loader's ``params`` view then carry no constant to
-        # leak, and the file itself never enters the sandbox.
-        return ("# Fixed scene geometry, articulation, and base calibration.\n"
-                "# No release, lift, curing, filling, heating or wind code.\n"
-                f"_FIXED_PARAMS = {dict(sorted(params.items()))!r}\n"
-                "class SceneOnly(BaseSimulator):\n"
-                "    AGENT_PARAM_SPECS = []\n"
-                "    RESIDUAL_FEATURES = {}\n"
-                "    def __init__(self, *args, **kwargs):\n"
-                "        super().__init__(*args, **kwargs)\n"
-                "        if _FIXED_PARAMS:\n"
-                "            self.apply_physical_param_overrides("
-                "dict(_FIXED_PARAMS))\n"
-                "    def _domain_specific_step(self):\n"
-                "        pass\n"
-                "RESIDUAL_ENV = SceneOnly\n")
-
-    def _fit_status_text(self) -> str:
-        return "fixed scene-only base calibration; mechanisms omitted"
 
 
 class AgentContinualOracleDynamicsApproach(AgentContinualZeroShotApproach):

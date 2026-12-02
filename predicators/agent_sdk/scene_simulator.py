@@ -42,11 +42,11 @@ from predicators.structs import Action, State, step_option_labels
 
 # The probe core's calls that the probe behind this arm's ``sim`` does not
 # have either: the reports on a model file and the calls that load one,
-# the experiment ranking over parameters, policies and runs at given
-# physical values. (The core has no harness fit.)
+# the experiment ranking over parameters and runs at given physical
+# values. (The core has no harness fit.)
 SCENE_SIMULATOR_PROBE_ABSENT = frozenset({
     "score", "validate", "predicates", "check_restore", "suggest_probes",
-    "run_policy", "run_points"
+    "run_points"
 })
 
 # Passages of the probe core's notes that speak of a model the agent

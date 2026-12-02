@@ -1,9 +1,9 @@
 """The scene package: the engine wrapper, the scene manifest and the asset
 files the scene's bodies were loaded from, as read-only sandbox references.
 
-The agentic real-to-sim arm builds its scene from them, and EMPIRIC can
-receive them beside its twin (``continual_provide_scene_package``). The
-direct agent and the standalone model get the manifest and the asset
+EMPIRIC from assets builds its scene from them, and a twin-backed arm
+can receive them beside its twin (``continual_provide_scene_package``).
+The direct agent and the standalone model get the manifest and the asset
 files alone (the scene assets): neither has a simulator of any kind, and
 each may use them however it likes.
 """
