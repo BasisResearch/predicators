@@ -26,7 +26,7 @@ from predicators.agent_sdk.tools.continual_tools import \
     parse_plan_lines, play_tool_names
 from predicators.approaches import create_approach
 from predicators.approaches.agent_continual_approach import \
-    AgentContinualModelFreeApproach
+    AgentContinualDirectApproach
 from predicators.envs import create_new_env
 from predicators.envs.pybullet_fan import PyBulletFanEnv
 from predicators.ground_truth_models import get_gt_options
@@ -159,7 +159,7 @@ def test_controller_diagnostics_are_private(tmp_path: Any, monkeypatch: Any,
 def test_shared_controller_references_are_public_api(env_name: str) -> None:
     """The MF arm supplies API documentation instead of engine source."""
     utils.reset_config({"env": env_name})
-    approach = object.__new__(AgentContinualModelFreeApproach)
+    approach = object.__new__(AgentContinualDirectApproach)
     references = approach._get_sandbox_reference_files()  # pylint: disable=protected-access
     assert references == {
         "skills.md": "predicators/agent_sdk/prompts/public_skills.md"

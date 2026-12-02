@@ -18,8 +18,7 @@ from predicators.ground_truth_models import get_gt_options
 from predicators.run.continual import ContinualRun
 
 
-@pytest.mark.parametrize("arm",
-                         ["agent_continual", "agent_continual_model_free"])
+@pytest.mark.parametrize("arm", ["agent_continual", "agent_continual_direct"])
 def test_wait_lengths_and_current_joints(tmp_path: Any, arm: str) -> None:
     """Both arms see current joints before acting, after a step and on
     reset."""

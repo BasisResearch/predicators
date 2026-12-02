@@ -2846,13 +2846,13 @@ class GlobalSettings:
     # the scene manifest (bodies, shapes, joints, colours; no masses,
     # frictions or damping) and the URDF and mesh files, under
     # ./reference/. The domain twin still backs the model. On the direct
-    # agent (agent_continual_model_free) the files are plain references:
+    # agent (agent_continual_direct) the files are plain references:
     # no simulator, no model files, no gate; the agent only solves levels.
     continual_provide_scene_package = False
 
     # The baseline arms with no supplied simulator receive each level's
     # reward model, the public helper the EMPIRIC arms have: the direct
-    # agent (agent_continual_model_free) as the evaluate_trajectory tool,
+    # agent (agent_continual_direct) as the evaluate_trajectory tool,
     # the standalone arm (agent_continual_program_world_model) as
     # evaluate_trajectory in run_python. It returns only reward, solved
     # and a note. No engine backs it, so a rule that replays physics (the

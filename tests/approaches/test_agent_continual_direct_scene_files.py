@@ -6,7 +6,7 @@ from typing import Any, Dict, List
 from predicators.agent_sdk.arms import DIRECT
 from predicators.approaches import create_approach
 from predicators.approaches.agent_continual_approach import \
-    AgentContinualModelFreeApproach
+    AgentContinualDirectApproach
 from predicators.envs import create_new_env
 from predicators.ground_truth_models import get_gt_options
 from predicators.run.continual import ContinualRun
@@ -22,15 +22,13 @@ from tests.approaches.test_agent_continual_from_assets_approach import \
 
 
 def _arm_flags(env_name: str) -> Dict[str, Any]:
-    # The Direct agent's settings with the skill reference file, which the
-    # model-free class has by default, and the scene files.
-    flags = {
-        k: v
-        for k, v in DIRECT.items() if k != "continual_provide_skills_reference"
-    }
+    # The Direct agent's settings with the skill reference file turned on (a
+    # variant these tests cover) and the scene files.
+    flags = dict(DIRECT)
+    flags["continual_provide_skills_reference"] = True
     flags.update(_shared_benchmark_flags(env_name))
     flags.update(continual_provide_scene_package=True,
-                 approach="agent_continual_model_free",
+                 approach="agent_continual_direct",
                  env=env_name,
                  continual_render=False,
                  continual_make_video=False)
@@ -40,11 +38,11 @@ def _arm_flags(env_name: str) -> Dict[str, Any]:
 def _make(tmp_path: Any, **overrides: Any) -> Any:
     _config(tmp_path, **{**_arm_flags("pybullet_boil"), **overrides})
     env = create_new_env("pybullet_boil", do_cache=False, use_gui=False)
-    approach = create_approach("agent_continual_model_free", env.predicates,
+    approach = create_approach("agent_continual_direct", env.predicates,
                                get_gt_options(env.get_name()), env.types,
                                env.action_space,
                                [t.task for t in env.get_train_tasks()])
-    assert isinstance(approach, AgentContinualModelFreeApproach)
+    assert isinstance(approach, AgentContinualDirectApproach)
     return env, approach
 
 
