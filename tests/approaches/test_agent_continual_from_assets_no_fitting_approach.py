@@ -42,11 +42,11 @@ from tests.agent_sdk.test_model_validation import _Workbench
 from tests.agent_sdk.test_prompt_goldens import _check_golden
 from tests.agent_sdk.test_rollout_residuals import _NOOP_SIMULATOR
 from tests.approaches.test_agent_continual_approach import _call, _result
+# pylint: disable-next=unused-import
+from tests.approaches.test_agent_continual_from_assets_approach import \
+    _dispose_test_physics_clients
 from tests.approaches.test_agent_continual_no_learning_approach import \
     _arm_flags, _make
-# pylint: disable-next=unused-import
-from tests.approaches.test_agent_continual_real_to_sim_approach import \
-    _dispose_test_physics_clients
 from tests.test_cluster_utils_configs import _benchmark_runs
 
 # The menu key and the approach's name are in the run folder's path, which

@@ -383,10 +383,8 @@ def test_predictive_check_section_follows_the_flag(check):
     utils.reset_config({})
 
 
-@pytest.mark.parametrize("arm", [
-    "scene_only", "oracle_dynamics", "zero_shot", "no_fitting",
-    "no_uncertainty", "real_to_sim"
-])
+@pytest.mark.parametrize(
+    "arm", ["oracle_dynamics", "zero_shot", "no_fitting", "no_uncertainty"])
 def test_golden_continual_system_ablation(arm):
     """Each comparison arm's prompt describes only what that arm can do."""
     flags = {
@@ -394,9 +392,9 @@ def test_golden_continual_system_ablation(arm):
         "continual_obs_noise_orientation": 0.02,
         "agent_model_repair": True,
     }
-    if arm in ("no_fitting", "real_to_sim"):
+    if arm == "no_fitting":
         flags["agent_sim_learn_declared_params_only"] = True
-    if arm in ("no_uncertainty", "real_to_sim"):
+    if arm == "no_uncertainty":
         flags.update({
             "continual_uncertainty_decisions": False,
             "agent_sim_learn_param_uncertainty": False,
@@ -411,14 +409,12 @@ def test_golden_continual_system_ablation(arm):
     flags["belief_joint_draws"] = 0 if arm == "no_uncertainty" else 16
     utils.reset_config(flags)
     tools = ["run_python"] + list(CONTINUAL_TOOL_NAMES)
-    frozen = arm in ("scene_only", "oracle_dynamics", "zero_shot")
-    scene_built = arm == "real_to_sim"
+    frozen = arm in ("oracle_dynamics", "zero_shot")
     contract = play_prompts.build_model_contract(
         partially_observable=True,
-        declared_params_only=arm in ("no_fitting", "real_to_sim"),
+        declared_params_only=arm == "no_fitting",
         frozen=frozen,
-        supplied_model=arm in ("scene_only", "oracle_dynamics"),
-        scene_built=scene_built)
+        supplied_model=arm == "oracle_dynamics")
     options = {}
     if frozen:
         options = {
@@ -426,20 +422,12 @@ def test_golden_continual_system_ablation(arm):
             "frozen_model_supplied": arm != "zero_shot",
             "oracle_dynamics": arm == "oracle_dynamics",
         }
-    if scene_built:
-        options = {"scene_built": True}
-        tools_refs = [
-            "./reference/base_sim/pybullet_env.py",
-            "./reference/base_sim/scene_base.py",
-            "./reference/scene/scene_manifest.json (9 bodies)",
-        ]
-        options["base_sim_refs"] = tools_refs
     text = play_prompts.build_play_system_prompt(tools,
                                                  model_contract=contract,
                                                  **options)
     _check_golden(f"continual_system_{arm}", text)
     assert "__" not in text.replace("__init__", "")
-    if arm in ("scene_only", "oracle_dynamics", "zero_shot"):
+    if frozen:
         assert "sim.fit" not in text
         assert "When the model disagrees" not in text
         assert "earns its keep" not in text
@@ -461,16 +449,7 @@ def test_golden_continual_system_ablation(arm):
     elif frozen or arm == "no_uncertainty":
         heading = "### State estimates, timing, and execution discrepancies"
         assert heading not in text
-    if scene_built:
-        # sim.fit is named once, as disabled; it is never offered.
-        assert "sim.fit()" not in text and "call sim.fit" not in text
-        assert "BaseSimulator" not in text
-        assert "visible base physics" not in text
-        assert "visible physics" not in text
-        assert "SceneBase" in text and "scene_manifest.json" in text
-        assert "declared parameter values" in text
-        assert "physical parameter menu" not in text
-    if arm in ("scene_only", "oracle_dynamics"):
+    if arm == "oracle_dynamics":
         assert "Model API reference" not in text
         assert "Predicate API reference" in text
         assert "supplied dynamics model" in text

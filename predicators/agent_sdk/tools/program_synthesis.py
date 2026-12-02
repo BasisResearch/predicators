@@ -92,8 +92,8 @@ _NO_RECORDINGS_HINT = \
 # scoring and engine renders of predicted states are the agent's own
 # code to write, if it wants them.
 STANDALONE_PROBE_DISABLED = frozenset({
-    "refine", "predicates", "samplers", "render", "belief", "run_policy",
-    "run_async", "gather", "suggest_probes", "trials"
+    "refine", "predicates", "samplers", "render", "belief", "run_async",
+    "gather", "suggest_probes", "trials"
 })
 # The calls the probe core behind that arm's ``sim`` does not have: the
 # disabled calls above, and the reports of a harness fit, which the arm
@@ -101,8 +101,8 @@ STANDALONE_PROBE_DISABLED = frozenset({
 # ``agent_sdk.world_model_probe``) that defines the arm's calls alone, so
 # it never reaches the core; these two sets keep the core as narrow.
 STANDALONE_PROBE_ABSENT = frozenset({
-    "refine", "predicates", "render", "belief", "run_policy", "run_async",
-    "gather", "suggest_probes", "fit", "validate", "residuals"
+    "refine", "predicates", "render", "belief", "run_async", "gather",
+    "suggest_probes", "fit", "validate", "residuals"
 })
 
 STANDALONE_RUN_PYTHON_DESCRIPTION = (

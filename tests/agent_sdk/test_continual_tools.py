@@ -21,8 +21,8 @@ from predicators.agent_sdk.tools.claim_check import ClaimCheck
 from predicators.agent_sdk.tools.context import LiveRehearsal, ToolContext, \
     mark_notes_shown
 from predicators.agent_sdk.tools.continual_tools import \
-    ALL_CONTINUAL_TOOL_NAMES, CONTINUAL_TOOL_NAMES, PRIMITIVE_TOOL_NAMES, \
-    PlayState, build_continual_tools, context_status, format_observation, \
+    ALL_CONTINUAL_TOOL_NAMES, CONTINUAL_TOOL_NAMES, PlayState, \
+    build_continual_tools, context_status, format_observation, \
     parse_plan_lines, play_tool_names
 from predicators.approaches import create_approach
 from predicators.approaches.agent_continual_approach import \
@@ -755,15 +755,14 @@ def test_belief_lines_in_the_frame(tmp_path: Any, monkeypatch: Any) -> None:
 
 
 def test_play_tool_names_drop_raw_control_when_disabled() -> None:
-    """With continual_raw_control off, skill agents lose env_step and
-    env_run_policy; on (the default) the list is unchanged."""
+    """With continual_raw_control off, skill agents lose env_step; on (the
+    default) the list is unchanged."""
     utils.reset_config({"continual_raw_control": True})
     assert play_tool_names(CONTINUAL_TOOL_NAMES) == CONTINUAL_TOOL_NAMES
     utils.reset_config({"continual_raw_control": False})
     names = play_tool_names(CONTINUAL_TOOL_NAMES)
     assert "env_step" not in names
     assert names == [n for n in CONTINUAL_TOOL_NAMES if n != "env_step"]
-    assert "env_run_policy" not in play_tool_names(PRIMITIVE_TOOL_NAMES)
     assert "skills_invoke" in names and "env_observe" in names
     utils.reset_config({"continual_raw_control": True})
 

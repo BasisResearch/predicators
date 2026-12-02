@@ -238,14 +238,6 @@ def _sandbox_base(ctx: ToolContext) -> Optional[str]:
     return ctx.log_dir or None
 
 
-def _policy_source_path(ctx: ToolContext) -> Optional[str]:
-    """Host path of the agent-editable ``policy.py``."""
-    base = _sandbox_base(ctx)
-    if not base:
-        return None
-    return os.path.join(base, "policy.py")
-
-
 def _ground_samplers_path(ctx: ToolContext) -> Optional[str]:
     """Host path of the agent-editable ``ground_samplers.py``."""
     base = _sandbox_base(ctx)

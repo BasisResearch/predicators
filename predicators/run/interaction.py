@@ -9,10 +9,9 @@ API.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, AsyncContextManager, Awaitable, Callable, \
-    List, Optional, Set, Tuple, Union
+from typing import TYPE_CHECKING, Callable, List, Optional, Set, Tuple, Union
 
-from predicators.run.episode import EpisodeOver, EpisodeState, StepOutcome
+from predicators.run.episode import EpisodeState, StepOutcome
 from predicators.structs import Action, GroundAtom, State, _Option
 
 if TYPE_CHECKING:
@@ -48,21 +47,6 @@ class ExecutePlan:
     stop_on_divergence: bool = True
 
 
-ActionSelector = Callable[["ProtocolObservation"], Awaitable[Optional[Action]]]
-
-
-@dataclass(frozen=True)
-class ExecutePolicy:
-    """Open an agent controller and ask it for each primitive action.
-
-    The factory owns controller resources, such as a sandbox subprocess.
-    The driver owns observations, stepping and stopping. None yields
-    control back to the agent without applying an action.
-    """
-    open_controller: Callable[[], AsyncContextManager[ActionSelector]]
-    max_steps: int
-
-
 @dataclass(frozen=True)
 class GiveUp:
     """End the run after the conversation has saved its final notes."""
@@ -70,7 +54,7 @@ class GiveUp:
 
 
 ExecutionRequest = Union[PrimitiveAction, RequestReset, ExecuteSkill,
-                         ExecutePlan, ExecutePolicy]
+                         ExecutePlan]
 
 
 @dataclass(frozen=True)
@@ -183,8 +167,6 @@ class InteractionExecutor:
                             EpisodeState.NOT_FINISHED:
                         progress.stop_reason = "terminal"
                         break
-            elif isinstance(request, ExecutePolicy):
-                await self._run_policy(request, progress, observer)
             else:
                 raise TypeError(f"Unknown execution request: {type(request)}")
         finally:
@@ -205,27 +187,3 @@ class InteractionExecutor:
         progress.skills.append(execution)
         if observer.after_skill is not None:
             observer.after_skill(execution)
-
-    async def _run_policy(self, request: ExecutePolicy,
-                          progress: ExecutionProgress,
-                          observer: ExecutionObserver) -> None:
-        limit = request.max_steps
-        if type(limit) is not int or limit <= 0:  # pylint: disable=unidiomatic-typecheck
-            raise ValueError("max_steps must be a positive integer")
-        obs = self._session.observe()
-        if obs.state is not EpisodeState.NOT_FINISHED:
-            raise EpisodeOver(f"episode is {obs.state.value}")
-        async with request.open_controller() as get_action:
-            for _ in range(limit):
-                observation = self._session.observe()
-                action = await get_action(observation)
-                if action is None:
-                    progress.stop_reason = "policy_stopped"
-                    return
-                observer.attempted(progress)
-                outcome = self._session.step(action)
-                progress.step_outcome = outcome
-                if outcome.state is not EpisodeState.NOT_FINISHED:
-                    progress.stop_reason = "terminal"
-                    return
-        progress.stop_reason = "max_steps"
