@@ -286,8 +286,7 @@ class ToolContext:
     # value dict applied to the fresh env on top of the identified
     # params) for the physics-sweep rollouts. Installed by
     # AgentSimLearningApproach (see ``_fresh_validation_env_scope``);
-    # None ⇒ probe rollouts share the session env. Gated by
-    # agent_plan_validation_fresh_env.
+    # None ⇒ probe rollouts share the session env.
     validation_env_scope: Optional[Callable[..., Any]] = None
     # Candidate-aware counterpart: loads the deployed candidate before
     # cloning its physics and rebinds its option model for the whole rollout.

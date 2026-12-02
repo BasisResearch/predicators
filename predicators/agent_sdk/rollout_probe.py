@@ -365,10 +365,6 @@ class _RolloutCore:
 
     def _fresh_scope(self) -> Optional[Callable[..., Any]]:
         """Select isolation for the model this probe actually executes."""
-        # pylint: disable-next=import-outside-toplevel
-        from predicators.settings import CFG
-        if not CFG.agent_plan_validation_fresh_env:
-            return None
         ctx = self._ctx
         if ctx.probe_option_model_provider is not None:
             return ctx.probe_validation_env_scope

@@ -2347,26 +2347,17 @@ class GlobalSettings:
     # 900x900) can exceed -> "JSON message exceeded
     # maximum buffer size". 20 MB comfortably fits full-res scene images.
     agent_sdk_max_buffer_size = 20 * 1024 * 1024
-    agent_sdk_resume_session = True  # resume previous session if available
 
     # Sandbox settings for agent SDK
     # sandbox dir with built-in tools
     agent_sdk_use_local_sandbox = False
 
     # Agent planner approach settings
-    agent_planner_use_scratchpad = False  # include notes.md scratchpad
     # Whether the planner is given a simulator to test candidate plans with
     # (option-model rollouts). When False, the
     # agent must plan open-loop from trajectory data and LLM reasoning alone
     # -- the genuinely model-free baseline.
     agent_planner_use_simulator = True
-    # When a simulator IS given, whether to wrap the *base* env
-    # (skip_residual_dynamics=True -- delayed _domain_specific_step effects
-    # such as boiling/heating are disabled) instead of the real env. Lets the
-    # model-free planner be denied the ground-truth delayed dynamics that a
-    # world-model learner has to reconstruct. No effect when
-    # agent_planner_use_simulator is False.
-    agent_planner_use_base_simulator = False
 
     # Agent bilevel approach settings
     agent_bilevel_max_samples_per_step = 50  # param samples per step
@@ -2434,16 +2425,6 @@ class GlobalSettings:
     # new params) and report UNFITTED until the agent fits the current
     # file. 0 disables the cap.
     agent_sdk_fit_call_timeout = 3600.0
-    # Run each probe trial and sweep rollout inside
-    # ``ctx.validation_env_scope`` (a freshly constructed sim env) when
-    # the approach installs one. A shared
-    # env's reset provably cannot reconstruct state exactly (solver
-    # warm-start state, velocity residuals, near-matching bodies skipped by
-    # the reconstruction diff - see rollout_states in physical_sysid.py), so
-    # repeated rollouts on it are correlated with each other and offset from
-    # the fresh real env; fresh envs make them honest i.i.d. samples of what
-    # the real episode will draw. Costs one env construction per rollout.
-    agent_plan_validation_fresh_env = True
     # Number of grid points the sim.run physics sweep spreads evenly
     # across the +-1-sigma range of the last applied fit, endpoints
     # included (without the joint belief; with it the sweep reads the

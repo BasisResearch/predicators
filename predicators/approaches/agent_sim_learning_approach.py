@@ -598,8 +598,8 @@ class AgentSimLearningApproach(AgentBaseApproach):
         copy, and the resumed conversation remembers the edit.
 
         Safe against the lazy sandbox setup: ``setup_sandbox_directory``
-        only writes reference/CLAUDE.md/hooks and seeds notes.md when
-        missing, so restoring first never gets clobbered.
+        only writes reference/CLAUDE.md/hooks, so restoring first never
+        gets clobbered.
         """
         base = self._checkpoint_sandbox_dir()
         missing = [
