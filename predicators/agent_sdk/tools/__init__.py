@@ -31,20 +31,20 @@ from predicators.agent_sdk.tools.predicate_synthesis import \
     make_predicate_quality_loader
 from predicators.agent_sdk.tools.registry import ALL_TOOL_NAMES, \
     BUILTIN_TOOLS, EXPLORATION_TOOL_NAMES, MCP_SERVER_NAME, \
-    SYNTHESIS_TOOL_NAMES, get_allowed_tool_list, list_session_tool_names
+    SYNTHESIS_TOOL_NAMES, get_allowed_tool_list
 from predicators.agent_sdk.tools.results import _make_coercing_tool, \
     _make_spilling_text_result, session_log_filename
 from predicators.agent_sdk.tools.sandbox_guard import \
     SANDBOX_HIDDEN_MODULES_PATTERN, SANDBOX_INTROSPECTION, \
     SANDBOX_SYSTEM_ROOTS, _screen_text_for_sandbox_escape
 from predicators.agent_sdk.tools.scene import agent_render_resolution, \
-    apply_state_modifications, draw_pybullet_annotation, format_object_poses, \
+    apply_state_modifications, draw_pybullet_annotation, \
     render_pybullet_image, render_scene_image
 from predicators.agent_sdk.tools.snapshots import _SnapshotTarget, \
     finalize_versioned_snapshot, make_write_snapshot_hook, restored_version
 from predicators.agent_sdk.tools.synthesis import create_synthesis_tools
-from predicators.agent_sdk.tools.verdicts import _resolve_task_evaluator, \
-    evaluate_states_with, load_ground_sampler_fns, make_solved_check
+from predicators.agent_sdk.tools.verdicts import evaluate_states_with, \
+    load_ground_sampler_fns, make_solved_check
 
 __all__ = [
     "ALL_TOOL_NAMES",
@@ -64,9 +64,7 @@ __all__ = [
     "evaluate_states_with",
     "finalize_versioned_snapshot",
     "restored_version",
-    "format_object_poses",
     "get_allowed_tool_list",
-    "list_session_tool_names",
     "load_ground_sampler_fns",
     "make_predicate_quality_loader",
     "make_solved_check",

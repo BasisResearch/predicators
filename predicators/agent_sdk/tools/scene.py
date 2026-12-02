@@ -228,25 +228,6 @@ def draw_pybullet_annotation(annotation: Dict[str, Any],
     return body_ids
 
 
-def format_object_poses(state: State) -> str:
-    """Format object positions from state for diagnostic output."""
-    pose_lines = []
-    for obj in sorted(state, key=str):
-        feats = obj.type.feature_names
-        parts = [f"{obj.name}:{obj.type.name}"]
-        for f in ("x", "y", "z"):
-            if f in feats:
-                parts.append(f"{f}={state.get(obj, f):.3f}")
-        for f in ("rot", "yaw"):
-            if f in feats:
-                parts.append(f"{f}={state.get(obj, f):.3f}")
-        if "is_held" in feats:
-            parts.append(f"held={int(state.get(obj, 'is_held'))}")
-        if len(parts) > 1:  # has at least one spatial feature
-            pose_lines.append("  " + " ".join(parts))
-    return "\n".join(pose_lines)
-
-
 def apply_state_modifications(
         state: State,
         modifications: List[Dict[str, Any]]) -> Tuple[State, List[str], str]:

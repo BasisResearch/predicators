@@ -86,11 +86,6 @@ class LevelCard:
     finished_at: Optional[float] = None
 
     @property
-    def wall_clock_sandbox(self) -> float:
-        """Active seconds not spent inside env calls."""
-        return max(0.0, self.wall_clock - self.wall_clock_env)
-
-    @property
     def current_episode(self) -> Optional[EpisodeRecord]:
         """The open episode, if any."""
         if self.episodes and self.episodes[-1].end == "in_progress":

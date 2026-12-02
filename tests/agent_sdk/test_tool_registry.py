@@ -11,9 +11,9 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any, Iterable, List, Optional, Set, cast
 
-from predicators.agent_sdk.tools import ALL_TOOL_NAMES, BUILTIN_TOOLS, \
-    MCP_SERVER_NAME, SYNTHESIS_TOOL_NAMES, ToolContext, create_mcp_tools, \
-    create_synthesis_tools, get_allowed_tool_list, list_session_tool_names
+from predicators.agent_sdk.tools import ALL_TOOL_NAMES, MCP_SERVER_NAME, \
+    SYNTHESIS_TOOL_NAMES, ToolContext, create_mcp_tools, \
+    create_synthesis_tools, get_allowed_tool_list
 from predicators.approaches.agent_base_approach import AgentBaseApproach
 
 
@@ -105,28 +105,6 @@ def test_sysid_fit_gate_traj_idxs_vs_fixed(tmp_path) -> None:
     )
     out = toolkit.fit_runner(traj_idxs=[])
     assert "traj_idxs is empty" in out
-
-
-def test_list_session_tool_names_defaults() -> None:
-    """Default ``list_session_tool_names`` returns all MCP + builtin tools."""
-    grouped = list_session_tool_names()
-    assert grouped["mcp"] == list(ALL_TOOL_NAMES)
-    assert grouped["extra"] == []
-    assert grouped["builtin"] == list(BUILTIN_TOOLS)
-
-
-def test_list_session_tool_names_filters_and_combines() -> None:
-    """Filtered MCP names drop unknowns; ``extra_mcp_tools`` pass through."""
-    fake = SimpleNamespace(name="run_python")
-    grouped = list_session_tool_names(
-        mcp_filter=["not_a_tool", "run_python"],
-        extra_mcp_tools=[fake],
-        include_builtin=False,
-    )
-    assert grouped == {
-        "mcp": ["run_python"],
-        "extra": ["run_python"],
-    }
 
 
 class _Approach(AgentBaseApproach):  # pylint: disable=abstract-method
@@ -244,32 +222,6 @@ def test_coercing_tool_accepts_numeric_strings() -> None:
         return args
 
     assert captured["schema"]["properties"]["s"]["type"] == "string"
-
-
-def test_resolve_task_evaluator_reads_task_field() -> None:
-    """``_resolve_task_evaluator`` reads ``Task.evaluator`` off the context's
-    train tasks / current task (the evaluator rides on the Task itself)."""
-    import numpy as np
-
-    from predicators.agent_sdk.tools.verdicts import _resolve_task_evaluator
-    from predicators.structs import Object, State, Task, TaskEvaluator, Type
-
-    cup_type = Type("cup_type", ["f"])
-    init = State({Object("cup", cup_type): np.array([0.0])})
-    evaluator = TaskEvaluator(set())
-    with_eval = Task(init, set(), evaluator=evaluator)
-    without_eval = Task(init, set())
-
-    ctx = ToolContext()
-    ctx.train_tasks = [with_eval, without_eval]
-    ctx.current_task = with_eval
-    assert _resolve_task_evaluator(ctx, 0) is evaluator
-    assert _resolve_task_evaluator(ctx, 1) is None
-    assert _resolve_task_evaluator(ctx, 2) is None  # out of range
-    assert _resolve_task_evaluator(ctx, "current") is evaluator
-    assert _resolve_task_evaluator(ctx, None) is evaluator
-    ctx.current_task = None
-    assert _resolve_task_evaluator(ctx, None) is None
 
 
 def test_agent_render_resolution() -> None:

@@ -244,11 +244,6 @@ class LevelRecording:
             data: Dict[str, Any] = pickle.load(f)
         return data
 
-    def read_current_episode(self) -> Tuple[int, List[np.ndarray]]:
-        """The last episode's index and its applied action arrays."""
-        episode, records = self.read_current_action_records()
-        return episode, [np.array(r["arr"], dtype=np.float32) for r in records]
-
     def read_current_action_records(self) -> Tuple[int, List[Dict[str, Any]]]:
         """Read action values and portable skill identity, including log
         tails."""

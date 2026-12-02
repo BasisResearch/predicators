@@ -2079,16 +2079,3 @@ def _skill_library(env: BaseEnv,
     # pylint: disable-next=import-outside-toplevel
     from predicators.ground_truth_models import get_gt_options
     return sorted(get_gt_options(env.get_name()), key=lambda o: o.name)
-
-
-def level_summary(card: RunCard) -> str:
-    """One line per level for logs."""
-    lines = []
-    for lv in card.levels:
-        status = "won" if lv.won else ("lost" if lv.lost else
-                                       ("not won" if lv.attempted else "-"))
-        lines.append(f"L{lv.index + 1} {lv.split}[{lv.task_idx}] {status}: "
-                     f"steps {lv.steps}, resets {lv.resets}, invocations "
-                     f"{lv.skill_invocations}, game overs "
-                     f"{len(lv.game_overs)}")
-    return "\n".join(lines)

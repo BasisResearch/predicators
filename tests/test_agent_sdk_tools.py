@@ -2,9 +2,8 @@
 
 Validates:
 1. the run_python probe (reset, run, refine, render)
-2. format_object_poses helper
-3. render_scene_image helper
-4. _sync_tool_context sets ctx.env from option model
+2. render_scene_image helper
+3. _sync_tool_context sets ctx.env from option model
 
 Usage:
     python tests/test_agent_sdk_tools.py
@@ -462,24 +461,6 @@ print(res)
     print("  PASS: run_python (contact recording)")
 
 
-def testformat_object_poses(ctx: Any) -> None:
-    """format_object_poses formats object positions correctly."""
-    from predicators.agent_sdk.tools import format_object_poses
-
-    state = ctx.current_task.init
-    result = format_object_poses(state)
-
-    assert isinstance(result, str)
-    assert len(result) > 0
-    # Should contain robot
-    assert "robot" in result
-    # Should contain coordinates
-    assert "x=" in result
-    assert "y=" in result
-    assert "z=" in result
-    print(f"  PASS: format_object_poses ({result.count(chr(10))+1} objects)")
-
-
 def testrender_scene_image(ctx: Any) -> None:
     """render_scene_image renders a scene and returns image block."""
     from predicators.agent_sdk.tools import render_scene_image
@@ -564,7 +545,6 @@ def main() -> None:
 
         # Helper function tests
         print("1. Helper function tests:")
-        testformat_object_poses(ctx)
         testrender_scene_image(ctx)
         test_render_scene_no_env(ctx)
 
