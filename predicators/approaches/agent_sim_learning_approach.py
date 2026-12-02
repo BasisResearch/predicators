@@ -83,17 +83,6 @@ _ParamRegistry = Dict[str, Dict[str, Any]]
 _DECLARED_INTERVAL_SAMPLES = 64
 
 
-def _fit_space_dist(a: float, b: float, scale: str) -> float:
-    """Distance between two param values in their fit space.
-
-    Log-scale params compare multiplicatively (the space their prior and
-    posterior widths live in); linear params compare additively.
-    """
-    if scale == "log":
-        return abs(float(np.log(max(a, 1e-300)) - np.log(max(b, 1e-300))))
-    return abs(a - b)
-
-
 @dataclasses.dataclass(frozen=True)
 class _SynthesisPaths:
     """Host- and agent-visible paths for one synthesis session.

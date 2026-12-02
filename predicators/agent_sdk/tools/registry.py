@@ -1,5 +1,5 @@
 """Tool-name rosters and the session tool-list surface."""
-from typing import Any, Dict, List, Optional, Sequence
+from typing import List, Optional
 
 MCP_SERVER_NAME = "predicator_tools"
 
@@ -52,42 +52,3 @@ def get_allowed_tool_list(tool_names: Optional[List[str]] = None) -> List[str]:
     prefix = f"mcp__{MCP_SERVER_NAME}__"
     names = list(ALL_TOOL_NAMES) if tool_names is None else list(tool_names)
     return [f"{prefix}{n}" for n in names]
-
-
-def list_session_tool_names(
-    *,
-    mcp_filter: Optional[Sequence[str]] = None,
-    extra_mcp_tools: Sequence[Any] = (),
-    include_builtin: bool = True,
-) -> Dict[str, List[str]]:
-    """Return the tool names active in a session, grouped by source.
-
-    A convenience view of "what does this agent session see?" — useful
-    for logs and prompt-construction debugging. Names are bare (no
-    ``mcp__predicator_tools__`` prefix); use ``get_allowed_tool_list``
-    for the prefixed form Claude Agent SDK expects.
-
-    Args:
-        mcp_filter: Subset of ``ALL_TOOL_NAMES`` to keep. ``None`` (the
-            default) lists every MCP tool.
-        extra_mcp_tools: Dynamic tools the approach attached for the
-            session (``ToolContext.extra_mcp_tools``). Their names are
-            read off each tool's ``name`` attribute.
-        include_builtin: Whether to include the Claude built-in tools
-            (``Bash``, ``Read``, ``Write``, …).
-
-    Returns ``{"builtin": [...], "mcp": [...], "extra": [...]}``.
-    """
-    valid = set(ALL_TOOL_NAMES)
-    if mcp_filter is None:
-        mcp_names = list(ALL_TOOL_NAMES)
-    else:
-        mcp_names = [n for n in mcp_filter if n in valid]
-    extra_names = [
-        getattr(t, "name", "") for t in extra_mcp_tools
-        if getattr(t, "name", "")
-    ]
-    out: Dict[str, List[str]] = {"mcp": mcp_names, "extra": extra_names}
-    if include_builtin:
-        out["builtin"] = list(BUILTIN_TOOLS)
-    return out

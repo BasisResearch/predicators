@@ -14,7 +14,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, Optional, Sequence, Tuple, Union
 
 from predicators.agent_sdk.tools.sandbox_guard import \
     SANDBOX_HIDDEN_MODULES_PATTERN, SANDBOX_INTROSPECTION, \
@@ -882,56 +882,3 @@ def _is_dirty(sandbox_dir: str, path: str) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     return bool(res.stdout.strip())
-
-
-# ---------------------------------------------------------------------------
-# Test-phase isolation: the whole sandbox rolls back to a snapshot taken
-# when the test phase began, so nothing written while solving test tasks
-# (session logs, scene images, notes, scripts, plan files) is readable
-# from later learning or from the next evaluation. The pre-test tree is
-# committed, everything the phase added is archived outside the sandbox,
-# then the tree is reset.
-# ---------------------------------------------------------------------------
-
-
-def _git(sandbox_dir: str, *args: str) -> str:
-    out = subprocess.run(["git", *args],
-                         cwd=sandbox_dir,
-                         capture_output=True,
-                         text=True,
-                         timeout=GIT_TIMEOUT_S,
-                         check=True)
-    return out.stdout
-
-
-def snapshot_sandbox(sandbox_dir: Optional[str]) -> Optional[str]:
-    """Commit the sandbox as it stands and return the commit id, or None when
-    there is no git sandbox to snapshot."""
-    if not sandbox_dir or not os.path.isdir(os.path.join(sandbox_dir, ".git")):
-        return None
-    git_commit_all(sandbox_dir, "pre-test snapshot")
-    return _git(sandbox_dir, "rev-parse", "HEAD").strip()
-
-
-def rollback_sandbox(sandbox_dir: str, rev: str,
-                     archive_dir: str) -> List[str]:
-    """Archive every file added or changed since ``rev`` into ``archive_dir``
-    (same relative layout), then restore the sandbox tree to ``rev``.
-
-    Returns the archived relative paths.
-    """
-    changed = _git(sandbox_dir, "diff", "--name-only", "--diff-filter=ACMR",
-                   rev).split("\n")
-    untracked = _git(sandbox_dir, "ls-files", "--others").split("\n")
-    archived: List[str] = []
-    for rel in sorted({p for p in changed + untracked if p}):
-        src = os.path.join(sandbox_dir, rel)
-        if not os.path.isfile(src):
-            continue
-        dst = os.path.join(archive_dir, rel)
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.copy2(src, dst)
-        archived.append(rel)
-    _git(sandbox_dir, "reset", "-q", "--hard", rev)
-    _git(sandbox_dir, "clean", "-qfdx")
-    return archived

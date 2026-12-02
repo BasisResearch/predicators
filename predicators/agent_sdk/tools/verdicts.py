@@ -1,16 +1,13 @@
 """Task-evaluator verdict helpers and ground-sampler loading."""
 import logging
 import os
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, \
-    Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from predicators.agent_sdk import bilevel_sketch
 from predicators.agent_sdk.config import RefinementConfig, SessionConfig
 from predicators.agent_sdk.proposal_exec import build_exec_context, \
     load_ground_samplers
 from predicators.agent_sdk.tools.context import ToolContext
-from predicators.structs import Predicate, State, Task, TaskEvaluator, \
-    VLMPredicate
+from predicators.structs import State, Task, TaskEvaluator, VLMPredicate
 
 # A body moving more than this (metres a step, averaged over up to
 # _MOVING_SPAN transitions) has not come to rest.
@@ -47,11 +44,10 @@ class _EvalStateCollector:
     """Per-step states + option labels of one rollout, for evaluator verdicts.
 
     The single collector behind every surface that scores a belief-sim
-    rollout (``_belief_rollout_verdict``). The cascade certificate needs
-    per-step states (topple-onset analysis); option-boundary states give
-    garbage verdicts, so prefer the option model's ``last_trajectory``
-    and flag the verdict as coarse (``self.coarse``) when it is
-    unavailable.
+    rollout. The cascade certificate needs per-step states (topple-onset
+    analysis); option-boundary states give garbage verdicts, so prefer
+    the option model's ``last_trajectory`` and flag the verdict as
+    coarse (``self.coarse``) when it is unavailable.
     """
 
     def __init__(self, option_model: Any, init_state: State) -> None:
@@ -228,40 +224,6 @@ def make_solved_check(
     return solved_check
 
 
-def _format_evaluator_verdict(verdict: Dict[str, Any],
-                              *,
-                              coarse: bool = False) -> str:
-    """One report line for an evaluator verdict on a belief-sim rollout.
-
-    Emits only the public (solved, reward) pair; the certificate's
-    legitimacy bool and reason stay harness-internal, and goal-atom
-    termination is already reported (and agent-computable) separately.
-    """
-    line = (f"Task evaluator (belief-sim rollout - trustworthy only insofar "
-            f"as your simulator is): solved={verdict['solved']}, "
-            f"reward={verdict['reward']:.2f}")
-    if coarse:
-        line += ("\n  NOTE: per-step states were unavailable for part of the "
-                 "rollout, so the verdict is coarse (computed on "
-                 "option-boundary states only).")
-    return line
-
-
-def _resolve_task_evaluator(ctx: ToolContext, task_idx: Union[int, str,
-                                                              None]) -> Any:
-    """The rule that judges a tool's referenced task (:func:`task_evaluator`),
-    or None.
-
-    ``task_idx`` follows the tools' convention: an int indexes the train
-    tasks; ``"current"``/None means the current solve/explore task.
-    """
-    if isinstance(task_idx, int):
-        if 0 <= task_idx < len(ctx.train_tasks):
-            return task_evaluator(ctx.train_tasks[task_idx])
-        return None
-    return task_evaluator(ctx.current_task)
-
-
 def _sandbox_base(ctx: ToolContext) -> Optional[str]:
     """Host path of the agent-editable sandbox root.
 
@@ -318,51 +280,3 @@ def load_ground_sampler_fns(
     for warning in warnings:
         logging.warning("ground_samplers.py: %s", warning)
     return fns, None
-
-
-def _belief_rollout_verdict(
-        ctx: ToolContext, task: Task, task_idx: Union[int, str, None],
-        grounded_plan: List[Any],
-        predicates: Set[Predicate]) -> Optional[Tuple[Dict[str, Any], bool]]:
-    """Execute ``grounded_plan`` in the belief sim and score it with the task's
-    evaluator, returning ``(verdict, coarse)`` or None.
-
-    Used by the refinement search, whose internal rollouts
-    don't expose per-step states; costs one extra plan rollout. Fully
-    failure-tolerant: any problem returns None.
-    """
-    evaluator = _resolve_task_evaluator(ctx, task_idx)
-    if evaluator is None or not grounded_plan or ctx.option_model is None:
-        return None
-    collector = _EvalStateCollector(ctx.option_model, task.init)
-    try:
-        bilevel_sketch.execute_plan_forward(task,
-                                            grounded_plan,
-                                            ctx.option_model,
-                                            predicates=predicates,
-                                            on_step=collector.on_step,
-                                            stop_on_failure=True)
-        if len(collector.states) < 2:
-            return None
-        verdict = evaluate_states_with(evaluator,
-                                       collector.states,
-                                       collector.labels,
-                                       sim_env=getattr(ctx.option_model,
-                                                       "sim_env", None))
-        return verdict, collector.coarse
-    except Exception as e:  # pylint: disable=broad-except
-        logging.debug("Belief-rollout evaluator verdict failed: %s", e)
-        return None
-
-
-def _belief_rollout_verdict_line(ctx: ToolContext, task: Task,
-                                 task_idx: Union[int, str, None],
-                                 grounded_plan: List[Any],
-                                 predicates: Set[Predicate]) -> Optional[str]:
-    """Format the belief-rollout evaluator verdict as a report line."""
-    scored = _belief_rollout_verdict(ctx, task, task_idx, grounded_plan,
-                                     predicates)
-    if scored is None:
-        return None
-    verdict, coarse = scored
-    return _format_evaluator_verdict(verdict, coarse=coarse)

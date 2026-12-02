@@ -10,12 +10,10 @@ import sys
 from typing import Dict, List
 
 import numpy as np
-import pytest
 
 from predicators.agent_sdk.sandbox_setup import GeneratedReference, \
     export_trajectories, find_repo_root, git_commit_all, pyguard_env, \
-    rollback_sandbox, setup_sandbox_directory, snapshot_sandbox, \
-    trajectories_path, write_pyguard
+    setup_sandbox_directory, trajectories_path, write_pyguard
 from predicators.agent_sdk.tools.sandbox_guard import \
     SANDBOX_ALLOWED_MODULES, SANDBOX_ALLOWED_PACKAGE_TREES, \
     SANDBOX_PUBLIC_MODULES
@@ -530,32 +528,3 @@ def test_export_trajectories_writes_once_per_change(tmp_path) -> None:
     assert _dirty()
     assert not export_trajectories(sandbox, more)
     assert not _dirty()
-
-
-def test_snapshot_and_rollback_restore_the_sandbox(tmp_path) -> None:
-    """Files added, changed or committed after the snapshot are archived
-    outside the sandbox and the tree returns to the snapshot."""
-    sandbox = _init_sandbox(tmp_path)
-    (tmp_path / "notes.md").write_text("learning notes")
-    rev = snapshot_sandbox(sandbox)
-    assert rev
-    # The test phase edits a tracked file, commits a log, adds a script.
-    (tmp_path / "notes.md").write_text("learning notes + test leak")
-    (tmp_path / "session_logs").mkdir()
-    (tmp_path / "session_logs" / "004_test_task0.md").write_text("log")
-    git_commit_all(sandbox,
-                   "log query 4",
-                   paths=["session_logs/004_test_task0.md"])
-    (tmp_path / "plan.py").write_text("print(1)")
-    archive = tmp_path.parent / (tmp_path.name + "_archive")
-    archived = rollback_sandbox(sandbox, rev, str(archive))
-    assert set(archived) == {
-        "notes.md", "session_logs/004_test_task0.md", "plan.py"
-    }
-    assert (archive / "notes.md").read_text() == "learning notes + test leak"
-    assert (tmp_path / "notes.md").read_text() == "learning notes"
-    assert not (tmp_path / "plan.py").exists()
-    assert not (tmp_path / "session_logs" / "004_test_task0.md").exists()
-    assert snapshot_sandbox(None) is None
-    with pytest.raises(subprocess.CalledProcessError):
-        rollback_sandbox(sandbox, "not-a-rev", str(archive))
