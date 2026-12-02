@@ -81,8 +81,6 @@ _REQUIRED_FLAGS = ("scene_manifest_loader", "continual_uncertainty_decisions",
                    "agent_sim_learn_declared_params_only",
                    "agent_sim_learn_fit_invisible")
 _REFUSED_FLAGS = ("continual_require_model_on_test",
-                  "continual_skill_preflight",
-                  "belief_undeclared_material_screen",
                   "continual_fit_reach_check", "continual_fit_bound_note",
                   "continual_rehearsal_support_note",
                   "continual_rehearsal_speed_note", "belief_material_lines",

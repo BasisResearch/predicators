@@ -10,7 +10,6 @@ import pybullet as p
 import pytest
 
 from predicators import utils
-from predicators.agent_sdk.belief_probe import BeliefProbe
 from predicators.approaches import create_approach
 from predicators.code_sim_learning.fit_space import ParamSpec
 from predicators.code_sim_learning.parameter_belief import ParameterBelief
@@ -442,41 +441,7 @@ def test_agent_builds_the_scene_and_rehearses_in_it(tmp_path: Any,
         kept = approach.parameter_belief()
         assert kept is not None and kept.names
         assert not sampled & set(kept.names)
-        # The material screen runs a plan at the ends of each one's
-        # plausible range. A plan whose outcome no material changes
-        # leaves no note, the runs are not the agent's, and a row
-        # records them.
-        specs = approach._material_screen_specs()
-        assert {s.name for s in specs} == sampled
-        assert all(s.lo <= s.init_value <= s.hi for s in specs)
-        ctx = approach._tool_context
-        plan = "Wait(robot:robot)[2]"
-        rollouts = ctx.attempt_rollout_count
-        with monkeypatch.context() as m:
-            m.setattr(approach, "_material_screen_specs", lambda: specs[:2])
-            screen = approach._make_material_screen(lambda: BeliefProbe(ctx))
-            assert screen(plan) is None
-        assert ctx.attempt_rollout_count == rollouts
-        assert ctx.log_dir is not None
-        row = json.loads(
-            (Path(ctx.log_dir) /
-             "material_screens.jsonl").read_text().splitlines()[-1])
-        assert row["plan"] == plan and row["note"] is None
-        assert len(row["runs"]) == row["points"] >= 2
-        assert row["runs"][0]["params"] == {}
-        assert {name
-                for run in row["runs"]
-                for name in run["params"]} == {s.name
-                                               for s in specs[:2]}
-        assert len({run["outcome"] for run in row["runs"]}) == 1
-
-        # A screen that cannot run finds nothing and blocks nothing.
-        def no_probe() -> Any:
-            raise RuntimeError("no probe")
-
-        assert approach._make_material_screen(no_probe)(plan) is None
         utils.update_config({"belief_keep_undeclared_materials": False})
-        assert not approach._material_screen_specs()
         assert sampled <= approach._physical_param_names()
         assert "Give-up recorded" in _call(approach, "give_up", note="done")
         return _result()

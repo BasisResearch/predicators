@@ -650,8 +650,7 @@ def test_skill_requests_wait_for_nothing_on_a_test_level(
         assert "(test task 0, no resets)" in message
         ctx = approach._tool_context
         for gate in ("skill_gate", "rehearsal_gate", "practise_gate",
-                     "skill_preflight", "claim_check", "material_screen",
-                     "before_real_action", "execution_audit"):
+                     "claim_check", "before_real_action"):
             assert getattr(ctx, gate) is None, gate
         sandbox = Path(ctx.sandbox_dir)
         assert not (sandbox / "simulator.py").exists()

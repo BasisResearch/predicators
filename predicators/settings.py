@@ -260,16 +260,6 @@ class GlobalSettings:
     # of a rehearsal, so the rehearsal could not see the ball run off the
     # table).
     belief_keep_undeclared_materials = False
-    # Under belief_keep_undeclared_materials, whether the harness screens
-    # the undeclared materials before a real step: it reruns the plan a
-    # rehearsal let through at each end of each one's plausible range,
-    # every other value at the fit, and a request whose outcome changes
-    # with one is refused once, at no charge, with a note that names the
-    # material and asks the agent to declare it. No draw varies an
-    # undeclared material, so without the screen a wrong scene value in a
-    # material the plan turns on gives a rehearsal that is confident and
-    # wrong. P-hat is not changed.
-    belief_undeclared_material_screen = False
     # Whether a from-assets scene model gives each body it built as one box
     # or sphere the size its object's observation gives (x_len, y_len and
     # z_len, half_x, half_y and half_z, or radius), rebuilding the body when
@@ -310,36 +300,6 @@ class GlobalSettings:
     # measures error on the recordings it was fitted on; this measures it
     # on steps it had not seen.
     continual_predictive_check = False
-    # Whether the model arm rehearses every skills_invoke /
-    # skills_execute_plan request in its sim before real steps are
-    # charged: the candidate ./simulator.py when one loads, else the
-    # agent's candidate simulator.py, rolled from the last real
-    # observation. The sim runs the real skill controllers, so a
-    # controller failure there (a grasp pose in contact, no
-    # collision-free path, a lift that leaves the object behind) refuses
-    # the request, charging nothing, and returns the controller's
-    # diagnostic, which the real env withholds. force=true on the
-    # request runs it anyway. Before a candidate exists the request
-    # runs unrehearsed: the base physics has the hidden mechanisms
-    # disabled, and its Bridge refusals (a welded partner rehearsed as
-    # a loose block) were false. On every level; the model-free arm has
-    # no sim. Off by default (Sept 18, 2026): the Opus agent's requests
-    # were rarely refused (at most 7 per run against 24-68 for Sonnet)
-    # and it won the Bridge four-span test 3/3 without it; the prompt's
-    # own rehearse-in-sim instruction stays either way.
-    continual_skill_preflight = False
-    # Belief draws per preflight when observation noise is declared and
-    # continual_uncertainty_decisions is on: the request is also rolled
-    # from this many plausible poses of the objects, and a request that
-    # fails on more than half of them is refused too. 0 disables the
-    # draws (the point rehearsal still runs).
-    continual_skill_preflight_draws = 4
-    # Prospective diagnostic only: one isolated rehearsal, terminal task
-    # certification and restoration diagnostics, paired with real outcomes.
-    # Never refuses an action or sends a prediction to the agent.
-    continual_validation_audit = False
-    # Diagnostic wall-time allowance per level; no extra real-action budget.
-    continual_validation_audit_seconds = 600.0
     # Active wall-clock cap per env run, in hours (6.5).
     continual_wall_clock_hours = 48.0
     # One directory per run (predicators/run/paths.py):

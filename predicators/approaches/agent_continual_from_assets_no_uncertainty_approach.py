@@ -57,8 +57,6 @@ _REFUSED_SWITCHES = (
     "continual_rehearsal_game_over_gate",
     "continual_practise_after_reset",
     "continual_claim_check",
-    "continual_skill_preflight",
-    "belief_undeclared_material_screen",
     # The notes a joint rehearsal's report carries.
     "continual_rehearsal_mean_verdict",
     "continual_rehearsal_game_over",
@@ -291,7 +289,4 @@ class AgentContinualFromAssetsNoUncertaintyApproach(
         return []
 
     def belief_free_specs(self) -> List[ParamSpec]:
-        return []
-
-    def _material_screen_specs(self) -> List[ParamSpec]:
         return []

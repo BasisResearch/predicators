@@ -80,14 +80,6 @@ def render(template: str, section: str, **values: str) -> str:
     return _render_shared(template, section, **values)
 
 
-# Appended to the skill tools' blurbs for the model arm (the one with
-# `sim`) under continual_skill_preflight.
-_PREFLIGHT_BLURB = (" Rehearsed in `sim` from the last observation first; "
-                    "a controller failure there refuses the request, "
-                    "charging nothing, and `force=true` skips the "
-                    "rehearsal.")
-
-
 def _loaded(built: str, loaded: str) -> str:
     """The prompt section for a scene the harness loads
     (``scene_manifest_loader``), else the one for a scene the agent builds."""
@@ -102,11 +94,9 @@ def render_tool_list(tool_names: Iterable[str],
     ``fit_available`` False drops ``sim.fit`` from the ``run_python``
     blurb, for the arms whose probe refuses to fit. ``base_simulator``
     gives ``run_python`` the blurb of the direct agent with the supplied
-    base simulator, whose skill requests are never rehearsed first.
+    base simulator.
     """
     names = list(tool_names)
-    preflight = ("run_python" in names and CFG.continual_skill_preflight
-                 and not base_simulator)
     lines = []
     for name in names:
         blurb = TOOL_BLURBS.get(name)
@@ -116,8 +106,6 @@ def render_tool_list(tool_names: Iterable[str],
             blurb = _RUN_PYTHON_BASE_SIMULATOR_BLURB
         elif name == "run_python" and not fit_available:
             blurb = _RUN_PYTHON_NO_FIT_BLURB
-        if preflight and name in ("skills_invoke", "skills_execute_plan"):
-            blurb += _PREFLIGHT_BLURB
         lines.append(f"- `{name}`: {blurb}")
     return "\n".join(lines)
 
@@ -349,8 +337,6 @@ def build_play_system_prompt(
                 render(
                     "play_system", "predictive_check_declared"
                     if declared_text else "predictive_check"))
-        if CFG.continual_skill_preflight:
-            sections.append(render("play_system", "skill_preflight"))
         if CFG.agent_model_repair and not frozen:
             if point_estimate:
                 sections.append(
@@ -581,12 +567,6 @@ def build_model_contract(
                              plausible_ranges=plausible_materials_text())
                       if sampled_materials or fitted_materials else render(
                           "subclass_model", "undeclared_materials_kept"))
-        # Under belief_undeclared_material_screen the harness tests a
-        # rehearsed plan against the materials no draw varies.
-        if sampled_materials and CFG.belief_keep_undeclared_materials and \
-                CFG.belief_undeclared_material_screen:
-            undeclared += "\n" + render("subclass_model",
-                                        "undeclared_materials_screen")
         # Under scene_observed_sizes the base gives box and sphere bodies
         # each level's observed sizes.
         if CFG.scene_manifest_loader:

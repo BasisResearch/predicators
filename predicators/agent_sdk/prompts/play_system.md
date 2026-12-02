@@ -279,15 +279,6 @@ An outcome farther from the draws than chance allows over those features is repo
 Such a miss shows the draws understating the model's error on steps its recordings did not show: a mechanism the model lacks or gets wrong, a regime the recordings never reached, or declared ranges narrower than the recordings allow.
 The draws follow your declarations: widen a range or repair the model before you rely on the next rehearsal.
 
-<!-- section: skill_preflight -->
-### Every skill request is rehearsed first
-
-Once `./simulator.py` loads, before `skills_invoke` or `skills_execute_plan` charges a real step, the request is rehearsed in `sim` from the last observation against it; until then requests run unrehearsed, and `sim` on the visible base physics is yours to rehearse in by hand.
-A skill whose controller fails in the rehearsal is refused, charging nothing, and the refusal carries the controller's diagnostic: which contact blocks the pose, that no collision-free path exists, that the lift left the object behind.
-Under declared observation noise the request is also rolled from several plausible poses of the objects; failing on most of them refuses it too.
-Fix the parameters or the plan and request again, or pass `force=true` when you have a reason to believe the rehearsal is wrong (a mechanism the model lacks).
-A rehearsal that passes is conditional on the model; it does not prove the real outcome.
-
 <!-- section: rehearsal_reliability -->
 ### State estimates, timing, and execution discrepancies
 

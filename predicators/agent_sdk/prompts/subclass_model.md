@@ -261,11 +261,6 @@ The plausible ranges are __PLAUSIBLE_RANGES__.
 A declared material's range covers at least its plausible range: a narrower declared range is widened to it, and the model status lists each one widened.
 The fit moves a value only where the recordings test the material, so put your best value in `init_value`.
 
-<!-- section: undeclared_materials_screen -->
-Before a real step runs, the harness tests the plan of its rehearsal against each undeclared material: it runs the plan again at each end of the material's plausible range, with every other value at the fit.
-If the plan's outcome changes with a material, the request is refused once, at no charge, with a note that names the material.
-Declare each material the note names before you act on that plan.
-
 <!-- section: dynamics -->
 ## Step and restoration behavior
 

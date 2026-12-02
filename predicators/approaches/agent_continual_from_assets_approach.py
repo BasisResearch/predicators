@@ -237,24 +237,6 @@ class AgentContinualFromAssetsApproach(AgentContinualApproach):
         task = self._tool_context.current_task
         return list(own(list(task.init) if task is not None else []))
 
-    def _material_screen_specs(self) -> List[ParamSpec]:
-        """Under ``belief_keep_undeclared_materials``, the engine materials the
-        model does not declare, each at the scene's own value with its
-        plausible range.
-
-        The current level's objects are bound first, as for
-        :meth:`_sampled_material_specs`.
-        """
-        if not CFG.belief_keep_undeclared_materials or \
-                not self._belief_over_guesses or \
-                getattr(self, "_residual_env_cls", None) is None:
-            return []
-        own = getattr(self._base_env, "own_material_specs", None)
-        if not callable(own):
-            return []
-        task = self._tool_context.current_task
-        return list(own(list(task.init) if task is not None else []))
-
     def _physical_param_names(self) -> Set[str]:
         return super()._physical_param_names() | self._undeclared_param_names()
 

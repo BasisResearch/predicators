@@ -33,17 +33,13 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, List, \
-    Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any, Dict, FrozenSet, List, Optional, Set, \
+    Tuple
 
 from predicators.agent_sdk import journal as journal_mod
-from predicators.agent_sdk import material_screen
-from predicators.agent_sdk.belief_probe import ProbeBudgetExceeded
 from predicators.agent_sdk.fit_status import format_fit_status
 from predicators.agent_sdk.predictive_check import MAX_INFLATION
-from predicators.agent_sdk.preflight_audit import PreflightAudit
 from predicators.agent_sdk.sandbox_prompts import build_claude_md
 from predicators.agent_sdk.sandbox_setup import ReferenceFiles
 from predicators.agent_sdk.speed_support import RecordedSpeeds, \
@@ -67,7 +63,6 @@ from predicators.approaches.continual_play_mixin import ContinualPlayMixin
 from predicators.approaches.scene_package_mixin import ScenePackageMixin
 from predicators.code_sim_learning.config import DEFAULT_NOISE_SIGMA, \
     SysIdConfig
-from predicators.code_sim_learning.fit_space import ParamSpec
 from predicators.code_sim_learning.parameter_belief import ParameterBelief
 from predicators.code_sim_learning.rollout_env import dispose_env
 from predicators.code_sim_learning.scene_manifest import files_only_legend
@@ -76,7 +71,6 @@ from predicators.code_sim_learning.trajectory_prep import \
 from predicators.code_sim_learning.utils import LearnedSimulator, \
     apply_rules, read_residual_env
 from predicators.envs import create_new_env
-from predicators.observation_noise import ObservationNoise
 from predicators.option_model import _OptionModelBase, _OracleOptionModel
 from predicators.run.episode import EpisodeOver
 from predicators.settings import CFG
@@ -406,16 +400,6 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
         probe_name = probe_class_name()
         exec_ns["sim"] = probe_ns["sim"]
         exec_ns[probe_name] = probe_ns[probe_name]
-        ctx.skill_preflight = (self._make_skill_preflight(
-            session, probe_ns[probe_name], paths.simulator_file)
-                               if CFG.continual_skill_preflight else None)
-        ctx.material_screen = (self._make_material_screen(probe_ns[probe_name])
-                               if CFG.belief_undeclared_material_screen else
-                               None)
-        ctx.execution_audit = (PreflightAudit(
-            ctx, session, paths.simulator_file,
-            os.path.join(self._get_log_dir(), "validation_audit.jsonl"))
-                               if CFG.continual_validation_audit else None)
         self._load_probe_extension(exec_ns, paths.base)
         declared = set(self._get_synthesis_tool_names() or ())
         return [t for t in toolkit.tools if getattr(t, "name", "") in declared]
@@ -557,9 +541,6 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
         ctx.prediction_basis_provider = None
         ctx.reach_note_provider = None
         ctx.bound_note_provider = None
-        ctx.skill_preflight = None
-        ctx.material_screen = None
-        ctx.execution_audit = None
         ctx.probe_param_status = None
         ctx.probe_artifact_loaders.clear()
         ctx.learn_cycle_index = None
@@ -857,143 +838,6 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
             cache = (self._base_env, model)
             setattr(self, "_base_physics_model_cache", cache)
         return cache[1]
-
-    def _make_skill_preflight(
-            self, session: ProtocolSession, probe_factory: Callable[[], Any],
-            simulator_file: str) -> Callable[[str], Optional[str]]:
-        """The ``ToolContext.skill_preflight`` of this round under
-        ``continual_skill_preflight``: the request's plan text rehearsed
-        on a private probe from the last real observation, against the
-        agent's candidate ``simulator.py``.
-
-        The sim runs the real skill controllers, so a controller failure
-        there (a grasp pose in contact, no collision-free path, a lift
-        that leaves the object behind) is the refusal, carrying the
-        controller's diagnostic that the real env withholds. When the
-        observation channel is noisy and uncertainty decisions are on,
-        the request is also rolled from ``continual_skill_preflight_draws``
-        plausible poses; failing on more than half refuses it too.
-
-        Before a candidate exists the request runs unrehearsed. The
-        probe's fallback, the base physics with the hidden mechanisms
-        disabled, is not the real env: the Opus Bridge runs of Sept 17,
-        2026 had no model, and every refusal there was false, a welded
-        partner rehearsed as a loose block. A rehearsal that cannot run
-        (no observation yet, the probe's budget spent, a broken
-        candidate) never blocks the request either: the failure is
-        logged and the skill runs.
-        """
-        ctx = self._tool_context
-
-        def _fails(step: Dict[str, Any]) -> bool:
-            failure = step.get("failure")
-            # "0 actions" alone is an option that terminated at once, not
-            # a controller failure.
-            return bool(failure) and failure != "0 actions"
-
-        def preflight(plan_text: str) -> Optional[str]:
-            if not os.path.isfile(simulator_file):
-                return None
-            try:
-                session.observe()
-            except EpisodeOver:
-                return None
-            try:
-                probe = probe_factory()
-                probe.reset(current=True)
-                result = probe.run(plan_text, render=False)
-            except Exception as e:  # pylint: disable=broad-except
-                logging.warning(
-                    "[Continual agent] skill preflight skipped: %s: %s",
-                    type(e).__name__, e)
-                return None
-            model = ctx.probe_param_status or "the current model"
-            head = f"Rehearsed in `sim` ({model}) from the last observation: "
-            for i, step in enumerate(result.steps):
-                if _fails(step):
-                    return (head + f"skill {i + 1} ({step['option']}) fails "
-                            f"there: {step['failure']}")
-            draws = int(CFG.continual_skill_preflight_draws)
-            noise = ObservationNoise.from_cfg()
-            if not (draws > 0 and CFG.continual_uncertainty_decisions
-                    and noise.enabled and noise.declared):
-                return None
-            try:
-                probe.reset(current=True)
-                belief = probe.run(plan_text, render=False, belief_draws=draws)
-            except Exception as e:  # pylint: disable=broad-except
-                logging.warning(
-                    "[Continual agent] skill preflight belief draws "
-                    "skipped: %s: %s",
-                    type(e).__name__, e)
-                return None
-            failing = [d for d in belief.draws if _fails(d)]
-            if len(failing) * 2 > len(belief.draws):
-                return (head + f"the request fails on {len(failing)} of "
-                        f"{len(belief.draws)} plausible poses of the "
-                        f"objects (first: {failing[0]['failure']}). Look "
-                        "again from rest so the belief narrows, or choose "
-                        "parameters with margin over the spread.")
-            return None
-
-        return preflight
-
-    def _material_screen_specs(self) -> List[ParamSpec]:
-        """The engine materials the model does not declare and no joint draw
-        varies, each with the scene's own value and its plausible range: what
-        ``belief_undeclared_material_screen`` tests.
-
-        None here.
-        """
-        return []
-
-    def _make_material_screen(
-            self,
-            probe_factory: Callable[[],
-                                    Any]) -> Callable[[str], Optional[str]]:
-        """The ``ToolContext.material_screen`` of this round under
-        ``belief_undeclared_material_screen`` (see
-        :mod:`predicators.agent_sdk.material_screen`).
-
-        The runs are the harness's: they do not count in the agent's
-        rollout meter. A screen that cannot run (no observation, a broken
-        model, a spent budget) never blocks a request: the failure is
-        logged and the screen finds nothing.
-        """
-        ctx = self._tool_context
-
-        def screen(plan_text: str) -> Optional[str]:
-            specs = self._material_screen_specs()
-            if not specs:
-                return None
-            points = material_screen.screen_points(specs)
-            rollouts = ctx.attempt_rollout_count
-            start = time.monotonic()
-            try:
-                probe = probe_factory()
-                probe.reset(current=True)
-                runs = probe.run_points(plan_text, points)
-            # pylint: disable-next=broad-except
-            except (Exception, ProbeBudgetExceeded) as e:
-                logging.warning(
-                    "[Continual agent] material screen skipped: %s: %s",
-                    type(e).__name__, e)
-                return None
-            finally:
-                ctx.attempt_rollout_count = rollouts
-            seconds = time.monotonic() - start
-            note = material_screen.screen_note(specs, points, runs)
-            changed = material_screen.changed_materials(specs, points, runs)
-            logging.info(
-                "[Continual agent] material screen: %d materials, %d of %d "
-                "points run in %.0f s, outcome changes with %s", len(specs),
-                len(runs), len(points), seconds,
-                [spec.name for spec, _ in changed] or "none")
-            material_screen.log_screen(ctx.log_dir, plan_text, points, runs,
-                                       seconds, note)
-            return note
-
-        return screen
 
     def _append_model_journal(self, paths: Any, outcome: str) -> None:
         journal_mod.append_entry(

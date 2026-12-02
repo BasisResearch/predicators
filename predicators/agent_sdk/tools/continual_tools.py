@@ -22,7 +22,6 @@ import numpy as np
 from predicators import utils
 from predicators.agent_sdk.predictive_check import check_prediction, \
     point_predicts
-from predicators.agent_sdk.preflight_audit import audit_safely
 from predicators.agent_sdk.primitive_policy import primitive_action, \
     primitive_observation
 from predicators.agent_sdk.sketch_parsing import parse_sketch_from_text
@@ -418,33 +417,6 @@ class _PlanCursor:
 # ── Tools ──────────────────────────────────────────────────────────
 
 
-def _preflight_note(what: str, subject: str) -> str:
-    """The skill tools' rehearsal sentence, present only when the skill
-    preflight (``CFG.continual_skill_preflight``) is on: without it no arm
-    rehearses a request before running it."""
-    if not CFG.continual_skill_preflight:
-        return ""
-    return (f" The model arm first rehearses the {what} in `sim` from the "
-            f"last observation: {subject} whose controller fails there is "
-            "refused, charging nothing, with the controller's diagnostic.")
-
-
-def _force_property(what: str) -> Dict[str, Any]:
-    """The skill tools' ``force`` argument, offered only with the skill
-    preflight it overrides."""
-    if not CFG.continual_skill_preflight:
-        return {}
-    return {
-        "force": {
-            "type":
-            "boolean",
-            "description":
-            f"run the {what} even when its rehearsal in "
-            "`sim` fails (default false)",
-        }
-    }
-
-
 def build_continual_tools(
     ctx: ToolContext,
     session: ProtocolSession,
@@ -827,42 +799,6 @@ def build_continual_tools(
             f"yours has shown:\n{notes}\nWeigh them before this step; send "
             "the request again to run it. Nothing was charged." + _footer())
 
-    def _undeclared_materials(
-            parsed: List[Tuple[_Option, Set[GroundAtom], Set[GroundAtom]]],
-            match: Optional[_RehearsalMatch]) -> Optional[Dict[str, Any]]:
-        """Under ``belief_undeclared_material_screen``, while the rehearsal
-        gate applies: a refusal that charges nothing when the outcome of the
-        rehearsed plan changes with a material the model does not declare,
-        which no draw of the rehearsal varied.
-
-        The screen (``ctx.material_screen``) runs once per rehearsal, on
-        a request that begins the rehearsal's plan from its observation.
-        Its note joins the rehearsal's notes as one the agent has seen,
-        so the request sent again runs.
-        """
-        practising = _practising()
-        if (ctx.material_screen is None or match is None or match.start
-                or not _motion_lines(parsed)
-                or (not practising and
-                    (ctx.rehearsal_gate is None or not ctx.rehearsal_gate()))):
-            return None
-        rehearsal = match.rehearsal
-        if rehearsal.screened:
-            return None
-        rehearsal.screened = True
-        note = ctx.material_screen(rehearsal.plan_text)
-        if note is None:
-            return None
-        rehearsal.notes.append(note)
-        ctx.shown_notes.add(note)
-        return _error_result(
-            f"{PRACTISE_HEAD if practising else 'Test level:'} the "
-            "rehearsal that let this request through "
-            f"(P-hat {rehearsal.p_hat:.2f}) does not cover every value the "
-            f"plan depends on.\nNOTE: {note}\nWeigh this before the step; "
-            "send the request again to run it as it is. Nothing was "
-            "charged." + _footer())
-
     def _unclaimed(
             parsed: List[Tuple[_Option, Set[GroundAtom], Set[GroundAtom]]],
             match: Optional[_RehearsalMatch]) -> Optional[Dict[str, Any]]:
@@ -1045,22 +981,6 @@ def build_continual_tools(
                 f"at {temperature:.3g}); a refit keeps that temperature as a "
                 "floor, and an edit of simulator.py starts over.")
 
-    def _preflight(plan_text: str,
-                   args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """The arm's skill preflight, when it installed one: the request
-        rehearsed in its sim from the last real observation.
-
-        A refusal charges nothing and carries the sim's diagnostic;
-        ``force`` on the request skips the rehearsal.
-        """
-        if ctx.skill_preflight is None or bool(args.get("force", False)):
-            return None
-        reason = ctx.skill_preflight(plan_text)
-        if reason is None:
-            return None
-        return _error_result(reason + " Nothing was charged; pass "
-                             "force=true to run it anyway." + _footer())
-
     def _resets_allowed() -> bool:
         try:
             return session.resets_allowed
@@ -1123,13 +1043,7 @@ def build_continual_tools(
             ctx.before_real_action()
         observer = observer or ExecutionObserver()
         observer.on_attempt = attempted
-        audit = ctx.execution_audit
-        prediction = audit_safely(audit, "before", request) if audit else None
-        try:
-            await session.executor.execute(request, progress, observer)
-        finally:
-            if audit is not None and prediction is not None:
-                audit_safely(audit, "after", prediction, progress)
+        await session.executor.execute(request, progress, observer)
 
     def _skill_reporter(lines: List[str], total: int = 0) -> ExecutionObserver:
         before: Set[GroundAtom] = set()
@@ -1310,8 +1224,7 @@ def build_continual_tools(
         "skills_invoke",
         "Invoke ONE skill from one plan line and run it to termination. "
         "Counts the steps it took. Annotate the expected outcome with "
-        "`-> {atoms}` so a divergence is recorded." +
-        _preflight_note("line", "a skill"), {
+        "`-> {atoms}` so a divergence is recorded.", {
             "type": "object",
             "properties": {
                 "skill": {
@@ -1322,7 +1235,6 @@ def build_continual_tools(
                     "type": "string",
                     "description": "what this invocation tests (recorded)"
                 },
-                **_force_property("skill"),
             },
             "required": ["skill"],
         })
@@ -1360,18 +1272,12 @@ def build_continual_tools(
         risky = _risky(parsed, match)
         if risky is not None:
             return risky
-        materials = _undeclared_materials(parsed, match)
-        if materials is not None:
-            return materials
         unseen = _unseen_notes(match)
         if unseen is not None:
             return unseen
         unclaimed = _unclaimed(parsed, match)
         if unclaimed is not None:
             return unclaimed
-        refused = _preflight(str(args.get("skill", "")), args)
-        if refused is not None:
-            return refused
         option, expected, absent = parsed[0]
         try:
             progress = ExecutionProgress()
@@ -1395,7 +1301,7 @@ def build_continual_tools(
         "Execute a plan: one skill per line, in order. Stops at a failed "
         "skill, at a divergence from an annotated expected outcome "
         "(unless stop_on_divergence is false), at WIN or at GAME_OVER. "
-        "Counts the steps taken." + _preflight_note("plan", "a plan"), {
+        "Counts the steps taken.", {
             "type": "object",
             "properties": {
                 "plan": {
@@ -1410,7 +1316,6 @@ def build_continual_tools(
                     "type": "string",
                     "description": "what this plan tests (recorded)"
                 },
-                **_force_property("plan"),
             },
             "required": ["plan"],
         })
@@ -1443,18 +1348,12 @@ def build_continual_tools(
         risky = _risky(parsed, match)
         if risky is not None:
             return risky
-        materials = _undeclared_materials(parsed, match)
-        if materials is not None:
-            return materials
         unseen = _unseen_notes(match)
         if unseen is not None:
             return unseen
         unclaimed = _unclaimed(parsed, match)
         if unclaimed is not None:
             return unclaimed
-        refused = _preflight(str(args.get("plan", "")), args)
-        if refused is not None:
-            return refused
         stop = bool(args.get("stop_on_divergence", True))
         note = str(args.get("note", ""))
         progress = ExecutionProgress()

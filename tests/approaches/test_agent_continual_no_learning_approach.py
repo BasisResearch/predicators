@@ -270,8 +270,7 @@ def test_arm_refuses_a_setup_that_would_give_it_away(tmp_path: Any) -> None:
         _make(tmp_path, ARM, agent_sim_learn_fit_invisible=False)
     for switch in ("continual_require_model_on_test",
                    "continual_fit_bound_note",
-                   "continual_rehearsal_support_note",
-                   "continual_skill_preflight"):
+                   "continual_rehearsal_support_note"):
         on: Dict[str, Any] = {switch: True}
         with pytest.raises(ValueError, match=switch):
             _make(tmp_path, ARM, **on)
@@ -654,7 +653,7 @@ def test_agent_plans_in_the_supplied_simulator_on_a_test_level(
         assert "(test task 0, no resets)" in message
         ctx = approach._tool_context
         sandbox = Path(ctx.sandbox_dir)
-        assert ctx.skill_gate is None and ctx.skill_preflight is None
+        assert ctx.skill_gate is None
         assert ctx.rehearsal_gate is not None and ctx.claim_check is not None
         assert not (sandbox / "simulator.py").exists()
 

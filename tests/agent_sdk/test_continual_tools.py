@@ -797,61 +797,6 @@ def test_skill_gate_refuses_without_charging(tmp_path: Any) -> None:
     ContinualRun(env, approach, driver).run()
 
 
-def test_skill_preflight_refuses_without_charging_unless_forced(
-        tmp_path: Any) -> None:
-    """An installed ``ctx.skill_preflight`` sees the request's plan text and
-    makes both skill tools refuse with its reason, charging nothing;
-    ``force=true`` skips it, and a preflight that returns None lets the request
-    through.
-
-    An unparseable line never reaches the rehearsal.
-    """
-    env, approach, ctx = _setup(tmp_path)
-    first_task = env.get_train_tasks()[0].task
-    line = _oracle_plan_text(approach, first_task).splitlines()[0]
-    driver = _Driver()
-    seen: List[str] = []
-
-    def body(session: ProtocolSession) -> None:
-
-        def preflight(plan_text: str) -> Any:
-            seen.append(plan_text)
-            return "Rehearsed in `sim`: skill 1 fails there: pose in contact."
-
-        ctx.skill_preflight = preflight
-        tools = build_continual_tools(ctx,
-                                      session,
-                                      PlayState(),
-                                      save_render=lambda tag: None)
-        assert "Could not parse" in _call(tools, "skills_invoke", skill="x")
-        assert "Could not parse" in _call(tools,
-                                          "skills_execute_plan",
-                                          plan="x")
-        assert not seen
-        for name, args in (("skills_invoke", {
-                "skill": line
-        }), ("skills_execute_plan", {
-                "plan": line
-        })):
-            out = _call(tools, name, **args)
-            assert out.startswith("ERROR")
-            assert "pose in contact" in out
-            assert "Nothing was charged" in out and "force=true" in out
-        assert seen == [line, line]
-        assert session.observe().ledger.level_steps == 0
-        out = _call(tools, "skills_invoke", skill=line, force=True)
-        assert "Nothing was charged" not in out
-        assert seen == [line, line]
-        assert session.observe().ledger.level_steps > 0
-        ctx.skill_preflight = lambda text: None
-        out = _call(tools, "skills_execute_plan", plan=line)
-        assert "Nothing was charged" not in out
-        ctx.skill_preflight = None
-
-    driver.body = body
-    ContinualRun(env, approach, driver).run()
-
-
 def test_rehearsal_gate_waits_for_a_joint_rehearsal_of_the_request(
         tmp_path: Any) -> None:
     """With the rehearsal gate on, a skill request refuses, charging nothing,
@@ -1276,74 +1221,6 @@ def test_the_game_over_gate_refuses_a_request_its_draws_lose(
     ContinualRun(env, approach, driver).run()
 
 
-def test_the_material_screen_refuses_a_rehearsed_request_once(
-        tmp_path: Any) -> None:
-    """With a material screen installed, a request that begins a rehearsal's
-    plan has that plan screened once: a note refuses the request once, charging
-    nothing, and joins the rehearsal's notes as one the agent has seen, so the
-    request sent again runs; a screen that finds nothing lets its request
-    through at once."""
-    env, approach, ctx = _setup(tmp_path)
-    lines = _oracle_plan_text(approach,
-                              env.get_train_tasks()[0].task).splitlines()
-    assert len(lines) >= 2
-    driver = _Driver()
-
-    def body(session: ProtocolSession) -> None:
-        utils.update_config({"continual_rehearsal_notes_gate": True})
-        ctx.rehearsal_gate = lambda: True
-        ctx.live_rehearsals.clear()
-        ctx.shown_notes.clear()
-        tools = build_continual_tools(ctx,
-                                      session,
-                                      PlayState(),
-                                      save_render=lambda tag: None)
-        screened: List[str] = []
-        found: List[Optional[str]] = [
-            "The outcome changes with 1 of them: `block_mass`."
-        ]
-
-        def screen(plan: str) -> Optional[str]:
-            screened.append(plan)
-            return found[0]
-
-        def rehearse(plan: str) -> None:
-            ctx.current_observation = session.observe().frame
-            ctx.live_rehearsals.append(
-                LiveRehearsal(ctx.current_observation, plan, 0.9))
-
-        ctx.material_screen = screen
-        plan = "\n".join(lines)
-        rehearse(plan)
-        out = _call(tools, "skills_invoke", skill=lines[0])
-        assert out.startswith("ERROR") and "(P-hat 0.90)" in out
-        assert f"NOTE: {found[0]}" in out and "Nothing was charged" in out
-        assert screened == [plan]
-        assert session.observe().ledger.level_steps == 0
-        # The note is the rehearsal's now, and shown: neither gate refuses
-        # the request sent again.
-        assert ctx.live_rehearsals[-1].notes == [found[0]]
-        out = _call(tools, "skills_invoke", skill=lines[0])
-        assert "Nothing was charged" not in out
-        assert screened == [plan]
-        steps = session.observe().ledger.level_steps
-        assert steps > 0
-        # A screen that finds nothing: the request runs at once.
-        found[0] = None
-        rehearse(lines[1])
-        out = _call(tools, "skills_execute_plan", plan=lines[1])
-        assert "Nothing was charged" not in out
-        assert screened == [plan, lines[1]]
-        assert session.observe().ledger.level_steps > steps
-        assert not ctx.live_rehearsals[-1].notes
-        ctx.material_screen = None
-        ctx.rehearsal_gate = None
-        utils.update_config({"continual_rehearsal_notes_gate": False})
-
-    driver.body = body
-    ContinualRun(env, approach, driver).run()
-
-
 def test_the_notes_gate_shows_a_rehearsal_s_unseen_notes_once(
         tmp_path: Any) -> None:
     """Under continual_rehearsal_notes_gate, a rehearsed request whose
@@ -1623,29 +1500,6 @@ def test_a_rehearsal_must_repeat_a_request_up_to_its_last_motion() -> None:
                     line("Pick", 0.2)]) == 1
     assert _shared_lines(rehearsed, [line("Push", 0.10002)]) == 1
     assert _shared_lines(rehearsed, [line("Push", 0.1002)]) == 0
-
-
-@pytest.mark.parametrize("preflight", [False, True])
-def test_skill_tools_mention_the_preflight_only_when_it_is_on(
-        tmp_path: Any, preflight: bool) -> None:
-    """The skill tools describe a rehearsal and offer ``force`` only when the
-    skill preflight is on; otherwise no arm rehearses a request first."""
-    env, approach, ctx = _setup(tmp_path, continual_skill_preflight=preflight)
-    driver = _Driver()
-
-    def body(session: ProtocolSession) -> None:
-        tools = {
-            t.name: t
-            for t in build_continual_tools(
-                ctx, session, PlayState(), save_render=lambda tag: None)
-        }
-        for name in ("skills_invoke", "skills_execute_plan"):
-            tool = tools[name]
-            assert ("first rehearses" in tool.description) is preflight
-            assert ("force" in tool.input_schema["properties"]) is preflight
-
-    driver.body = body
-    ContinualRun(env, approach, driver).run()
 
 
 def test_a_raw_jump_past_the_robots_speed_is_refused_uncharged(
