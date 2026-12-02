@@ -653,7 +653,6 @@ def setup_sandbox_directory(
     claude_md_content: str,
     system_prompt: str,
     log_dir: str,
-    seed_scratchpad: bool = True,
     phase: Optional[str] = None,
 ) -> None:
     """Create and populate a sandbox directory for the agent.
@@ -743,11 +742,6 @@ def setup_sandbox_directory(
     # 6. Create subdirectories and seed files
     for subdir in ("session_logs", "test_images"):
         (sandbox / subdir).mkdir(exist_ok=True)
-    # Seed empty scratchpad if enabled
-    if seed_scratchpad:
-        notes_path = sandbox / "notes.md"
-        if not notes_path.exists():
-            notes_path.write_text("", encoding="utf-8")
 
     # 7. Log full system prompt to main log dir for easy inspection.
     #    Suffix with the phase tag when provided so solve and synthesis

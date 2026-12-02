@@ -30,7 +30,6 @@ class SessionConfig:
     max_buffer_size: int
     agent_timeout: int
     use_local_sandbox: bool
-    use_scratchpad: bool
 
     @classmethod
     def from_cfg(cls) -> "SessionConfig":
@@ -43,7 +42,6 @@ class SessionConfig:
             max_buffer_size=CFG.agent_sdk_max_buffer_size,
             agent_timeout=CFG.agent_sdk_agent_timeout,
             use_local_sandbox=CFG.agent_sdk_use_local_sandbox,
-            use_scratchpad=CFG.agent_planner_use_scratchpad,
         )
 
 
@@ -70,7 +68,6 @@ class ToolSurfaceConfig:
     Consumed by the tool builders (descriptions baked at build time) and
     image sizing.
     """
-    use_base_simulator: bool
     python_call_timeout: float
     image_max_px: int
 
@@ -79,7 +76,6 @@ class ToolSurfaceConfig:
         """Read the tool-surface flags from the live ``CFG``."""
         # Flags keep their names for experiment-yaml compatibility.
         return cls(
-            use_base_simulator=CFG.agent_planner_use_base_simulator,
             python_call_timeout=(CFG.agent_sdk_python_call_timeout),
             image_max_px=CFG.agent_sdk_image_max_px,
         )

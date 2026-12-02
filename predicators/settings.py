@@ -260,16 +260,6 @@ class GlobalSettings:
     # of a rehearsal, so the rehearsal could not see the ball run off the
     # table).
     belief_keep_undeclared_materials = False
-    # Under belief_keep_undeclared_materials, whether the harness screens
-    # the undeclared materials before a real step: it reruns the plan a
-    # rehearsal let through at each end of each one's plausible range,
-    # every other value at the fit, and a request whose outcome changes
-    # with one is refused once, at no charge, with a note that names the
-    # material and asks the agent to declare it. No draw varies an
-    # undeclared material, so without the screen a wrong scene value in a
-    # material the plan turns on gives a rehearsal that is confident and
-    # wrong. P-hat is not changed.
-    belief_undeclared_material_screen = False
     # Whether a from-assets scene model gives each body it built as one box
     # or sphere the size its object's observation gives (x_len, y_len and
     # z_len, half_x, half_y and half_z, or radius), rebuilding the body when
@@ -310,36 +300,6 @@ class GlobalSettings:
     # measures error on the recordings it was fitted on; this measures it
     # on steps it had not seen.
     continual_predictive_check = False
-    # Whether the model arm rehearses every skills_invoke /
-    # skills_execute_plan request in its sim before real steps are
-    # charged: the candidate ./simulator.py when one loads, else the
-    # agent's candidate simulator.py, rolled from the last real
-    # observation. The sim runs the real skill controllers, so a
-    # controller failure there (a grasp pose in contact, no
-    # collision-free path, a lift that leaves the object behind) refuses
-    # the request, charging nothing, and returns the controller's
-    # diagnostic, which the real env withholds. force=true on the
-    # request runs it anyway. Before a candidate exists the request
-    # runs unrehearsed: the base physics has the hidden mechanisms
-    # disabled, and its Bridge refusals (a welded partner rehearsed as
-    # a loose block) were false. On every level; the model-free arm has
-    # no sim. Off by default (Sept 18, 2026): the Opus agent's requests
-    # were rarely refused (at most 7 per run against 24-68 for Sonnet)
-    # and it won the Bridge four-span test 3/3 without it; the prompt's
-    # own rehearse-in-sim instruction stays either way.
-    continual_skill_preflight = False
-    # Belief draws per preflight when observation noise is declared and
-    # continual_uncertainty_decisions is on: the request is also rolled
-    # from this many plausible poses of the objects, and a request that
-    # fails on more than half of them is refused too. 0 disables the
-    # draws (the point rehearsal still runs).
-    continual_skill_preflight_draws = 4
-    # Prospective diagnostic only: one isolated rehearsal, terminal task
-    # certification and restoration diagnostics, paired with real outcomes.
-    # Never refuses an action or sends a prediction to the agent.
-    continual_validation_audit = False
-    # Diagnostic wall-time allowance per level; no extra real-action budget.
-    continual_validation_audit_seconds = 600.0
     # Active wall-clock cap per env run, in hours (6.5).
     continual_wall_clock_hours = 48.0
     # One directory per run (predicators/run/paths.py):
@@ -2387,26 +2347,17 @@ class GlobalSettings:
     # 900x900) can exceed -> "JSON message exceeded
     # maximum buffer size". 20 MB comfortably fits full-res scene images.
     agent_sdk_max_buffer_size = 20 * 1024 * 1024
-    agent_sdk_resume_session = True  # resume previous session if available
 
     # Sandbox settings for agent SDK
     # sandbox dir with built-in tools
     agent_sdk_use_local_sandbox = False
 
     # Agent planner approach settings
-    agent_planner_use_scratchpad = False  # include notes.md scratchpad
     # Whether the planner is given a simulator to test candidate plans with
     # (option-model rollouts). When False, the
     # agent must plan open-loop from trajectory data and LLM reasoning alone
     # -- the genuinely model-free baseline.
     agent_planner_use_simulator = True
-    # When a simulator IS given, whether to wrap the *base* env
-    # (skip_residual_dynamics=True -- delayed _domain_specific_step effects
-    # such as boiling/heating are disabled) instead of the real env. Lets the
-    # model-free planner be denied the ground-truth delayed dynamics that a
-    # world-model learner has to reconstruct. No effect when
-    # agent_planner_use_simulator is False.
-    agent_planner_use_base_simulator = False
 
     # Agent bilevel approach settings
     agent_bilevel_max_samples_per_step = 50  # param samples per step
@@ -2474,16 +2425,6 @@ class GlobalSettings:
     # new params) and report UNFITTED until the agent fits the current
     # file. 0 disables the cap.
     agent_sdk_fit_call_timeout = 3600.0
-    # Run each probe trial and sweep rollout inside
-    # ``ctx.validation_env_scope`` (a freshly constructed sim env) when
-    # the approach installs one. A shared
-    # env's reset provably cannot reconstruct state exactly (solver
-    # warm-start state, velocity residuals, near-matching bodies skipped by
-    # the reconstruction diff - see rollout_states in physical_sysid.py), so
-    # repeated rollouts on it are correlated with each other and offset from
-    # the fresh real env; fresh envs make them honest i.i.d. samples of what
-    # the real episode will draw. Costs one env construction per rollout.
-    agent_plan_validation_fresh_env = True
     # Number of grid points the sim.run physics sweep spreads evenly
     # across the +-1-sigma range of the last applied fit, endpoints
     # included (without the joint belief; with it the sweep reads the

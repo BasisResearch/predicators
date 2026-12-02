@@ -182,20 +182,12 @@ class AgentBaseApproach(BaseApproach):
     def _create_planner_option_model(self) -> Optional[_OptionModelBase]:
         """Build the option model the tools roll plans out through.
 
-        Honors two CFG knobs:
-
-        * ``agent_planner_use_simulator`` -- when False, returns ``None``
-          so the agent has no simulator to roll plans out in.
-        * ``agent_planner_use_base_simulator`` -- when True (and a
-          simulator is used), wraps the *base* env
-          (``skip_residual_dynamics=True``), denying the planner the delayed
-          ``_domain_specific_step`` dynamics; otherwise wraps the real env.
+        Under ``agent_planner_use_simulator`` False it returns ``None``,
+        so the agent has no simulator to roll plans out in.
         """
         if not CFG.agent_planner_use_simulator:
             return None
-        return create_option_model(
-            CFG.option_model_name,
-            skip_residual_dynamics=CFG.agent_planner_use_base_simulator)
+        return create_option_model(CFG.option_model_name)
 
     def _solve(self, task: Task, timeout: int) -> Callable[[State], Action]:
         raise ApproachFailure(

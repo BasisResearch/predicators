@@ -24,7 +24,6 @@ def test_continual_interface(tmp_path: Any, monkeypatch: Any,
         tmp_path,
         continual_obs_noise_position=0.01,
         continual_belief_frame=False,
-        continual_skill_preflight=False,
         continual_episode_horizon=3 if contract == "episode_budget" else None)
     env, approach = _make_approach()
 

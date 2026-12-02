@@ -366,10 +366,7 @@ class ContinualPlayMixin:
     def _conversation_id(self) -> Optional[str]:
         """The CLI session id of the run's conversation, which the session
         manager records into ``session_info.json`` when the first round opens
-        it; None before that (or with ``agent_sdk_resume_session`` off, which
-        makes every round a fresh context, for debugging)."""
-        if not CFG.agent_sdk_resume_session:
-            return None
+        it; None before that."""
         path = os.path.join(self._get_log_dir(), "session_info.json")
         if not os.path.isfile(path):
             return None

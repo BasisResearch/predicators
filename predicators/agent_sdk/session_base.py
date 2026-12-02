@@ -1021,7 +1021,6 @@ class SandboxSessionManagerBase(BaseAgentSessionManager):
             claude_md_content=self._claude_md_content or build_claude_md(),
             system_prompt=self._system_prompt,
             log_dir=self._log_dir,
-            seed_scratchpad=self._config.use_scratchpad,
             phase=self._phase,
         )
         self._sandbox_populated = True

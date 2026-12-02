@@ -46,9 +46,6 @@ class LiveRehearsal:
     moving_lines: List[List[int]] = field(default_factory=list)
     # The notes its report ended with, without their "NOTE: " lead.
     notes: List[str] = field(default_factory=list)
-    # Whether the screen of the undeclared materials has run on its plan
-    # (see ``ToolContext.material_screen``): it runs once per rehearsal.
-    screened: bool = False
 
 
 def mark_notes_shown(rehearsals: List[LiveRehearsal], shown: Set[str],
@@ -124,19 +121,6 @@ class ToolContext:
     # deployable, fitted simulator.py on a test level), or None when
     # a skill may run. Nothing is charged for a refusal.
     skill_gate: Optional[Callable[[], Optional[str]]] = None
-    # Installed by the model arm under continual_skill_preflight: given
-    # the plan text of a skills_invoke / skills_execute_plan request,
-    # rehearses it in the arm's sim from the last real observation and
-    # returns the refusal text (the controller's diagnostic) when a
-    # skill fails there, or None when the request may run. Nothing is
-    # charged for a refusal; force=true on the request skips it.
-    skill_preflight: Optional[Callable[[str], Optional[str]]] = None
-    # Installed by the from-assets arm under
-    # belief_undeclared_material_screen: given the plan of a rehearsal
-    # from the last real observation, reruns it at the ends of each
-    # undeclared material's plausible range and returns the note that
-    # names the materials its outcome changes with, or None.
-    material_screen: Optional[Callable[[str], Optional[str]]] = None
     # Installed by the model arm under continual_rehearsal_gate: whether
     # skill requests must first be rehearsed on the joint belief from the
     # current observation (a test level), or None when they never must.
@@ -198,9 +182,6 @@ class ToolContext:
     # falls outside its rehearsal's draws).
     predictive_program: Optional[str] = None
     predictive_temperature: float = 1.0
-    # Optional nonblocking observer of requested and executed actions.
-    # Kept separate from the legacy refusal callback, including raw routes.
-    execution_audit: Optional[Any] = None
     # Synthesis-session ``sim.residuals`` backend: computes the
     # per-feature residual report for the current simulator.py rules
     # (see ``SynthesisToolkit.residuals_runner``). None in solve
@@ -305,8 +286,7 @@ class ToolContext:
     # value dict applied to the fresh env on top of the identified
     # params) for the physics-sweep rollouts. Installed by
     # AgentSimLearningApproach (see ``_fresh_validation_env_scope``);
-    # None ⇒ probe rollouts share the session env. Gated by
-    # agent_plan_validation_fresh_env.
+    # None ⇒ probe rollouts share the session env.
     validation_env_scope: Optional[Callable[..., Any]] = None
     # Candidate-aware counterpart: loads the deployed candidate before
     # cloning its physics and rebinds its option model for the whole rollout.

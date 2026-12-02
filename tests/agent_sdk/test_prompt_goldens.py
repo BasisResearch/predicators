@@ -221,19 +221,6 @@ def test_golden_continual_system_scene_package():
     assert "sim.fit" in text
 
 
-@pytest.mark.parametrize("preflight", [False, True])
-def test_model_gate_does_not_imply_preflight(preflight):
-    """The rendered test-model gate must not promise disabled rehearsal."""
-    utils.reset_config({
-        "continual_require_model_on_test": True,
-        "continual_skill_preflight": preflight,
-    })
-    text = play_prompts.build_play_system_prompt(["run_python"] +
-                                                 list(CONTINUAL_TOOL_NAMES))
-    assert "every skill request is rehearsed in it before it runs" not in text
-    assert ("### Every skill request is rehearsed first" in text) == preflight
-
-
 @pytest.mark.parametrize("lined", [False, True])
 @pytest.mark.parametrize("kept", [False, True])
 def test_undeclared_materials_section_follows_the_flag(lined, kept):
@@ -257,24 +244,6 @@ def test_undeclared_materials_section_follows_the_flag(lined, kept):
     assert "A declared material's range covers at least its plausible " \
         "range" in contract
     assert "__PLAUSIBLE_RANGES__" not in contract
-    utils.reset_config({})
-
-
-@pytest.mark.parametrize("kept", [False, True])
-@pytest.mark.parametrize("screened", [False, True])
-def test_material_screen_section_follows_the_flags(kept, screened):
-    """The scene contract tells the agent about the screen of the undeclared
-    materials only where it runs: under belief_undeclared_material_screen with
-    belief_keep_undeclared_materials."""
-    utils.reset_config({
-        "belief_keep_undeclared_materials": kept,
-        "belief_undeclared_material_screen": screened
-    })
-    contract = play_prompts.build_model_contract(partially_observable=False,
-                                                 scene_built=True,
-                                                 sampled_materials=True)
-    assert ("the harness tests the plan of its rehearsal against each "
-            "undeclared material" in contract) is (kept and screened)
     utils.reset_config({})
 
 
