@@ -297,7 +297,7 @@ The prompt gives no schedule and no certification rule.
 - `predicators/agent_sdk/prompts/play_system.md` and `play_query.md`: the continual prompts, with golden renders like the existing templates.
 - `predicators/approaches/agent_continual_approach.py`: `AgentBaseApproach` plus the tool context, the session loop, session resume, and `learn.run` as a sub-session launcher over the existing synthesis code.
 - `scripts/aggregate_scorecards.py`: scorecards to tables and curves, parameterised by the aggregation chosen later.
-- `scripts/configs/empiric/benchmark.yaml`: the seven arms (`approaches.yaml`) on the five settings (`envs.yaml`) with the shared flags (`common.yaml`); a launch names its round with `--round` or a `ROUND` key, which suffixes every experiment id, and `--envs`, `--approaches` and `--seeds` pick a subset; one job per env and arm, one array task per seed.
+- `scripts/configs/empiric/benchmark.yaml`: the nine arms (`approaches.yaml`, with each arm's settings in `predicators/agent_sdk/arms.py`) on the five settings (`envs.yaml`) with the shared flags (`common.yaml`); a launch names its round with `--round` or a `ROUND` key, which suffixes every experiment id, and `--envs`, `--approaches` and `--seeds` pick a subset; one job per env and arm, one array task per seed.
 
 ### 6.2 Entry point
 
@@ -462,7 +462,7 @@ Step 2, the agent arm, landed the same day:
 
 Tests: `tests/agent_sdk/test_continual_tools.py` drives the tools over a real session on cover (a win through `skills_execute_plan`, divergences on positive and `NOT` expectations, parse errors, game over then reset, give up and run end, the cap hit inside a tool); `tests/approaches/test_agent_continual_approach.py` runs the play loop on boil with a scripted agent in place of the LLM (a round that acts and a round that gives up, the continuation of the conversation by its recorded id, the attempts record, the checkpoint, the resume of an in-flight round after a preemption, the idle guard).
 
-Launching the agent arm: `--approaches mb_opus` on `empiric/benchmark.yaml` (see the header of `benchmark.yaml`).
+Launching the agent arm: `--approaches from_assets_opus` on `empiric/benchmark.yaml` (see the header of `benchmark.yaml`).
 
 First agent result, boil seed 0, job 21964274 (2026-09-04): both levels won, 2127 steps and 5 resets on level 1 (one session, 129 turns, 85 skill invocations, 44 failed, one horizon game over), 374 steps and no reset on level 2, 55 min active, $24.66.
 The agent asked for no learning session and ran no model rollout: it measured the dynamics by probing the real environment, wrote a recipe into its journal, and replayed it on level 2.

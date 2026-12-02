@@ -12,8 +12,7 @@ The loader rejects rule-only artifacts and classes that do not inherit `SceneBas
 Before a model exists, the planning substrate contains only generic robot infrastructure; simulation rollouts and rendering are unavailable.
 Once a model loads, fitting and rehearsal construct the agent's scene class, including independent trial worlds.
 
-The existing `agent_continual_real_to_sim` comparison shares this scene-building implementation but continues to disable fitting and uncertainty.
-The new arm instead inherits EMPIRIC's fitting tools, belief handling, parameter estimation and uncertainty-aware rehearsal.
+The arm inherits EMPIRIC's fitting tools, belief handling, parameter estimation and uncertainty-aware rehearsal.
 The prompt explicitly distinguishes missing mechanisms from wrong parameter values and asks for observation round trips, independent replay and model-state restoration checks.
 It does not require a source-code replica of the benchmark environment.
 

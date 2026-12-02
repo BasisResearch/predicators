@@ -191,9 +191,6 @@ Inspect the returned verdict and replay the resulting plan continuously before r
 `suggest_probes(sketch_text, max_draws=20, top_k=3)` ranks feasible parameter alternatives by model-ensemble disagreement on annotated subgoals.
 It provides advice and does not execute or replace the proposed action.
 
-`run_policy(trials=1, seed=None, source=None)` tests a closed-loop `policy.py` from the current probe state.
-It has no `solved=True` argument and is not an evaluator-acceptance certificate.
-
 ```python
 sim.reset()
 handles = [sim.run_async(plan, trials=3, solved=True)
