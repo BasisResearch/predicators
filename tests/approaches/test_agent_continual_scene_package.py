@@ -15,7 +15,7 @@ from scripts.cluster_utils import generate_run_configs
 from tests.approaches.test_agent_continual_approach import _call, _config, \
     _result
 # pylint: disable-next=unused-import
-from tests.approaches.test_agent_continual_real_to_sim_approach import \
+from tests.approaches.test_agent_continual_from_assets_approach import \
     _dispose_test_physics_clients
 
 # pylint: disable=protected-access

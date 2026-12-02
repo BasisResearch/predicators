@@ -90,14 +90,12 @@ class GlobalSettings:
     # per-episode GAME_OVER (tests of that path, ablations); the phased
     # loop's `horizon` is not read here.
     continual_episode_horizon: Optional[int] = None
-    # Whether the skill-using continual agents (agent_continual and
-    # agent_continual_model_free) also get raw joint control: the
-    # env_step tool (one action vector of the env's action space) and
-    # the env_run_policy tool where an arm offers it. True keeps that
-    # side door open; False makes the comparison skills against skills,
-    # so a broken or missing skill cannot be worked around by one arm
-    # driving the joints by hand (the Sept 16, 2026 Boil pilots). The
-    # raw-control-only agent (agent_continual_minimal) is unaffected.
+    # Whether the continual agents also get raw joint control: the
+    # env_step tool (one action vector of the env's action space). True
+    # keeps that side door open; False makes the comparison skills
+    # against skills, so a broken or missing skill cannot be worked
+    # around by one arm driving the joints by hand (the Sept 16, 2026
+    # Boil pilots).
     continual_raw_control = True
     # Whether the model arm (agent_continual) must have a deployable
     # ./simulator.py before it may invoke a skill on a TEST level. On,
@@ -119,7 +117,7 @@ class GlobalSettings:
     # no motion, pass; train levels stay free for evidence collection.
     # Needs belief_joint_draws > 0 and continual_uncertainty_decisions.
     continual_rehearsal_gate = False
-    # Whether a raw action (env_step, or a step of env_run_policy) may
+    # Whether a raw action (env_step) may
     # move an arm joint only as far as the robot can in one step: twice
     # the joint's velocity limit over the step's simulated duration. The
     # engine's position controller reaches any target in one step, so a
@@ -2985,7 +2983,7 @@ class GlobalSettings:
     # the base-sim rollouts execute. Envs that declare no source files
     # are unaffected.
     agent_sim_provide_base_sim_source = False
-    # The continual model arm's copy of what the agentic real-to-sim arm
+    # The continual model arm's copy of what EMPIRIC from assets
     # receives: the generic engine wrapper (pybullet_env.py, base_env.py),
     # the scene manifest (bodies, shapes, joints, colours; no masses,
     # frictions or damping) and the URDF and mesh files, under

@@ -35,9 +35,9 @@ CONFIG = "empiric/benchmark.yaml"
 ARM_COUNT = 7
 CLASS_COUNT = 6
 SEEDS = set(range(5))
-# Comparison arms outside the benchmark. They reuse the standalone arm's
+# The comparison arm outside the benchmark. It reuses the standalone arm's
 # run config, less what the standalone entry sets for that arm alone.
-UNBENCHMARKED = ("agent_continual_scene_only", "agent_continual_zero_shot")
+UNBENCHMARKED = ("agent_continual_zero_shot", )
 # The flags the standalone entry sets for that arm alone (no belief shown,
 # no invented predicates, no skill reference file, the scene of each
 # level). The arms above keep the values EMPIRIC has, or the defaults.
@@ -173,8 +173,8 @@ def test_no_uncertainty_rejects_smoothing(flag: str) -> None:
 
 @pytest.mark.parametrize("domain",
                          ["boil", "bridge", "fan", "domino", "balloons"])
-@pytest.mark.parametrize(
-    "arm", ["no_fitting", "no_uncertainty", "scene_only", "oracle_dynamics"])
+@pytest.mark.parametrize("arm",
+                         ["no_fitting", "no_uncertainty", "oracle_dynamics"])
 def test_ablation_play_tools(tmp_path: Any, monkeypatch: Any, arm: str,
                              domain: str) -> None:
     """No-uncertainty uses raw observations; tools enforce arm restrictions."""
@@ -189,7 +189,7 @@ def test_ablation_play_tools(tmp_path: Any, monkeypatch: Any, arm: str,
     def query(message: str, *_args: Any, **_kwargs: Any) -> Any:
         ctx = agent._tool_context  # pylint: disable=protected-access
         # The first query's model status matches what the arm can do.
-        if arm in {"scene_only", "oracle_dynamics"}:
+        if arm == "oracle_dynamics":
             assert ("the supplied simulator, fixed for the run and not "
                     "exposed as source") in message
             assert "sim.fit()" not in message
@@ -226,10 +226,8 @@ def test_ablation_play_tools(tmp_path: Any, monkeypatch: Any, arm: str,
                 probe.run("", belief_draws=2)
             # Numerical fitting remains installed even before any data.
             assert ctx.probe_fit_provider is not None
-        elif arm in {"scene_only", "oracle_dynamics"}:
-            heading = ("Scene-only comparison" if arm == "scene_only" else
-                       "Oracle dynamics comparison")
-            assert heading in prompt
+        elif arm == "oracle_dynamics":
+            assert "Oracle dynamics comparison" in prompt
             assert "not exposed as source" in prompt
             assert "unavailable" in BeliefProbe(ctx).fit()
             # The supplied model never enters the sandbox, and nothing the
@@ -265,12 +263,12 @@ def test_ablation_play_tools(tmp_path: Any, monkeypatch: Any, arm: str,
             assert "parameter estimation is disabled" in BeliefProbe(ctx).fit()
         # The run_python description offers only what the arm's probe
         # accepts.
-        if arm in {"scene_only", "oracle_dynamics", "no_fitting"}:
+        if arm in {"oracle_dynamics", "no_fitting"}:
             assert "sim.fit" not in tool_description
             assert "PARAMS UNFITTED" not in tool_description
         else:
             assert "sim.fit(" in tool_description
-        if arm in {"scene_only", "oracle_dynamics"}:
+        if arm == "oracle_dynamics":
             assert "no `simulator.py` to read or write" in tool_description
             assert "phys_params" not in tool_description
         else:

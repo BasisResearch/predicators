@@ -1,8 +1,7 @@
 """Behavioral parity and interruption tests on real continual environments."""
 import asyncio
-from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, AsyncIterator, Dict, List
+from typing import Any, Dict, List
 
 import numpy as np
 import pytest
@@ -13,9 +12,9 @@ from predicators.envs import create_new_env
 from predicators.ground_truth_models import get_gt_options
 from predicators.run.continual import ContinualRun, ProtocolSession
 from predicators.run.episode import EpisodeState
-from predicators.run.interaction import ActionSelector, ExecutePlan, \
-    ExecutePolicy, ExecuteSkill, ExecutionObserver, ExecutionProgress, \
-    GiveUp, InteractionBusy, PrimitiveAction, RequestReset
+from predicators.run.interaction import ExecutePlan, ExecuteSkill, \
+    ExecutionObserver, ExecutionProgress, GiveUp, PrimitiveAction, \
+    RequestReset
 from predicators.structs import Action
 
 
@@ -129,102 +128,6 @@ def test_requests_preserve_trajectories(tmp_path: Path, ending: str) -> None:
                 lv.skill_invocations, lv.failed_skill_invocations)
 
     assert capture(False) == capture(True)
-
-
-def test_policy_cancellation_preserves_steps_and_releases_driver(
-        tmp_path: Path) -> None:
-    """Cancellation kills the controller's context, keeps charged actions and
-    data notifications, and allows a later request to run."""
-    env, approach = _setup(tmp_path)
-
-    class Player:
-        """A scripted agent used to inspect driver behavior."""
-
-        def play_level(self, session: ProtocolSession) -> None:
-            """Cancel after the first action while the next is being
-            computed."""
-
-            async def exercise() -> None:
-                waiting = asyncio.Event()
-                cleanup: List[bool] = []
-                snapshots: List[Any] = []
-                session.on_data_changed(
-                    lambda: snapshots.append(_frame(session)))
-
-                @asynccontextmanager
-                async def controller() -> AsyncIterator[ActionSelector]:
-
-                    async def get_action(obs: Any) -> Any:
-                        if obs.ledger.run_steps == 0:
-                            return Action(np.array([0.0], dtype=np.float32))
-                        waiting.set()
-                        await asyncio.Event().wait()
-                        return None
-
-                    try:
-                        yield get_action
-                    finally:
-                        cleanup.append(True)
-
-                progress = ExecutionProgress()
-                task = asyncio.create_task(
-                    session.executor.execute(ExecutePolicy(controller, 10),
-                                             progress))
-                await asyncio.wait_for(waiting.wait(), 5)
-                with pytest.raises(InteractionBusy):
-                    await session.executor.execute(RequestReset(),
-                                                   ExecutionProgress())
-                task.cancel()
-                with pytest.raises(asyncio.CancelledError):
-                    await task
-                assert cleanup == [True]
-                assert progress.steps == progress.attempts == 1
-                assert len(snapshots) == 1
-                assert not session.executor.busy
-                reset = ExecutionProgress()
-                await session.executor.execute(RequestReset(), reset)
-                assert reset.steps == reset.resets == 1
-                assert len(snapshots) == 2
-
-            asyncio.run(exercise())
-            session.executor.finish(GiveUp("done"))
-
-    card = ContinualRun(env, approach, Player()).run()
-    assert card.total_steps == 2 and card.total_resets == 1
-    assert card.end_reason == "agent_ended" and card.end_note == "done"
-
-
-def test_policy_yields_without_environment_steps(tmp_path: Path) -> None:
-    """Internal computation and a None action consume no real steps."""
-    env, approach = _setup(tmp_path)
-
-    class Player:
-        """A scripted agent used to inspect driver behavior."""
-
-        def play_level(self, session: ProtocolSession) -> None:
-            """Observe repeatedly and return control without acting."""
-
-            @asynccontextmanager
-            async def controller() -> AsyncIterator[ActionSelector]:
-
-                async def get_action(obs: Any) -> Any:
-                    assert obs.frame is session.observe().frame
-                    await asyncio.sleep(0)
-                    assert obs.frame is session.observe().frame
-                    return None
-
-                yield get_action
-
-            progress = ExecutionProgress()
-            asyncio.run(
-                session.executor.execute(ExecutePolicy(controller, 10),
-                                         progress))
-            assert progress.steps == progress.attempts == 0
-            assert progress.stop_reason == "policy_stopped"
-            session.executor.finish(GiveUp("done"))
-
-    card = ContinualRun(env, approach, Player()).run()
-    assert card.total_steps == card.total_resets == 0
 
 
 @pytest.mark.parametrize("phase", ["before", "after"])

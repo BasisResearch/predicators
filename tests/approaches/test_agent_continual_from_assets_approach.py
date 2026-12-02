@@ -1,4 +1,5 @@
-"""The agentic real-to-sim arm: the agent builds the simulator itself."""
+"""EMPIRIC from assets: the agent builds the simulator from the scene base, the
+manifest and the asset files."""
 import json
 import re
 from pathlib import Path
@@ -30,21 +31,10 @@ from tests.approaches.test_agent_continual_approach import _call, _config, \
 
 # pylint: disable=protected-access
 
-# The agentic real-to-sim arm (no domain twin: the generic PyBulletEnv, a
-# domain-agnostic SceneBase, the scene manifest and the asset files; the
-# harness fits nothing and runs no uncertainty machinery) and the EMPIRIC
-# from-assets arm it derives from. Neither is a benchmark arm; each is the
-# benchmark's EMPIRIC run with these flags.
-REAL_TO_SIM_FLAGS = {
-    "agent_sim_learn_declared_params_only": True,
-    "continual_uncertainty_decisions": False,
-    "agent_sim_learn_param_uncertainty": False,
-    "agent_explorer_info_seeking": False,
-    "agent_explorer_info_seeking_adaptive": False,
-    "agent_explorer_info_seeking_noise_aware": False,
-    "code_sim_learning_interval_belief": False,
-    "code_sim_learning_carry_posterior": False,
-}
+# EMPIRIC from assets has no domain twin: the agent's model starts from the
+# generic PyBulletEnv, a domain-agnostic SceneBase, the scene manifest and
+# the asset files. These flags make the benchmark's EMPIRIC run a
+# from-assets run.
 FROM_ASSETS_FLAGS = {
     "agent_sim_learn_declared_params_only": False,
     "continual_uncertainty_decisions": True,
@@ -164,28 +154,21 @@ def _benchmark_flags(env_name: str) -> Dict[str, Any]:
     return flags
 
 
-def _arm_flags() -> Dict[str, Any]:
-    flags = _benchmark_flags("pybullet_boil")
-    flags.update(REAL_TO_SIM_FLAGS,
-                 approach="agent_continual_real_to_sim",
+def _arm_flags(settings_of: str = "pybullet_boil") -> Dict[str, Any]:
+    """EMPIRIC from assets on Boil, with the benchmark's flags of the
+    ``settings_of`` domain."""
+    flags = _benchmark_flags(settings_of)
+    flags.update(FROM_ASSETS_FLAGS,
+                 approach="agent_continual_from_assets",
                  env="pybullet_boil",
                  continual_render=False,
                  continual_make_video=False)
     return flags
 
 
-def _make(tmp_path: Any, from_assets: bool = False) -> Any:
-    flags = _arm_flags()
-    name = "agent_continual_real_to_sim"
-    if from_assets:
-        name = "agent_continual_from_assets"
-        flags = _benchmark_flags("pybullet_bridge")
-        flags.update(FROM_ASSETS_FLAGS,
-                     approach=name,
-                     env="pybullet_boil",
-                     continual_render=False,
-                     continual_make_video=False)
-    _config(tmp_path, **flags)
+def _make(tmp_path: Any) -> Any:
+    name = "agent_continual_from_assets"
+    _config(tmp_path, **_arm_flags("pybullet_bridge"))
     env = create_new_env("pybullet_boil", do_cache=False, use_gui=False)
     approach = create_approach(name, env.predicates,
                                get_gt_options(env.get_name()), env.types,
@@ -193,20 +176,6 @@ def _make(tmp_path: Any, from_assets: bool = False) -> Any:
                                [t.task for t in env.get_train_tasks()])
     assert approach.get_name() == name
     return env, approach
-
-
-def test_arm_refuses_uncertainty_machinery(tmp_path: Any) -> None:
-    """A launcher that leaves an uncertainty switch on fails at
-    construction."""
-    flags = _arm_flags()
-    flags["continual_uncertainty_decisions"] = True
-    _config(tmp_path, **flags)
-    env = create_new_env("pybullet_boil", do_cache=False, use_gui=False)
-    with pytest.raises(ValueError, match="uncertainty"):
-        create_approach("agent_continual_real_to_sim", env.predicates,
-                        get_gt_options(env.get_name()), env.types,
-                        env.action_space,
-                        [t.task for t in env.get_train_tasks()])
 
 
 def test_scene_base_binds_the_deployment(tmp_path: Any) -> None:
@@ -230,14 +199,12 @@ def test_scene_base_binds_the_deployment(tmp_path: Any) -> None:
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("from_assets", [False, True])
 def test_agent_builds_the_scene_and_rehearses_in_it(tmp_path: Any,
                                                     monkeypatch: Any,
-                                                    caplog: Any,
-                                                    from_assets: bool) -> None:
+                                                    caplog: Any) -> None:
     """References, prompt, probe refusal before a model, then a real skill
     rehearsed inside the agent-built scene, and the gate accepting it."""
-    env, approach = _make(tmp_path, from_assets)
+    env, approach = _make(tmp_path)
     assert isinstance(approach._base_env, SceneBase)
     # No domain parameter menu: only the generic materials of the bodies
     # the bare base holds, the ground plane's.
@@ -245,51 +212,41 @@ def test_agent_builds_the_scene_and_rehearses_in_it(tmp_path: Any,
         "support_lateral_friction", "support_spinning_friction",
         "support_rolling_friction", "support_restitution"
     }
-    assert approach._probe_surface().fit == from_assets
-    assert approach._probe_surface().uncertainty == from_assets
+    assert approach._probe_surface().fit
+    assert approach._probe_surface().uncertainty
     prompt = approach._get_agent_system_prompt()
     assert "SceneBase" in prompt and "scene_manifest.json" in prompt
     assert "BaseSimulator" not in prompt
-    assert ("sim.fit()" in prompt) == from_assets
-    if from_assets:
-        assert "EMPIRIC from assets" in prompt
-        assert "harness fits nothing" not in prompt
-        assert "visible physics from the first round" not in prompt
+    assert "sim.fit()" in prompt
+    assert "EMPIRIC from assets" in prompt
+    assert "harness fits nothing" not in prompt
+    assert "visible physics from the first round" not in prompt
     # Mechanisms as forces the engine integrates, and predicted obstacles
     # kept until evidence removes them: the arm that writes its mechanisms.
-    assert ("force, torque or constraint it applies" in prompt) == from_assets
-    assert ("remove it from the model only on evidence" in prompt) == \
-        from_assets
-    assert ("before you complete a training level" in prompt) == from_assets
-    assert ("stays clear of a failure a test level cannot undo"
-            in prompt) == from_assets
-    assert ("onset lies beyond them" in prompt) == from_assets
-    assert ("how the task seems to have been designed"
-            in prompt) == from_assets
+    assert "force, torque or constraint it applies" in prompt
+    assert "remove it from the model only on evidence" in prompt
+    assert "before you complete a training level" in prompt
+    assert "stays clear of a failure a test level cannot undo" in prompt
+    assert "onset lies beyond them" in prompt
+    assert "how the task seems to have been designed" in prompt
     # Two forms of a mechanism the recordings cannot tell apart stay in the
     # model through a blending parameter.
-    assert ("declare a parameter that blends the forms"
-            in prompt) == from_assets
+    assert "declare a parameter that blends the forms" in prompt
     # Each parameter belongs to the part that owns it, so a test level
     # that puts a part on another body composes what training measured;
     # the first test step exercises that new combination.
-    assert ("Give each parameter to the part that owns it"
-            in prompt) == from_assets
-    assert ("declare each body's mass with the range" in prompt) == \
-        from_assets
-    assert ("make your first step on a new level" in prompt) == from_assets
-    assert ("exercise what this level combines that no training level"
-            in prompt) == from_assets
+    assert "Give each parameter to the part that owns it" in prompt
+    assert "declare each body's mass with the range" in prompt
+    assert "make your first step on a new level" in prompt
+    assert "exercise what this level combines that no training level" in prompt
     # A measurement step on a level without resets keeps a winning plan.
-    assert ("A step can lose a level without any failure event"
-            in prompt) == from_assets
+    assert "A step can lose a level without any failure event" in prompt
     # A failed skill call that moves its target away is checked before it
     # is repeated.
-    assert ("A skill call that fails can still move what it touched"
-            in prompt) == from_assets
+    assert "A skill call that fails can still move what it touched" in prompt
     # The test-level gate also waits for a fit in EMPIRIC from assets.
-    assert ("Test levels require a fitted model" in prompt) == from_assets
-    assert ("Test levels require a loaded model" in prompt) != from_assets
+    assert "Test levels require a fitted model" in prompt
+    assert "Test levels require a loaded model" not in prompt
     assert "visible base physics" not in prompt
     assert "physical parameter menu" not in prompt.lower()
     seen: List[str] = []
@@ -301,8 +258,8 @@ def test_agent_builds_the_scene_and_rehearses_in_it(tmp_path: Any,
         assert "sim` has no world until" in message
         assert "visible base physics" not in message
         # The no-model status says what this arm can do.
-        assert ("call `sim.fit()`" in message) == from_assets
-        assert ("the harness fits nothing" in message) != from_assets
+        assert "call `sim.fit()`" in message
+        assert "the harness fits nothing" not in message
         # The references are built before the system prompt, which counts
         # the manifest it lists; nothing is staged in the log directory,
         # and the level's recording keeps the manifest the agent read.
@@ -342,7 +299,7 @@ def test_agent_builds_the_scene_and_rehearses_in_it(tmp_path: Any,
         refused = _call(approach, "run_python", code="sim.render('a')")
         assert refused.startswith("ERROR") or "Error" in refused
         tools = {t.name: t for t in ctx.extra_mcp_tools}
-        assert ("sim.fit" in tools["run_python"].description) == from_assets
+        assert "sim.fit" in tools["run_python"].description
         assert "SUPPLIED" not in tools["run_python"].description
         # A rule-only file must not silently receive a domain substrate.
         (sandbox / "simulator.py").write_text(
@@ -375,39 +332,29 @@ def test_agent_builds_the_scene_and_rehearses_in_it(tmp_path: Any,
             "ERROR"), restored
         # The declared spinning friction's box: EMPIRIC from assets widens
         # it to the plausible range, says so in the model status, and its
-        # prior and physics sweep use the wider box; real-to-sim keeps it.
+        # prior and physics sweep use the wider box.
         spin = next(s for s in approach._physical_param_specs
                     if s.name == "jug_spinning_friction")
         status = approach._fit_status_text()
-        if from_assets:
-            assert (spin.lo, spin.hi) == pytest.approx((0.0, 1.0))
-            assert "jug_spinning_friction [0, 0.05] -> [0, 1]" in status, \
-                status
-            belief = approach.parameter_belief()
-            column = belief.names.index("jug_spinning_friction")
-            assert belief.draws[:, column].max() > 0.05
-            assert max(point["jug_spinning_friction"]
-                       for point in approach._stress_points()) > 0.05
-        else:
-            assert (spin.lo, spin.hi) == pytest.approx((0.0, 0.05))
-            assert "widened" not in status
-        if from_assets:
-            # EMPIRIC's joint belief rehearses on its joint draws, each on a
-            # fresh world at its own planner seed; this replaces trials.
-            # Each draw varies the declared spinning friction and samples
-            # the materials the scene leaves undeclared.
-            code = ("r = sim.reset(current=True).run('Wait(robot:robot)[2]')\n"
-                    "seeds = {d['planner_seed'] for d in r.draws}\n"
-                    "assert len(r.draws) > 1 and len(seeds) == len(r.draws)\n"
-                    "for name in ('jug_spinning_friction', "
-                    "'jug_rolling_friction'):\n"
-                    "    values = {d['params'][name] for d in r.draws}\n"
-                    "    assert len(values) > 1, (name, values)\n"
-                    "print('independent')")
-        else:
-            code = ("r = sim.reset(current=True).run("
-                    "'Wait(robot:robot)[2]', trials=2)\n"
-                    "assert r.fresh_env_per_trial\nprint('independent')")
+        assert (spin.lo, spin.hi) == pytest.approx((0.0, 1.0))
+        assert "jug_spinning_friction [0, 0.05] -> [0, 1]" in status, status
+        belief = approach.parameter_belief()
+        column = belief.names.index("jug_spinning_friction")
+        assert belief.draws[:, column].max() > 0.05
+        assert max(point["jug_spinning_friction"]
+                   for point in approach._stress_points()) > 0.05
+        # EMPIRIC's joint belief rehearses on its joint draws, each on a
+        # fresh world at its own planner seed; this replaces trials.
+        # Each draw varies the declared spinning friction and samples
+        # the materials the scene leaves undeclared.
+        code = ("r = sim.reset(current=True).run('Wait(robot:robot)[2]')\n"
+                "seeds = {d['planner_seed'] for d in r.draws}\n"
+                "assert len(r.draws) > 1 and len(seeds) == len(r.draws)\n"
+                "for name in ('jug_spinning_friction', "
+                "'jug_rolling_friction'):\n"
+                "    values = {d['params'][name] for d in r.draws}\n"
+                "    assert len(values) > 1, (name, values)\n"
+                "print('independent')")
         independent = _call(approach, "run_python", code=code)
         assert "independent" in independent and not independent.startswith(
             "ERROR"), independent
@@ -415,14 +362,10 @@ def test_agent_builds_the_scene_and_rehearses_in_it(tmp_path: Any,
         assert type(approach._base_env).__name__ == "BoilScene"
         assert approach._tool_context.env is approach._base_env
         # EMPIRIC from assets acts on a test level only once the current
-        # file is fitted; the fit below opens the gate. Real-to-sim fits
-        # nothing and needs only a loadable model.
+        # file is fitted; the fit below opens the gate.
         readiness = approach._model_readiness(str(sandbox / "simulator.py"),
                                               [])
-        if from_assets:
-            assert readiness is not None and "sim.fit()" in readiness
-        else:
-            assert readiness is None
+        assert readiness is not None and "sim.fit()" in readiness
         # Parameter changes, independent fit worlds and reset isolation use
         # the scene class, not a supplied domain simulator.
         worlds = [approach._get_rollout_fit_env()() for _ in range(2)]
@@ -446,101 +389,96 @@ def test_agent_builds_the_scene_and_rehearses_in_it(tmp_path: Any,
         assert roll(worlds[0]) == pytest.approx(own + 0.01)
         assert roll(worlds[1]) == pytest.approx(own)
         sampled = {s.name for s in approach._sampled_material_specs()}
-        assert ("jug_rolling_friction" in sampled) == from_assets
+        assert "jug_rolling_friction" in sampled
         assert "jug_spinning_friction" not in sampled
-        assert (sampled <= approach._physical_param_names()) and \
-            (bool(sampled) == from_assets)
+        assert sampled and sampled <= approach._physical_param_names()
         # A rehearsal's report marks the draws' undeclared materials.
         assert approach._tool_context.undeclared_param_names_provider() == \
             sampled
-        if from_assets:
-            assert "step applied" in _call(approach,
-                                           "env_step",
-                                           action=[0.0] *
-                                           env.action_space.shape[0])
-            # Under belief_material_lines the fit traces a line for each
-            # undeclared material, so the belief joins no prior for them.
-            assert not approach.belief_free_specs()
-            utils.update_config({"belief_material_lines": True})
-            assert {s.name for s in approach.belief_free_specs()} == sampled
-            fitted = _call(approach, "run_python", code="print(sim.fit())")
-            assert not fitted.startswith("ERROR"), fitted
-            assert approach._probe_fit_state().get(
-                "fit_result") is not None, fitted
-            # The rehearsal's belief is the fit's own, lines and all.
-            stored = approach._probe_fit_state()["belief"]
-            assert sampled <= set(stored["names"])
-            belief = approach.parameter_belief()
-            assert belief is not None and belief.names == stored["names"]
-            assert np.array_equal(belief.draws,
-                                  ParameterBelief.from_dict(stored).draws)
-            assert approach._model_readiness(str(sandbox / "simulator.py"),
-                                             []) is None
-            # An edit needs a new fit.
-            with open(sandbox / "simulator.py", "a", encoding="utf-8") as f:
-                f.write("\n# edited\n")
-            assert "sim.fit()" in approach._model_readiness(
-                str(sandbox / "simulator.py"), [])
-            # Loading the edit builds a planning world that has set no
-            # state yet; the sampled materials still cover the scene.
-            loaded = _call(approach,
-                           "run_python",
-                           code="sim.reset(current=True)\nprint('loaded')")
-            assert "loaded" in loaded, loaded
-            assert {s.name
-                    for s in approach._sampled_material_specs()} == sampled
-            # Under belief_keep_undeclared_materials every draw keeps the
-            # scene's own value of each undeclared material: none is
-            # sampled, none gets a line, and a new fit's belief covers the
-            # declared parameters only.
-            utils.update_config({"belief_keep_undeclared_materials": True})
-            assert not approach._sampled_material_specs()
-            assert not approach.belief_free_specs()
-            assert not approach._tool_context.undeclared_param_names_provider()
-            assert not sampled & approach._physical_param_names()
-            refit = _call(approach, "run_python", code="print(sim.fit())")
-            assert not refit.startswith("ERROR"), refit
-            kept = approach.parameter_belief()
-            assert kept is not None and kept.names
-            assert not sampled & set(kept.names)
-            # The material screen runs a plan at the ends of each one's
-            # plausible range. A plan whose outcome no material changes
-            # leaves no note, the runs are not the agent's, and a row
-            # records them.
-            specs = approach._material_screen_specs()
-            assert {s.name for s in specs} == sampled
-            assert all(s.lo <= s.init_value <= s.hi for s in specs)
-            ctx = approach._tool_context
-            plan = "Wait(robot:robot)[2]"
-            rollouts = ctx.attempt_rollout_count
-            with monkeypatch.context() as m:
-                m.setattr(approach, "_material_screen_specs",
-                          lambda: specs[:2])
-                screen = approach._make_material_screen(
-                    lambda: BeliefProbe(ctx))
-                assert screen(plan) is None
-            assert ctx.attempt_rollout_count == rollouts
-            assert ctx.log_dir is not None
-            row = json.loads(
-                (Path(ctx.log_dir) /
-                 "material_screens.jsonl").read_text().splitlines()[-1])
-            assert row["plan"] == plan and row["note"] is None
-            assert len(row["runs"]) == row["points"] >= 2
-            assert row["runs"][0]["params"] == {}
-            assert {name
-                    for run in row["runs"]
-                    for name in run["params"]} == {s.name
-                                                   for s in specs[:2]}
-            assert len({run["outcome"] for run in row["runs"]}) == 1
+        assert "step applied" in _call(approach,
+                                       "env_step",
+                                       action=[0.0] *
+                                       env.action_space.shape[0])
+        # Under belief_material_lines the fit traces a line for each
+        # undeclared material, so the belief joins no prior for them.
+        assert not approach.belief_free_specs()
+        utils.update_config({"belief_material_lines": True})
+        assert {s.name for s in approach.belief_free_specs()} == sampled
+        fitted = _call(approach, "run_python", code="print(sim.fit())")
+        assert not fitted.startswith("ERROR"), fitted
+        assert approach._probe_fit_state().get(
+            "fit_result") is not None, fitted
+        # The rehearsal's belief is the fit's own, lines and all.
+        stored = approach._probe_fit_state()["belief"]
+        assert sampled <= set(stored["names"])
+        belief = approach.parameter_belief()
+        assert belief is not None and belief.names == stored["names"]
+        assert np.array_equal(belief.draws,
+                              ParameterBelief.from_dict(stored).draws)
+        assert approach._model_readiness(str(sandbox / "simulator.py"),
+                                         []) is None
+        # An edit needs a new fit.
+        with open(sandbox / "simulator.py", "a", encoding="utf-8") as f:
+            f.write("\n# edited\n")
+        assert "sim.fit()" in approach._model_readiness(
+            str(sandbox / "simulator.py"), [])
+        # Loading the edit builds a planning world that has set no
+        # state yet; the sampled materials still cover the scene.
+        loaded = _call(approach,
+                       "run_python",
+                       code="sim.reset(current=True)\nprint('loaded')")
+        assert "loaded" in loaded, loaded
+        assert {s.name for s in approach._sampled_material_specs()} == sampled
+        # Under belief_keep_undeclared_materials every draw keeps the
+        # scene's own value of each undeclared material: none is
+        # sampled, none gets a line, and a new fit's belief covers the
+        # declared parameters only.
+        utils.update_config({"belief_keep_undeclared_materials": True})
+        assert not approach._sampled_material_specs()
+        assert not approach.belief_free_specs()
+        assert not approach._tool_context.undeclared_param_names_provider()
+        assert not sampled & approach._physical_param_names()
+        refit = _call(approach, "run_python", code="print(sim.fit())")
+        assert not refit.startswith("ERROR"), refit
+        kept = approach.parameter_belief()
+        assert kept is not None and kept.names
+        assert not sampled & set(kept.names)
+        # The material screen runs a plan at the ends of each one's
+        # plausible range. A plan whose outcome no material changes
+        # leaves no note, the runs are not the agent's, and a row
+        # records them.
+        specs = approach._material_screen_specs()
+        assert {s.name for s in specs} == sampled
+        assert all(s.lo <= s.init_value <= s.hi for s in specs)
+        ctx = approach._tool_context
+        plan = "Wait(robot:robot)[2]"
+        rollouts = ctx.attempt_rollout_count
+        with monkeypatch.context() as m:
+            m.setattr(approach, "_material_screen_specs", lambda: specs[:2])
+            screen = approach._make_material_screen(lambda: BeliefProbe(ctx))
+            assert screen(plan) is None
+        assert ctx.attempt_rollout_count == rollouts
+        assert ctx.log_dir is not None
+        row = json.loads(
+            (Path(ctx.log_dir) /
+             "material_screens.jsonl").read_text().splitlines()[-1])
+        assert row["plan"] == plan and row["note"] is None
+        assert len(row["runs"]) == row["points"] >= 2
+        assert row["runs"][0]["params"] == {}
+        assert {name
+                for run in row["runs"]
+                for name in run["params"]} == {s.name
+                                               for s in specs[:2]}
+        assert len({run["outcome"] for run in row["runs"]}) == 1
 
-            # A screen that cannot run finds nothing and blocks nothing.
-            def no_probe() -> Any:
-                raise RuntimeError("no probe")
+        # A screen that cannot run finds nothing and blocks nothing.
+        def no_probe() -> Any:
+            raise RuntimeError("no probe")
 
-            assert approach._make_material_screen(no_probe)(plan) is None
-            utils.update_config({"belief_keep_undeclared_materials": False})
-            assert not approach._material_screen_specs()
-            assert sampled <= approach._physical_param_names()
+        assert approach._make_material_screen(no_probe)(plan) is None
+        utils.update_config({"belief_keep_undeclared_materials": False})
+        assert not approach._material_screen_specs()
+        assert sampled <= approach._physical_param_names()
         assert "Give-up recorded" in _call(approach, "give_up", note="done")
         return _result()
 
@@ -554,13 +492,6 @@ def test_agent_builds_the_scene_and_rehearses_in_it(tmp_path: Any,
     # child forks, and every later child runs in the agent's scene.
     assert "failed in child" not in caplog.text
     assert approach._last_round_modelled
-    # No fit ran: the deployed values are the declared init values
-    # (the stand-in result's first sample).
-    if not from_assets:
-        fit = approach._last_fit_result
-        assert fit is not None
-        assert fit.names == ["heat_rate", "jug_spinning_friction"]
-        assert fit.samples[0] == pytest.approx([0.01, 0.005])
 
 
 def test_scene_base_offers_engine_materials(tmp_path: Any) -> None:
@@ -855,7 +786,7 @@ def test_manifest_lists_visual_only_bodies(tmp_path: Any) -> None:
     """
     _config(tmp_path,
             env="pybullet_balloons",
-            approach="agent_continual_real_to_sim",
+            approach="agent_continual_from_assets",
             continual_render=False)
     # The level comes from the deployment; the manifest describes it on a
     # world of its visible physics, as the scene package does.

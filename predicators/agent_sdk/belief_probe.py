@@ -35,7 +35,6 @@ import time
 from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, List, \
     Optional, Sequence, Set, Tuple, Union
 
-from predicators import utils
 from predicators.agent_sdk.config import RefinementConfig
 from predicators.agent_sdk.parallel_rollouts import prefetch_parallel
 from predicators.agent_sdk.probe_results import ProbeRefineResult, \
@@ -47,8 +46,7 @@ from predicators.agent_sdk.rollout_probe import _RUN_MEMORY_LEAD, \
 from predicators.agent_sdk.tools.context import LiveRehearsal, \
     absolute_rollout_seed, decorrelated_rollout_seed
 from predicators.agent_sdk.tools.verdicts import _EvalStateCollector, \
-    _policy_source_path, evaluate_states_with, make_solved_check, \
-    task_evaluator
+    evaluate_states_with, make_solved_check, task_evaluator
 from predicators.code_sim_learning.model_state import memory_written_note
 from predicators.structs import State, Task, excluded_object_type_names
 
@@ -2282,173 +2280,6 @@ class _ProbeCore(_RolloutCore):
 
     def _rollouts_in(self, run_kwargs: Dict[str, Any]) -> int:
         return max(1, int(run_kwargs.get("trials", 1)))
-
-    def run_policy(
-        self,
-        trials: int = 1,
-        seed: Optional[int] = None,
-        source: Optional[str] = None,
-    ) -> Union[ProbeResult, ProbeTrialsResult]:
-        """Run ./policy.py closed-loop FROM THE CURRENT STATE.
-
-        Policy-mode counterpart of ``run``: loads the sandbox's
-        ``policy.py`` fresh (or executes ``source`` directly) and drives
-        its ``get_option(state, memory)`` through the belief model -
-        option failures land in ``memory['last_failure']`` and the
-        policy is asked again; get_option bugs end the episode.
-
-        Starting from the CURRENT probe state is the point: perturb or
-        advance the state first (``reset(mods=...)``, a partial ``run``)
-        and check that the policy RECOVERS from off-nominal states, not
-        just the initial one. ``trials=N`` repeats the rollout from the
-        SAME current state on fresh envs (fresh policy memory per
-        trial). Nothing runs in the environment. Also
-        available in learn sessions (probing a candidate simulator);
-        there it runs against the candidate model.
-        """
-        self._require_available("run_policy")
-        # pylint: disable=import-outside-toplevel
-        import contextlib
-
-        from predicators.agent_sdk.policy_execution import \
-            build_policy_option_fn, execute_policy_forward
-        from predicators.settings import CFG
-
-        # pylint: enable=import-outside-toplevel
-        ctx = self._ctx
-        _check_time_budget(ctx)
-        ctx.test_call_id += 1
-        if trials < 1:
-            raise ValueError(f"trials must be >= 1, got {trials}")
-        if source is None:
-            path = _policy_source_path(ctx)
-            if path is None or not os.path.isfile(path):
-                raise ValueError(
-                    "No ./policy.py found (and no `source` given). Write "
-                    "`def get_option(state, memory): ...` there first.")
-            with open(path, "r", encoding="utf-8") as f:
-                source = f.read()
-        cur = self._require_state()
-        assert self._base_task is not None
-        probe_task = dataclasses.replace(self._base_task,
-                                         init=cur,
-                                         evaluator=None)
-        all_options = ctx.options
-        all_predicates = ctx.predicates
-        types = set(ctx.types)
-        for opt in all_options:
-            types.update(opt.types)
-        for pred in all_predicates:
-            types.update(pred.types)
-        types.update(o.type for o in cur)
-
-        def _fresh_fn() -> Any:
-            fn, err = build_policy_option_fn(source,
-                                             probe_task,
-                                             predicates=all_predicates,
-                                             options=all_options,
-                                             types=types)
-            if err is not None or fn is None:
-                raise ValueError(err or "policy failed to load")
-            return fn
-
-        max_opts = CFG.agent_policy_max_options
-        notices: List[str] = []
-
-        def _one_rollout(fn: Any) -> Any:
-            model = self._option_model()
-            return execute_policy_forward(probe_task,
-                                          fn,
-                                          model,
-                                          predicates=all_predicates,
-                                          max_policy_options=max_opts)
-
-        if trials > 1:
-            fresh_scope = self._fresh_scope()
-            trial_dicts: List[Dict[str, Any]] = []
-            base_planner_seed = seed if seed is not None else CFG.seed
-            try:
-                for trial_idx in range(trials):
-                    _check_time_budget(ctx)
-                    _count_rollout(ctx)
-                    with (fresh_scope() if fresh_scope is not None else
-                          contextlib.nullcontext()), \
-                            absolute_rollout_seed(seed), \
-                            decorrelated_rollout_seed(trial_idx):
-                        r = _one_rollout(_fresh_fn())
-                    failure: Optional[str] = None
-                    if r.policy_error is not None:
-                        failure = f"policy error: {r.policy_error}"
-                    elif r.first_failure_idx is not None and \
-                            not r.goal_reached:
-                        fs = r.steps[r.first_failure_idx]
-                        failure = (f"step {r.first_failure_idx} "
-                                   f"({_fmt_option(fs.option)}): "
-                                   f"{fs.failure_reason}")
-                    trial_dicts.append({
-                        "goal_reached": r.goal_reached,
-                        "num_actions": r.total_actions,
-                        "failure": failure,
-                        "planner_seed": base_planner_seed + trial_idx,
-                        "inexact_start_features": [],
-                    })
-            except ProbeBudgetExceeded as e:
-                # Same salvage rule as ``run``: completed trials live in
-                # the return value, so a mid-loop budget stop returns the
-                # partial result instead of discarding them.
-                if not trial_dicts:
-                    raise
-                notices.append(
-                    f"time budget expired after {len(trial_dicts)}/{trials} "
-                    f"trials - the remaining trials were skipped ({e})")
-            successes = sum(1 for t in trial_dicts if t["goal_reached"])
-            return ProbeTrialsResult(trial_dicts, successes, fresh_scope
-                                     is not None, notices)
-
-        _count_rollout(ctx)
-        step_dicts: List[Dict[str, Any]] = []
-
-        def _on_step(_i: int, outcome: Any) -> None:
-            failure = outcome.failure_reason
-            if failure is not None:
-                failure = (f"{failure} [surfaced to the policy as "
-                           "memory['last_failure']]")
-            added: List[str] = []
-            deleted: List[str] = []
-            if outcome.post_state is not None:
-                before = utils.abstract(outcome.pre_state, ctx.predicates)
-                after = utils.abstract(outcome.post_state, ctx.predicates)
-                added = [str(a) for a in sorted(after - before)]
-                deleted = [str(a) for a in sorted(before - after)]
-            step_dicts.append({
-                "option": _fmt_option(outcome.option),
-                "num_actions": outcome.num_actions,
-                "failure": failure,
-                "added": added,
-                "deleted": deleted,
-                "subgoals_missing": [],
-                "image": None,
-            })
-
-        with absolute_rollout_seed(seed):
-            result = execute_policy_forward(probe_task,
-                                            _fresh_fn(),
-                                            self._option_model(),
-                                            predicates=all_predicates,
-                                            max_policy_options=max_opts,
-                                            on_step=_on_step)
-        if result.policy_error is not None:
-            notices.append(f"POLICY ERROR ended the episode: "
-                           f"{result.policy_error}")
-        # A closed-loop probe advances the session state like `run`.
-        self._state = result.final_state
-        self._pristine = False
-        final_atoms = [
-            str(a)
-            for a in sorted(utils.abstract(result.final_state, ctx.predicates))
-        ]
-        return ProbeResult(step_dicts, result.goal_reached, final_atoms,
-                           result.final_state, notices)
 
     # ── Probe ranking and plan search ────────────────────────────
 

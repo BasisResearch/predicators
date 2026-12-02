@@ -7,7 +7,7 @@ import pytest
 
 from predicators import utils
 from predicators.code_sim_learning.base_simulator import \
-    base_simulator_class, oracle_base_simulator_class
+    oracle_base_simulator_class
 from predicators.code_sim_learning.continual_oracle import oracle_source
 from predicators.code_sim_learning.fit_space import ParamSpec
 from predicators.code_sim_learning.latent_tracker import \
@@ -338,78 +338,3 @@ def test_bridge_oracle_process_and_observed_memory(mode: str,
         assert actual.get(block, "glue_end_b") == 1.0
     else:
         assert not real._weld_constraints
-
-
-@pytest.mark.parametrize("domain",
-                         ["bridge", "fan", "domino", "boil", "balloons"])
-def test_scene_only_physical_calibration(domain: str) -> None:
-    """Match native body and articulation calibration without hidden
-    effects."""
-    import copy  # pylint: disable=import-outside-toplevel
-
-    import pybullet as p  # pylint: disable=import-outside-toplevel
-
-    from predicators.approaches.agent_continual_frozen_approach import \
-        AgentContinualSceneOnlyApproach  # pylint: disable=import-outside-toplevel
-    from scripts.cluster_utils import \
-        generate_run_configs  # pylint: disable=import-outside-toplevel
-
-    # The benchmark's env and common flags; the scene-only class needs no
-    # arm flags of its own.
-    config = next(c for c in generate_run_configs(
-        "empiric/benchmark.yaml", False, approaches=["mb_opus"])
-                  if c.env == f"pybullet_{domain}")
-    utils.reset_config({
-        **{k: v
-           for k, v in config.flags.items() if k != "log"}, "env": config.env,
-        "seed": 0
-    })
-    real: Any = create_new_env(CFG.env, do_cache=False, use_gui=False)
-    namespace: Dict[str, Any] = {
-        "BaseSimulator": base_simulator_class(CFG.env),
-        "ParamSpec": ParamSpec
-    }
-    exec(AgentContinualSceneOnlyApproach._scene_source(), namespace)  # pylint: disable=exec-used
-    model = namespace["RESIDUAL_ENV"](use_gui=False)
-    initial = real.get_train_tasks()[0].init
-    real._set_state(copy.deepcopy(initial))
-    public = sanitize_state(copy.deepcopy(initial))
-    assert public.privileged is None
-    model._set_state(public)
-    native = real._get_state()
-    predicted = model._get_state()
-    checked = 0
-    articulated = 0
-    for obj in native:
-        peer = next(o for o in predicted if o.name == obj.name)
-        if obj.id is None or peer.id is None:
-            continue
-        rc, mc = real._physics_client_id, model._physics_client_id
-        joints = p.getNumJoints(obj.id, physicsClientId=rc)
-        assert joints == p.getNumJoints(peer.id, physicsClientId=mc)
-        articulated += joints
-        for link in range(-1, joints):
-            actual = p.getDynamicsInfo(obj.id, link, physicsClientId=rc)
-            expected = p.getDynamicsInfo(peer.id, link, physicsClientId=mc)
-            # Mass, friction, inertia, restitution and contact calibration.
-            for index in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9):
-                assert np.allclose(actual[index],
-                                   expected[index]), (domain, obj.name, link,
-                                                      index, actual, expected)
-            if link >= 0:
-                a = p.getJointInfo(obj.id, link, physicsClientId=rc)
-                b = p.getJointInfo(peer.id, link, physicsClientId=mc)
-                for index in range(1, len(a)):
-                    if isinstance(a[index], bytes):
-                        assert a[index] == b[index]
-                    else:
-                        assert np.allclose(a[index], b[index])
-            checked += 1
-    assert checked > 0 and articulated > 0
-    if domain == "balloons":
-        assert model._drag() == real._drag()
-        for index in range(len(real.BOX_PALETTE)):
-            assert model._box_mass_for(index) == real._box_mass_for(index)
-    before = model._get_state().copy()
-    model._domain_specific_step()
-    assert before.allclose(model._get_state())

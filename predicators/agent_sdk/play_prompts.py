@@ -25,9 +25,6 @@ TOOL_BLURBS = {
     "action-space order, a render, the ledger. Free.",
     "env_step":
     "one primitive action (a low-level action vector). One step.",
-    "env_run_policy":
-    "run your Python get_action(observation, memory) policy from a sandbox "
-    "file for at most max_steps. Every returned action costs one step.",
     "env_reset":
     "restart the current level from its initial state. One step and "
     "one reset, and a last resort. The only valid action after "
@@ -83,36 +80,6 @@ def render(template: str, section: str, **values: str) -> str:
     return _render_shared(template, section, **values)
 
 
-def build_minimal_play_system_prompt(*, model_based: bool) -> str:
-    """Instructions for the arms with no supplied skill library."""
-    # pylint: disable-next=import-outside-toplevel
-    from predicators.agent_sdk.tools.continual_tools import \
-        PRIMITIVE_TOOL_NAMES
-
-    variant = "" if model_based else "_model_free"
-    sections = [
-        render("play_minimal", "identity"),
-        render("play_minimal", "protocol")
-    ]
-    noise = ObservationNoise.from_cfg()
-    if noise.enabled and noise.declared:
-        sections.append(
-            render("play_system",
-                   "observation_noise" + variant,
-                   noise_line=noise.describe() + "."))
-    sections.extend([
-        render("play_system",
-               "tools",
-               tool_list=render_tool_list(PRIMITIVE_TOOL_NAMES)),
-        render("play_minimal", "policy"),
-        render("play_minimal", "sandbox"),
-        render("play_minimal", "model_based" if model_based else "model_free"),
-        render("play_system", "journal" + variant),
-        render("play_system", "context"),
-    ])
-    return "\n\n".join(section.strip() for section in sections)
-
-
 # Appended to the skill tools' blurbs for the model arm (the one with
 # `sim`) under continual_skill_preflight.
 _PREFLIGHT_BLURB = (" Rehearsed in `sim` from the last observation first; "
@@ -165,7 +132,6 @@ def build_play_system_prompt(
     scene_built: bool = False,
     scene_package: bool = False,
     fit_gate: bool = False,
-    agent_belief: bool = False,
     frozen_scene: bool = False,
     base_simulator: bool = False,
     simulator_source_refs: Sequence[str] = ()
@@ -191,9 +157,9 @@ def build_play_system_prompt(
     (``continual_uncertainty_decisions`` off) gets the workflow, repair
     and workbench variants without uncertainty sweeps, and the no-
     fitting arm (``agent_sim_learn_declared_params_only``) is told to
-    declare values rather than fit them. ``scene_built`` (the agentic
-    real-to-sim arm) says no domain twin backs ``sim``: the agent builds
-    the scene from the engine, the manifest and the assets, so the
+    declare values rather than fit them. ``scene_built`` (EMPIRIC from
+    assets and its ablations) says no domain twin backs ``sim``: the agent
+    builds the scene from the engine, the manifest and the assets, so the
     identity, the arm statement, the workflow's first-round line, the
     workbench's before-model line and the reference listing describe
     that. ``scene_package`` (a twin-backed arm that also receives the
@@ -208,11 +174,7 @@ def build_play_system_prompt(
     a harness fit and no uncertainty decisions (EMPIRIC from assets without
     explicit uncertainty) gets the from-assets arm statement for point
     estimates, which names no belief, draw or harness rehearsal.
-    ``agent_belief`` (EMPIRIC from assets with the agent's own parameter
-    belief) gives a scene-built arm with no harness fit the from-assets
-    arm statement for an agent that estimates its parameters and supplies
-    their draws, and the predictive check's statement for draws the
-    harness never tempers. ``frozen_scene`` (the no-learning arm) says a
+    ``frozen_scene`` (the no-learning arm) says a
     frozen arm's written model stays open to edits of its scene, with no
     seal at the first real action.
     ``base_simulator`` (Direct + base simulator) is the model-free arm
@@ -260,25 +222,19 @@ def build_play_system_prompt(
     if frozen:
         sections.append(frozen_section)
     if scene_built and not frozen_scene:
-        if fit_available or (declared_text and not agent_belief):
-            if not fit_available:
-                arm_section = "arm_from_assets_declared"
-            elif point_estimate:
-                arm_section = "arm_from_assets_point_estimate"
-            else:
-                arm_section = "arm_from_assets"
-            sections.append(
-                render("play_system",
-                       arm_section,
-                       scene_ownership=render(
-                           "play_system",
-                           _loaded("scene_ownership_built",
-                                   "scene_ownership_loaded"))))
+        if not fit_available:
+            arm_section = "arm_from_assets_declared"
+        elif point_estimate:
+            arm_section = "arm_from_assets_point_estimate"
         else:
-            sections.append(
-                render(
-                    "play_system", "arm_from_assets_agent_belief"
-                    if agent_belief else "arm_real_to_sim"))
+            arm_section = "arm_from_assets"
+        sections.append(
+            render("play_system",
+                   arm_section,
+                   scene_ownership=render(
+                       "play_system",
+                       _loaded("scene_ownership_built",
+                               "scene_ownership_loaded"))))
     # The joint belief replaces trials / solved / belief_draws with one
     # rehearsal over its K joint draws (paper Section 3.3).
     joint = (int(CFG.belief_joint_draws) > 0 and not point_estimate
@@ -315,8 +271,7 @@ def build_play_system_prompt(
                 model_ready=render(
                     "play_system", "model_ready_declared"
                     if declared else "model_ready_fitted"),
-                # A from-assets `sim` has no world before the model loads;
-                # the real-to-sim arm keeps the wording it has run with.
+                # A from-assets `sim` has no world before the model loads.
                 rehearsal_clause="once your scene model is loaded"
                 if scene_built and fit_available else "model or not",
                 sim_first_round=render(
@@ -392,8 +347,7 @@ def build_play_system_prompt(
         if CFG.continual_predictive_check and joint:
             sections.append(
                 render(
-                    "play_system", "predictive_check_agent_belief"
-                    if agent_belief else "predictive_check_declared"
+                    "play_system", "predictive_check_declared"
                     if declared_text else "predictive_check"))
         if CFG.continual_skill_preflight:
             sections.append(render("play_system", "skill_preflight"))
@@ -552,7 +506,6 @@ def build_model_contract(
     scene_built: bool = False,
     sampled_materials: bool = False,
     fitted_materials: bool = False,
-    agent_belief: bool = False,
     scene_only: bool = False,
 ) -> str:
     """The contract of the model files, for the model arm's system prompt
@@ -565,9 +518,9 @@ def build_model_contract(
     no tunable physics. ``declared_params_only`` adds the no-harness-
     fitting section, since the probe then refuses to fit. ``frozen``
     (the zero-shot arm) drops the fitting guidance, since the model is
-    sealed at the first action. ``supplied_model`` (scene-only, oracle
-    dynamics) keeps only the predicate contract: the agent never writes
-    ``simulator.py``. ``scene_built`` (the agentic real-to-sim arm)
+    sealed at the first action. ``supplied_model`` (oracle dynamics)
+    keeps only the predicate contract: the agent never writes
+    ``simulator.py``. ``scene_built`` (EMPIRIC from assets and its ablations)
     replaces the domain-twin subclass contract with the ``SceneBase``
     one: the agent loads the scene itself. ``sampled_materials`` (EMPIRIC
     from assets) says rehearsal samples the materials the scene leaves
@@ -579,9 +532,7 @@ def build_model_contract(
     explicit uncertainty) describes a fit that no draw follows: the fit
     and every rollout keep the scene's value of an undeclared material,
     and a declared material keeps at least its plausible range.
-    ``agent_belief`` (with ``declared_params_only``) replaces the
-    no-harness-fitting section with the contract of ``PARAM_DRAWS``, the
-    agent's own parameter draws. ``scene_only`` (the no-learning arm)
+    ``scene_only`` (the no-learning arm)
     keeps the contract of a scene that loads its bodies, and the
     predicates. Under ``agent_sim_learn_fit_invisible`` (with
     ``declared_params_only`` and ``scene_built``) the contract says what
@@ -686,12 +637,7 @@ def build_model_contract(
                 if declared_params_only else "observation_noise"))
     if physical_params_section:
         parts.append(physical_params_section)
-    if declared_params_only and agent_belief:
-        parts.append(
-            render("play_model_contract",
-                   "agent_belief_draws",
-                   num_draws=str(int(CFG.belief_joint_draws))))
-    elif declared_params_only and declared_text:
+    if declared_params_only and declared_text:
         parts.append(render("play_model_contract", "declared_values"))
     elif declared_params_only:
         # Without uncertainty decisions the declared ranges drive nothing.
