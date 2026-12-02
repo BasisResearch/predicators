@@ -7,7 +7,7 @@ wrapper), and their supporting pieces: ``sample_params``, timeout
 resolution, the ``_FeasiblePool`` / ``DeepestFailure`` /
 ``RefineOutcome`` records, and the search internals - a read-only
 ``_RefineContext`` plus a mutable ``_RefinementState`` threaded through
-the module-level helpers (``_draw_params``, ``_sample_info_seeking``,
+the module-level helpers (``_sample_info_seeking``,
 ``_sample_step``, ``_validate_step``, ``_record_step_fail``) that
 ``refine_sketch`` wires into ``run_backtracking_refinement``.
 """
@@ -206,8 +206,8 @@ class _RefinementState:
     # tried directly on the plain path, or seeded into the info-seeking pool.
     # One-shot per step: on later attempts (resample after a failed subgoal
     # check, or re-descent after an upstream backtrack) the guess is not
-    # re-proposed/re-seeded and selection falls to the ground-sampler/
-    # parameterized-sampler/uniform/info-seeking path.
+    # re-proposed/re-seeded and selection falls to the uniform or
+    # info-seeking path.
     llm_params_tried: Set[int] = dataclasses.field(default_factory=set)
 
     # Node-scoped pools for info-seeking steps: step_pools[idx] holds
@@ -244,21 +244,6 @@ class _RefinementState:
         default_factory=list)
     termination_reason: List[str] = dataclasses.field(default_factory=list)
     elapsed: List[float] = dataclasses.field(default_factory=list)
-
-
-def _draw_params(step: SketchStep, state: State,
-                 rng_: np.random.Generator) -> np.ndarray:
-    """Draw continuous params for a step's option: from the step's ground
-    sampler (a ``~`` annotation compiled into a ``GroundSampler``: uniform
-    window or named code fn) when it has one and it draws, uniformly with
-    ``sample_params`` otherwise."""
-    if step.ground_sampler is not None:
-        drawn = step.ground_sampler.draw(state, rng_, step.option.params_space,
-                                         step.objects, step.subgoal_atoms
-                                         or set())
-        if drawn is not None:
-            return drawn
-    return sample_params(step.option, rng_)
 
 
 def ground_step(step: SketchStep, params: np.ndarray) -> _Option:
@@ -314,18 +299,6 @@ def _is_pinned(ctx: _RefineContext, step: SketchStep) -> bool:
     ``refine_sketch``'s ``pin_proposed_params``)."""
     return (ctx.pin_proposed_params and step.initial_params is not None
             and step.option.params_space.shape[0] > 0)
-
-
-def _is_deterministic(step: SketchStep) -> bool:
-    """Whether the step's ground sampler returns constant params.
-
-    Re-drawing it yields the identical option, so its step gets a single
-    attempt: backtracking then skips straight past it instead of wasting
-    the full budget re-descending through it. An all-zero window pins
-    every draw to the center, which is deterministic.
-    """
-    return (step.ground_sampler is not None
-            and step.ground_sampler.deterministic)
 
 
 def _sample_info_seeking(search: _RefinementState, ctx: _RefineContext,
@@ -457,7 +430,7 @@ def _sample_info_seeking(search: _RefinementState, ctx: _RefineContext,
             if len(scored) > n_pooled_before else "infeasible — not pooled")
 
     while len(scored) < ctx.info_n_feasible_target and n_draws < draw_cap:
-        grounded = ground_step(step, _draw_params(step, state, rng_))
+        grounded = ground_step(step, sample_params(step.option, rng_))
         n_draws += 1
         _consider(grounded)
     pool.spent += n_draws
@@ -536,7 +509,7 @@ def _sample_step(search: _RefinementState, ctx: _RefineContext, idx: int,
         logging.debug("[%s] step %d %s: trying LLM-proposed params %s",
                       ctx.run_id, idx, step.option.name, params.tolist())
         return ground_step(step, params)
-    return ground_step(step, _draw_params(step, state, rng_))
+    return ground_step(step, sample_params(step.option, rng_))
 
 
 def _validate_step(search: _RefinementState, ctx: _RefineContext, idx: int,
@@ -759,10 +732,6 @@ def refine_sketch(
     from the sketch's subgoal annotations into ``grounded.memory`` so
     that ``WaitOption`` terminates on the intended atom change rather
     than the first incidental one.
-
-    A step whose sketch line carries a ``~ [widths]`` region annotation
-    draws, after the one-shot center try, from the step's
-    ``GroundSampler``; other steps draw uniformly.
     """
     if not sketch:
         return RefineOutcome(plan=[],
@@ -805,8 +774,6 @@ def refine_sketch(
     max_tries = []
     for _step in sketch:
         if _step.option.params_space.shape[0] == 0:
-            max_tries.append(1)
-        elif _is_deterministic(_step):
             max_tries.append(1)
         elif _is_pinned(ctx, _step):
             max_tries.append(ctx.pinned_step_retries)
@@ -1079,7 +1046,7 @@ def suggest_probes(
         best_option: Optional[_Option] = None
         if has_params and atoms:
             for _ in range(max_draws):
-                grounded = ground_step(step, _draw_params(step, state, rng))
+                grounded = ground_step(step, sample_params(step.option, rng))
                 n_draws += 1
                 nxt = _roll(grounded)
                 if nxt is None or not atoms.issubset(

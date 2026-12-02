@@ -1,6 +1,5 @@
 """Tests for the fit-side filter (``code_sim_learning_rollout_noise_filter``)
-and the carried posterior (``code_sim_learning_carry_posterior``),
-docs/uncertainty/design.md 3.3.
+and the fit's prior centres, docs/uncertainty/design.md 3.3.
 
 Under a centimetre of observation noise the per-step motion detector
 flags every step (1 cm of noise against a 1 mm tolerance), so the
@@ -24,7 +23,6 @@ from predicators.approaches.agent_sim_learning_approach import \
 from predicators.code_sim_learning import trajectory_prep
 from predicators.code_sim_learning.config import SysIdConfig
 from predicators.code_sim_learning.fit_space import ParamSpec
-from predicators.code_sim_learning.identifiability import Verdict
 from predicators.observation_noise import ObservationNoise
 from predicators.structs import Action, Object, State, Type
 
@@ -201,7 +199,6 @@ class _RegistryEnv:
 def _bare_approach():
     approach = object.__new__(AgentSimLearningApproach)
     approach._base_env = _RegistryEnv()
-    approach._carried_physical_prior = {}
     approach._baseline_param_cache = None
     # Set through setattr: pylint reads a plain assignment as the approach's
     # own attribute and then types the method's fresh envs in the approach
@@ -223,7 +220,6 @@ def test_fit_anchors_ignore_values_applied_to_the_planning_model():
     """
     specs = [ParamSpec("friction", 0.5, lo=0.01, hi=2.0, scale="log")]
     approach = _bare_approach()
-    utils.reset_config({"code_sim_learning_carry_posterior": False})
     builds = _RegistryEnv.builds
     assert approach.fit_prior_anchors(specs) == {"friction": 0.1}
     approach._base_env.apply_physical_param_overrides({"friction": 0.9})
@@ -238,37 +234,6 @@ def test_fit_anchors_ignore_values_applied_to_the_planning_model():
     approach._residual_env_cls = type("NextModel", (), {})
     assert approach.fit_prior_anchors(specs) == {"friction": 0.1}
     assert _RegistryEnv.builds == builds + 2
-
-
-def test_carried_posterior_becomes_the_next_prior_centre():
-    """A deployed fit's value replaces the registry anchor for the next fit; an
-    anchor fallback is never carried; off, the registry anchor stands."""
-    specs = [ParamSpec("friction", 0.5, lo=0.01, hi=2.0, scale="log")]
-    approach = _bare_approach()
-    utils.reset_config({"code_sim_learning_carry_posterior": True})
-    assert approach.fit_prior_anchors(specs) == {"friction": 0.1}
-    approach.note_carried_posterior(
-        {"friction": 0.1}, {"friction": {
-            "verdict": Verdict.NOT_IDENTIFIED
-        }})
-    assert approach.fit_prior_anchors(specs) == {"friction": 0.1}
-    approach.note_carried_posterior({"friction": 0.4},
-                                    {"friction": {
-                                        "verdict": Verdict.WIDE
-                                    }})
-    assert approach.fit_prior_anchors(specs) == {"friction": 0.4}
-    assert approach._carried_physical_prior == {"friction": 0.4}
-    # A parameter no longer declared is not carried into the anchors.
-    other = [ParamSpec("restitution", 0.02, lo=0.0, hi=0.9)]
-    assert approach.fit_prior_anchors(other) == {}
-    utils.reset_config({"code_sim_learning_carry_posterior": False})
-    assert approach.fit_prior_anchors(specs) == {"friction": 0.1}
-    approach.note_carried_posterior(
-        {"friction": 0.6}, {"friction": {
-            "verdict": Verdict.IDENTIFIED
-        }})
-    assert approach._carried_physical_prior == {"friction": 0.4}
-    utils.reset_config({})
 
 
 def test_filter_params_follow_the_flag_and_the_channel():

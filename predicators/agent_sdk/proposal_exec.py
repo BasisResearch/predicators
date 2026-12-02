@@ -1,6 +1,6 @@
 """Safe execution and validation of agent-generated code proposals."""
 import traceback
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from predicators import utils
 from predicators.structs import ParameterizedOption, Predicate, State, Type
@@ -32,64 +32,6 @@ def exec_code_safely(code: str, context: Dict[str, Any],
                       f"'{expected_var}'. Available names: "
                       f"{[k for k in context if not k.startswith('_')]}")
     return context[expected_var], None
-
-
-def _load_sampler_dict(
-    code: str,
-    context: Dict[str, Any],
-    var_name: str,
-    key_error: Callable[[Any], Optional[str]],
-) -> Tuple[Dict[str, Any], List[str], Optional[str]]:
-    """Core of the ground-sampler loader.
-
-    Execs ``code`` and validates its ``var_name`` dict. ``key_error``
-    returns a skip reason for an invalid key (None = valid). Returns
-    ``(valid_samplers, warnings, error)``: ``error`` is non-None when
-    the exec failed or ``var_name`` is missing or not a dict (nothing
-    loads); ``warnings`` describe entries skipped for a bad key or a
-    non-callable value (the rest load).
-    """
-    result, err = exec_code_safely(code, context, var_name)
-    if err is not None:
-        return {}, [], err
-    if not isinstance(result, dict):
-        return {}, [], (f"{var_name} must be a dict "
-                        "{name: sampler_fn}, got "
-                        f"{type(result).__name__}.")
-    valid: Dict[str, Any] = {}
-    warnings: List[str] = []
-    for name, fn in result.items():
-        reason = key_error(name)
-        if reason is not None:
-            warnings.append(reason)
-            continue
-        if not callable(fn):
-            warnings.append(f"Skipped '{name}' (value is not callable, got "
-                            f"{type(fn).__name__}).")
-            continue
-        valid[name] = fn
-    return valid, warnings, None
-
-
-def load_ground_samplers(
-    code: str,
-    context: Dict[str, Any],
-) -> Tuple[Dict[str, Any], List[str], Optional[str]]:
-    """Exec sampler code and validate its ``GROUND_SAMPLERS`` dict.
-
-    Ground samplers are per-step sampling priors a sketch references by
-    name (``~ my_sampler``); unlike ``LEARNED_SAMPLERS`` they are keyed
-    by an arbitrary identifier rather than an option name, so any number
-    can coexist for the same option.
-    """
-
-    def key_error(name: Any) -> Optional[str]:
-        if not isinstance(name, str) or not name.isidentifier():
-            return (f"Skipped {name!r} (keys must be identifiers "
-                    "so sketch lines can reference them).")
-        return None
-
-    return _load_sampler_dict(code, context, "GROUND_SAMPLERS", key_error)
 
 
 def build_exec_context(

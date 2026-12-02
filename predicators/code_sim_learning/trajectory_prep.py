@@ -273,7 +273,7 @@ def compute_residual_scaling(
     residual_features: Dict[str, List[str]],
     config: Optional[SysIdConfig] = None,
     noise_sigma: Optional[float] = None,
-) -> Optional[ResidualScaling]:
+) -> ResidualScaling:
     """Data-derived :class:`ResidualScaling` for a fit's trajectory set.
 
     Angular features come from each Type's declared ``angular_features``
@@ -295,13 +295,8 @@ def compute_residual_scaling(
     ``noise_sigma`` is the fit's Gaussian width on scaled residuals
     (:data:`DEFAULT_NOISE_SIGMA` when None) and must be the one the fit
     scores with, since the fold is relative to it.
-
-    Returns ``None`` when ``code_sim_learning_rollout_scale_residuals``
-    is off (raw, unwrapped residuals - the legacy objective).
     """
     config = config or SysIdConfig.from_cfg()
-    if not config.scale_residuals:
-        return None
     floor = config.feature_scale_floor
     angular: Set[Tuple[str, str]] = set()
     lo: Dict[Tuple[str, str], float] = {}

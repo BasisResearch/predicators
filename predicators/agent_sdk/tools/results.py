@@ -4,8 +4,6 @@ import functools
 import os
 from typing import Any, Callable, Dict, Optional
 
-from predicators.agent_sdk.config import RefinementConfig
-
 
 def session_log_filename(query_count: int,
                          kind: str,
@@ -35,16 +33,13 @@ def _error_result(text: str) -> Dict[str, Any]:
 
 
 def _region_syntax_blurb(plain: bool = False) -> str:
-    """The `~ [w]` region mention for tool descriptions, flag-aware.
+    """The `~ [w]` region mention for tool descriptions.
 
-    Advertising the syntax while ``agent_bilevel_ground_samplers`` is
-    off sent every audited run through 1-3 turns of syntax guessing
-    against a feature that could not work. ``plain`` says only what
+    Agents write region annotations unprompted; saying that they are
+    ignored saves 1-3 turns of syntax guessing. ``plain`` says only what
     happens to a region that is given (the arm whose text names nothing
     as switched off).
     """
-    if RefinementConfig.from_cfg().ground_samplers:
-        return ", incl. `~ [w]` half-width regions after a step's params"
     if plain:
         return " - a `~ [w]` region after a step's params is ignored"
     return (" - note `~ [w]` regions are DISABLED in this configuration "

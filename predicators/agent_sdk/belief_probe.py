@@ -2673,8 +2673,7 @@ class _ProbeCore(_RolloutCore):
         proposals = [list(first_plan)]
         extra_samples = 0
         open_steps = [
-            dataclasses.replace(st, initial_params=None, ground_sampler=None)
-            for st in sketch_steps
+            dataclasses.replace(st, initial_params=None) for st in sketch_steps
         ]
         deadline = time.monotonic() + timeout
         while len(proposals) < wanted and time.monotonic() < deadline:

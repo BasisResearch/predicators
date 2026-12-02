@@ -48,7 +48,6 @@ class SessionConfig:
 @dataclass(frozen=True)
 class RefinementConfig:
     """Plan-sketch refinement settings the probe's ``refine`` reads."""
-    ground_samplers: bool
     max_samples_per_step: int
 
     @classmethod
@@ -56,9 +55,7 @@ class RefinementConfig:
         """Read the refinement flags from the live ``CFG``."""
         # Flags keep their names for experiment-yaml compatibility.
         return cls(
-            ground_samplers=CFG.agent_bilevel_ground_samplers,
-            max_samples_per_step=CFG.agent_bilevel_max_samples_per_step,
-        )
+            max_samples_per_step=CFG.agent_bilevel_max_samples_per_step, )
 
 
 @dataclass(frozen=True)

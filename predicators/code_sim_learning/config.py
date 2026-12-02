@@ -7,11 +7,6 @@ plain values or a config object instead of reading the global ``CFG``.
 Public entry points resolve ``config = config or SysIdConfig.from_cfg()``
 at call time - never at import time - because tests reconfigure the
 global settings via ``utils.reset_config`` between calls.
-
-``warm_start_with_lm`` and ``log_hessian_identifiability`` are carried
-here for completeness of the sysID knob surface, but :mod:`fitting` and
-:mod:`lm` keep their direct ``CFG`` reads for them (their use is small
-and shared with the non-sysID, per-transition fitting paths).
 """
 
 from __future__ import annotations
@@ -61,7 +56,6 @@ class SysIdConfig:
     ``predicators/settings.py`` next to their defaults.
     """
 
-    warm_start_with_lm: bool
     grid_seed_points: int
     grid_sweep_passes: int
     grid_refine_evals: int
@@ -72,7 +66,6 @@ class SysIdConfig:
     interval_belief: bool
     flat_sigmas: float
     min_posterior_width: float
-    anchor_ablation: bool
     trim_rms_factor: float
     settle_tol: float
     settle_margin: int
@@ -85,11 +78,9 @@ class SysIdConfig:
     noise_filter: bool
     noise_window: int
     settle_sigmas: float
-    scale_residuals: bool
     huber_delta: float
     summary_weight: float
     consistency_factor: float
-    log_hessian_identifiability: bool
     # The Laplace evidence in the fit report (settings
     # code_sim_learning_fit_evidence).
     fit_evidence: bool
@@ -148,7 +139,6 @@ class SysIdConfig:
         launchers takes effect.
         """
         return cls(
-            warm_start_with_lm=CFG.code_sim_learning_warm_start_with_lm,
             grid_seed_points=CFG.code_sim_learning_rollout_grid_seed_points,
             grid_sweep_passes=(
                 CFG.code_sim_learning_rollout_grid_sweep_passes),
@@ -159,7 +149,6 @@ class SysIdConfig:
             flat_sigmas=CFG.code_sim_learning_rollout_flat_sigmas,
             min_posterior_width=(
                 CFG.code_sim_learning_rollout_min_posterior_width),
-            anchor_ablation=(CFG.code_sim_learning_rollout_anchor_ablation),
             trim_rms_factor=CFG.code_sim_learning_rollout_trim_rms_factor,
             settle_tol=CFG.code_sim_learning_rollout_settle_tol,
             settle_margin=CFG.code_sim_learning_rollout_settle_margin,
@@ -172,13 +161,10 @@ class SysIdConfig:
             noise_filter=CFG.code_sim_learning_rollout_noise_filter,
             noise_window=CFG.code_sim_learning_rollout_noise_window,
             settle_sigmas=CFG.code_sim_learning_rollout_settle_sigmas,
-            scale_residuals=CFG.code_sim_learning_rollout_scale_residuals,
             huber_delta=CFG.code_sim_learning_rollout_huber_delta,
             summary_weight=CFG.code_sim_learning_rollout_summary_weight,
             consistency_factor=(
                 CFG.code_sim_learning_rollout_consistency_factor),
-            log_hessian_identifiability=(
-                CFG.code_sim_learning_log_hessian_identifiability),
             fit_evidence=CFG.code_sim_learning_fit_evidence,
             score_observed_only=(
                 CFG.code_sim_learning_rollout_score_observed_only),

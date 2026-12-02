@@ -317,10 +317,6 @@ class AgentSimLearningApproach(AgentBaseApproach):
         # _get_rollout_fit_env), never touching the planning base env.
         self._physical_param_specs: List[ParamSpec] = []
         self._identified_physical_params: Dict[str, float] = {}
-        # The carried posterior (code_sim_learning_carry_posterior): the
-        # most likely value of every physical param the last applied fit
-        # deployed, the prior centre of the next fit.
-        self._carried_physical_prior: Dict[str, float] = {}
         # The registry of a model no fit has touched, per model class
         # (_baseline_param_info).
         self._baseline_param_cache: Optional[Tuple[type,
@@ -538,9 +534,8 @@ class AgentSimLearningApproach(AgentBaseApproach):
 
     _CHECKPOINT_SANDBOX_FILES: Tuple[str,
                                      ...] = ("simulator.py", "predicates.py",
-                                             "ground_samplers.py", "notes.md",
-                                             "journal.md", "attempts.md",
-                                             "strategy.md",
+                                             "notes.md", "journal.md",
+                                             "attempts.md", "strategy.md",
                                              "open_questions.md")
     _CHECKPOINT_SANDBOX_DIRS: Tuple[str, ...] = ("simulator_versions",
                                                  "predicates_versions")
@@ -635,8 +630,6 @@ class AgentSimLearningApproach(AgentBaseApproach):
             list(self._param_ensemble),
             "identified_physical_params":
             dict(self._identified_physical_params),
-            "carried_physical_prior":
-            dict(self._carried_physical_prior),
             "fit_evidence_history":
             dict(self._fit_evidence_history),
             "identified_physical_sigma_points":
@@ -681,8 +674,6 @@ class AgentSimLearningApproach(AgentBaseApproach):
         self._param_ensemble = list(save_dict.get("param_ensemble") or [])
         self._identified_physical_params = dict(
             save_dict.get("identified_physical_params") or {})
-        self._carried_physical_prior = dict(
-            save_dict.get("carried_physical_prior") or {})
         self._fit_evidence_history = dict(
             save_dict.get("fit_evidence_history") or {})
         self._residual_features = dict(
@@ -1237,12 +1228,11 @@ class AgentSimLearningApproach(AgentBaseApproach):
           the fit's own combined point estimate (physical + rule params).
         * ``laplace`` - when the fit attached an LM Jacobian, draw from the
           Laplace covariance at the MAP (per-transition or recurrent).
-        * ``uniform`` - otherwise (oracle params, LM skipped/failed, or
-          calibration disabled), fall back to box-relative jitter.
+        * ``uniform`` - otherwise (oracle params, or LM skipped or
+          failed), fall back to box-relative jitter.
         """
         fit = self._last_fit_result
-        calibrated = CFG.agent_explorer_info_calibrated_ensemble
-        if calibrated and fit is not None:
+        if fit is not None:
             samples = np.asarray(fit.samples, dtype=float)
             if samples.ndim == 2 and samples.shape[0] > 1:
                 return subsample_ensemble(
@@ -1784,12 +1774,12 @@ class AgentSimLearningApproach(AgentBaseApproach):
 
         Unlike ``base_pred_triples`` these keep each trajectory whole, so
         momentum can accrue across steps in the free-running rollout.
-        When ``residual_features`` is given (the fit's scored features)
-        and ``CFG.code_sim_learning_rollout_truncate_settled`` is on,
+        When ``residual_features`` is given (the fit's scored features),
         each trajectory's static tail is cut (see
         :func:`trajectory_prep.truncate_settled_tail`) so the fit scores
         the active cascade, not hundreds of settled steps of accumulated
-        rollout divergence.
+        rollout divergence. Each trajectory is then split at its rest
+        points into segments that are scored on their own.
 
         ``traj_idxs`` restricts the source to those trajectories (same
         indexing as the synthesis session's ``trajectories`` list) -
@@ -1808,9 +1798,10 @@ class AgentSimLearningApproach(AgentBaseApproach):
         for traj in source:
             if traj.actions and len(traj.states) == len(traj.actions) + 1:
                 rollouts.append((list(traj.states), list(traj.actions)))
-        if (residual_features is not None
-                and CFG.code_sim_learning_rollout_truncate_settled
-                and rollouts):
+        if residual_features is not None and rollouts:
+            # A free-running rollout diverges from the recording over
+            # hundreds of contact steps, and a long settled tail only
+            # scores that divergence again at every step.
             truncated = [
                 truncate_settled_tail(r, residual_features) for r in rollouts
             ]
@@ -1821,9 +1812,7 @@ class AgentSimLearningApproach(AgentBaseApproach):
                 CFG.code_sim_learning_rollout_settle_tol,
                 CFG.code_sim_learning_rollout_settle_margin)
             rollouts = truncated
-        if (residual_features is not None
-                and CFG.code_sim_learning_rollout_segment_on_rest
-                and rollouts):
+        if residual_features is not None and rollouts:
             # Multiple shooting: re-anchor at observed rest points so
             # chaotic divergence cannot compound across manipulation
             # phases, and trimming can drop a chaotic phase without
@@ -1924,43 +1913,15 @@ class AgentSimLearningApproach(AgentBaseApproach):
     def fit_prior_anchors(
             self, physical_specs: Sequence[ParamSpec]) -> Dict[str, float]:
         """The prior centres of a rollout fit: the registry anchors of a model
-        no fit has touched, or under ``code_sim_learning_carry_posterior`` the
-        carried posterior's most likely values where one exists (see the flag
-        in settings).
+        no fit has touched.
 
         Shared by the harness fit and the ``sim.fit`` tool, so both fits
         start from the same belief, and refitting unchanged data returns
-        the same fit.
+        the same fit. The fit pools every level's data, so a fit's
+        result is not carried into the next fit's prior.
         """
-        anchors = physical_param_anchors(self._baseline_param_info(),
-                                         physical_specs)
-        if not CFG.code_sim_learning_carry_posterior:
-            return anchors
-        carried = {
-            s.name: self._carried_physical_prior[s.name]
-            for s in physical_specs if s.name in self._carried_physical_prior
-        }
-        if carried:
-            logger.info(
-                "Rollout sysID: prior centres carried from the last applied "
-                "fit: %s (registry anchors for the rest).",
-                {k: f"{v:.4f}"
-                 for k, v in carried.items()})
-        anchors.update(carried)
-        return anchors
-
-    def note_carried_posterior(self, applied: Dict[str, float],
-                               report: Dict[str, Dict[str, Any]]) -> None:
-        """Record the values a fit just deployed as the next fit's prior
-        centres (``code_sim_learning_carry_posterior``): only params whose
-        verdict applied the fitted value, so an anchor fallback is never
-        carried as a belief."""
-        if not CFG.code_sim_learning_carry_posterior:
-            return
-        for name, value in applied.items():
-            verdict = report.get(name, {}).get("verdict")
-            if verdict is not None and verdict.applies_fitted:
-                self._carried_physical_prior[name] = float(value)
+        return physical_param_anchors(self._baseline_param_info(),
+                                      physical_specs)
 
     def note_fit_evidence(self, version_tag: str,
                           evidence: LaplaceEvidence) -> None:

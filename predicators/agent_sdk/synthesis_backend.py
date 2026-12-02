@@ -118,16 +118,11 @@ class SynthesisBackend(Protocol):
 
     def fit_prior_anchors(
             self, physical_specs: Sequence[ParamSpec]) -> Dict[str, float]:
-        """The prior centres of a rollout fit: the registry anchors, or the
-        carried posterior's values under code_sim_learning_carry_posterior."""
+        """The prior centres of a rollout fit: the registry anchors."""
 
     def belief_free_specs(self) -> List[ParamSpec]:
         """Parameters a rollout fit holds at the model's own values while its
         belief traces their lines too."""
-
-    def note_carried_posterior(self, applied: Dict[str, float],
-                               report: Dict[str, Dict[str, Any]]) -> None:
-        """Record a fit's deployed values as the next fit's prior centres."""
 
     def note_fit_evidence(self, version_tag: str,
                           evidence: LaplaceEvidence) -> None:

@@ -792,7 +792,6 @@ def create_synthesis_tools(
                         and outcome.belief is not None else [])
         if not exploratory:
             approach._apply_identified_physical_params(applied)  # pylint: disable=protected-access
-            approach.note_carried_posterior(applied, ident_report)
             # Deploy the rule params to the candidate probe (physical
             # params were applied to the planning base env above).
             rule_names = {s.name for s in rule_specs}

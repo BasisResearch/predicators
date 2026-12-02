@@ -14,12 +14,13 @@ import pytest
 from gym.spaces import Box
 
 from predicators import utils  # noqa: F401  (settles import order)
+from predicators.agent_sdk import sketch_refinement
 from predicators.agent_sdk.plan_execution import execute_plan_forward
 from predicators.agent_sdk.sketch_parsing import parse_atoms, \
     parse_sketch_from_text, strip_subgoal_annotations
 from predicators.agent_sdk.sketch_refinement import \
     refine_and_validate_report, refine_sketch, sample_params
-from predicators.agent_sdk.sketch_types import GroundSampler, SketchStep
+from predicators.agent_sdk.sketch_types import SketchStep
 from predicators.structs import Action, GroundAtom, Object, \
     ParameterizedOption, Predicate, State, Task, Type
 
@@ -123,7 +124,7 @@ def _easy_task_and_sketch():
 
 
 def test_plain_step_draws_uniformly():
-    """A step with no ground sampler takes the plain first uniform draw."""
+    """A step with no proposed params takes the plain first uniform draw."""
     seed = 7
     first = float(sample_params(_Move, np.random.default_rng(seed))[0])
     task, sketch = _easy_task_and_sketch()
@@ -208,23 +209,22 @@ def test_initial_params_clipped_to_box():
     assert total == 1
 
 
-def _near_hi(_s, _a, rng, _o):
+def _near_hi(_option, rng):
     """Sampled candidates that clear x >= 0.9 but stay below 1.0."""
     return np.array([0.9 + 0.05 * rng.random()], dtype=np.float32)
 
 
-def test_initial_params_seeded_and_win_on_disagreement():
+def test_initial_params_seeded_and_win_on_disagreement(monkeypatch):
     """LLM params are pooled with sampled draws; the argmax (most informative)
     is chosen.
 
     Here the guess is the most informative.
     """
+    monkeypatch.setattr(sketch_refinement, "sample_params", _near_hi)
     step = SketchStep(option=_Move,
                       objects=[_block],
                       subgoal_atoms={GroundAtom(_ReachedHi, [_block])},
-                      initial_params=np.array([1.0], dtype=np.float32),
-                      ground_sampler=GroundSampler(fn=_near_hi,
-                                                   name="near_hi"))
+                      initial_params=np.array([1.0], dtype=np.float32))
     model = _FakeOptionModel()
 
     plan, success, _ = refine_sketch(
@@ -246,16 +246,15 @@ def test_initial_params_seeded_and_win_on_disagreement():
     assert model.num_calls >= 4
 
 
-def test_initial_params_lose_to_more_informative_draw():
+def test_initial_params_lose_to_more_informative_draw(monkeypatch):
     """A feasible guess no longer short-circuits: a strictly more informative
     sampled candidate beats it in the disagreement argmax."""
+    monkeypatch.setattr(sketch_refinement, "sample_params",
+                        lambda *_a: np.array([0.99], dtype=np.float32))
     step = SketchStep(option=_Move,
                       objects=[_block],
                       subgoal_atoms={GroundAtom(_ReachedHi, [_block])},
-                      initial_params=np.array([0.9], dtype=np.float32),
-                      ground_sampler=GroundSampler(
-                          fn=lambda *_a: np.array([0.99], dtype=np.float32),
-                          name="at_0_99"))
+                      initial_params=np.array([0.9], dtype=np.float32))
     plan, success, _ = refine_sketch(
         _task_hi(), [step],
         _FakeOptionModel(),
@@ -273,14 +272,13 @@ def test_initial_params_lose_to_more_informative_draw():
     assert np.isclose(float(plan[0].params[0]), 0.99)
 
 
-def test_initial_params_infeasible_seed_info_seeking_recovers():
+def test_initial_params_infeasible_seed_info_seeking_recovers(monkeypatch):
     """An infeasible guess isn't pooled; info-seeking draws still solve."""
+    monkeypatch.setattr(sketch_refinement, "sample_params", _near_hi)
     step = SketchStep(option=_Move,
                       objects=[_block],
                       subgoal_atoms={GroundAtom(_ReachedHi, [_block])},
-                      initial_params=np.array([0.0], dtype=np.float32),
-                      ground_sampler=GroundSampler(fn=_near_hi,
-                                                   name="near_hi"))
+                      initial_params=np.array([0.0], dtype=np.float32))
     plan, success, _ = refine_sketch(
         _task_hi(), [step],
         _FakeOptionModel(),

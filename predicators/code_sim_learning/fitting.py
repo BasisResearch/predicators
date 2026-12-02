@@ -165,14 +165,12 @@ def fit_params_recurrent(
     """
     names = [s.name for s in param_specs]
     scales = [getattr(s, "scale", "linear") for s in param_specs]
-    init_values = np.array([s.init_value for s in param_specs])
     prior_sigma = prior_widths(param_specs, prior_sigma_scale)
 
     # One-shot recurrent LM fit (see lm_prefit for its uses). Each
-    # residual eval here is a full set of per-trajectory rollouts, so it
-    # is only paid when one of the gating flags is set.
+    # residual eval here is a full set of per-trajectory rollouts.
     lm_notes: List[str] = []
-    walker_center, lm_theta, lm_jac = lm_prefit(
+    lm_theta, lm_jac = lm_prefit(
         lambda: fit_map_lm_recurrent(rules,
                                      trajectories,
                                      param_specs,
@@ -182,14 +180,11 @@ def fit_params_recurrent(
         lambda p: compute_sse_recurrent(rules, trajectories, p, latent_init,
                                         residual_features),
         names,
-        init_values,
         noise_sigma,
-        prior_sigma,
         "recurrent",
         precomputed=lm_seed)
 
-    return lm_point_fit_result(walker_center,
-                               lm_theta,
+    return lm_point_fit_result(lm_theta,
                                lm_jac,
                                names,
                                noise_sigma,
@@ -363,14 +358,10 @@ def fit_map_lm(
         adapts lambda based on whether the step reduces SSE.
       * On exit, ``result.x`` is theta_map and ``result.jac`` is J at
         the optimum. J^T J / sigma^2 is the Gauss-Newton approximation
-        to the negative log-likelihood Hessian — the input
-        ``log_hessian_identifiability`` eigendecomposes to flag flat
-        directions.
+        to the negative log-likelihood Hessian.
 
-    Two uses of the result:
-      * Hessian identifiability diagnostic — eigendecompose J^T J.
-      * Laplace ensemble — reuse J at the MAP for a calibrated posterior
-        covariance (see ``active_experiment.laplace_ensemble``).
+    The Laplace ensemble reuses J at the MAP for a calibrated posterior
+    covariance (see ``active_experiment.laplace_ensemble``).
     """
     names = [s.name for s in param_specs]
 
@@ -464,12 +455,11 @@ def fit_params(
     """
     names = [s.name for s in param_specs]
     scales = [getattr(s, "scale", "linear") for s in param_specs]
-    init_values = np.array([s.init_value for s in param_specs])
     prior_sigma = prior_widths(param_specs, prior_sigma_scale)
 
     # One-shot LM fit (see lm_prefit for its uses).
     lm_notes: List[str] = []
-    walker_center, lm_theta, lm_jac = lm_prefit(
+    lm_theta, lm_jac = lm_prefit(
         lambda: fit_map_lm(simulator_fn,
                            transitions,
                            param_specs,
@@ -477,9 +467,7 @@ def fit_params(
                            notes_out=lm_notes),
         lambda p: compute_sse(simulator_fn, transitions, p, residual_features),
         names,
-        init_values,
         noise_sigma,
-        prior_sigma,
         "per-transition",
         warm_start_breakdown_fn=lambda p: log_sse_breakdown(simulator_fn,
                                                             transitions,
@@ -489,8 +477,7 @@ def fit_params(
                                                             "lm-warm-start"),
         precomputed=lm_seed)
 
-    return lm_point_fit_result(walker_center,
-                               lm_theta,
+    return lm_point_fit_result(lm_theta,
                                lm_jac,
                                names,
                                noise_sigma,

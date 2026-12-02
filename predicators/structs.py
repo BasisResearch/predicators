@@ -3683,10 +3683,7 @@ NSRTSamplerWithEpsilonIndicator = Callable[
 # with no subgoal annotation the set is empty, which the sampler must
 # tolerate. Returns a params array matching the option's params_space;
 # refinement clips it to that box and falls back to uniform on a
-# wrong-shaped return. The ground level of the hierarchy is
-# bilevel_sketch.GroundSampler, a per-step distribution compiled from a
-# `~ [widths]` region annotation (precedence: ground sampler >
-# parameterized sampler > uniform).
+# wrong-shaped return.
 ParameterizedSampler = Callable[
     [State, Set[GroundAtom], np.random.Generator, Sequence[Object]], Array]
 Metrics = DefaultDict[str, float]

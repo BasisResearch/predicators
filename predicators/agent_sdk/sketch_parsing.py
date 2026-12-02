@@ -4,19 +4,19 @@ Split out of ``bilevel_sketch`` (see that module's docstring for the
 full layout); holds both sides of the sketch-line grammar - the
 formatters that render steps/sketches/plans as text and the parsers
 that turn plan text back into ``SketchStep``s (subgoal annotations,
-``~`` ground-sampler annotations, continuous params) - so the two
+``~`` region annotations, continuous params) - so the two
 sides cannot drift apart.
 """
 import logging
 import re
-from typing import Dict, List, Optional, Sequence, Set, Tuple, Union
+from typing import List, Optional, Sequence, Set, Tuple, Union
 
 import numpy as np
 
 from predicators import utils
-from predicators.agent_sdk.sketch_types import GroundSampler, SketchStep
+from predicators.agent_sdk.sketch_types import SketchStep
 from predicators.structs import GroundAtom, Object, ParameterizedOption, \
-    ParameterizedSampler, Predicate, Task, Type, _Option
+    Predicate, Task, Type, _Option
 
 
 def _fmt_params(opt: _Option) -> str:
@@ -32,17 +32,14 @@ def format_step_line(
     objects: Sequence[Object],
     params: Optional[Union[Sequence[float], np.ndarray]] = None,
     subgoal_atoms: Optional[Set[GroundAtom]] = None,
-    params_width: Optional[Union[Sequence[float], np.ndarray]] = None,
-    sampler_name: Optional[str] = None,
     subgoal_neg_atoms: Optional[Set[GroundAtom]] = None,
 ) -> str:
     """Format one plan/sketch step as a single indented line.
 
-    ``  <idx>: OptName(obj1, obj2)[p0, p1] ~ [w0, w1] -> {Atom, NOT
-    Atom}``
+    ``  <idx>: OptName(obj1, obj2)[p0, p1] -> {Atom, NOT Atom}``
 
-    The ``[params]``, ``~ [widths]`` / ``~ name`` and ``-> {atoms}``
-    slots are omitted when their argument is empty/None. Negative
+    The ``[params]`` and ``-> {atoms}`` slots are omitted when their
+    argument is empty/None. Negative
     subgoals render as ``NOT Atom`` inside the same braces - dropping
     them made the logged plan diverge from the sketch monitoring
     actually used (a monitored ``NOT GluedEndB`` Wait logged as bare
@@ -55,11 +52,6 @@ def format_step_line(
     if params is not None and len(params):
         par = ", ".join(f"{p:.4f}" for p in params)
         line += f"[{par}]"
-        if params_width is not None and len(params_width):
-            wid = ", ".join(f"{w:.4f}" for w in params_width)
-            line += f" ~ [{wid}]"
-    if sampler_name:
-        line += f" ~ {sampler_name}"
     if subgoal_atoms or subgoal_neg_atoms:
         parts = [str(a) for a in sorted(subgoal_atoms or set(), key=str)]
         parts += [
@@ -72,22 +64,17 @@ def format_step_line(
 def format_sketch_lines(sketch: Sequence[SketchStep]) -> List[str]:
     """Render a plan sketch as one ``format_step_line`` per step.
 
-    Each step shows its ``initial_params`` (if the LLM proposed any),
-    its ground-sampler annotation (window half-widths or the referenced
-    sampler name) and its ``subgoal_atoms``.
+    Each step shows its ``initial_params`` (if the LLM proposed any) and
+    its ``subgoal_atoms``.
     """
     lines = []
     for i, s in enumerate(sketch):
-        gs = s.ground_sampler
         lines.append(
             format_step_line(i,
                              s.option.name,
                              s.objects,
                              params=s.initial_params,
                              subgoal_atoms=s.subgoal_atoms,
-                             params_width=gs.width if gs is not None else None,
-                             sampler_name=(gs.name if gs is not None
-                                           and gs.fn is not None else None),
                              subgoal_neg_atoms=s.subgoal_neg_atoms))
     return lines
 
@@ -258,14 +245,14 @@ def strip_subgoal_annotations(text: str) -> str:
     return _SUBGOAL_ANNOTATION_RE.sub('', text)
 
 
-# A ground-sampler annotation appended after a step's `[params]` block:
-# either a window `~ [w1, w2]` (per-dimension half-widths around the
-# proposed params) or a named code sampler `~ my_sampler` (a
-# GROUND_SAMPLERS key). Stripped before the canonical option-plan parser
-# reads the `[params]` block (that parser takes the text after the FIRST
-# `[` and would misread the widths as parameter text), and parsed
-# separately per line. The raw token keeps its brackets so the resolver
-# can tell the two forms apart.
+# A region annotation appended after a step's `[params]` block: a
+# window `~ [w1, w2]` or a name `~ my_sampler`. A sketch may carry one
+# (agents write them), but it has no effect: the step's params seed the
+# search and sampling is uniform. Stripped before the canonical
+# option-plan parser reads the `[params]` block (that parser takes the
+# text after the FIRST `[` and would misread the widths as parameter
+# text), and read separately per line so the tool output can say that
+# the annotation was ignored.
 _REGION_ANNOTATION_RE = re.compile(r'\s*~\s*(\[[^\]]*\]|[A-Za-z_]\w*)')
 
 
@@ -278,15 +265,13 @@ def parse_region_annotations(
     text: str,
     option_names: Set[str],
 ) -> List[List[str]]:
-    """Extract raw ground-sampler annotation tokens from plan text.
+    """Extract raw region annotation tokens from plan text.
 
     Returns a list parallel to the option lines in ``text`` (same line
     filter as ``parse_subgoal_annotations``, so the two stay aligned
     with the parsed options). Each entry lists that line's raw ``~``
-    tokens - ``[w1, w2]`` with brackets, or a bare sampler name - empty
-    when the line has none. Validation happens in
-    ``_resolve_ground_sampler``, where the resolved option, strictness,
-    and the loaded named samplers are known.
+    tokens - ``[w1, w2]`` with brackets, or a bare name - empty when the
+    line has none.
     """
     results: List[List[str]] = []
     for line in text.split('\n'):
@@ -301,89 +286,35 @@ def parse_region_annotations(
     return results
 
 
-def _resolve_ground_sampler(
+def _note_ignored_region(
     raw_blocks: List[str],
     step_idx: int,
     option: ParameterizedOption,
-    center: Optional[np.ndarray],
-    strict: bool,
-    enabled: bool,
-    ground_sampler_fns: Optional[Dict[str, ParameterizedSampler]],
     notices: Optional[List[str]] = None,
-) -> Optional[GroundSampler]:
-    """Validate one step's ``~`` annotation into a ``GroundSampler``.
+) -> None:
+    """Say that one step's ``~`` region annotation has no effect.
 
-    Returns ``None`` when the step carries no annotation. A bad
-    annotation raises ``ValueError`` naming the step in strict mode; in
-    tolerant mode it is dropped with a warning and the step is kept.
-    With ``enabled`` False (``agent_bilevel_ground_samplers`` off) the
-    annotation is silently ignored - the step keeps its params as an
-    exact seed and refinement uses the default uniform samplers - with
-    a line appended to ``notices`` so tool output can say so (an error
-    here cost every audited run 1-3 turns of syntax guessing).
-    ``ground_sampler_fns`` maps the names that a ``~ my_sampler`` form
-    may reference.
+    The step keeps its params as an exact seed and refinement samples
+    uniformly. A line is appended to ``notices`` so tool output can say
+    so (an error here cost every audited run 1-3 turns of syntax
+    guessing).
     """
     if not raw_blocks:
-        return None
-
-    # Explicit final return: pylint calls it useless, mypy requires it.
-    # pylint: disable-next=useless-return
-    def _bad(reason: str) -> Optional[GroundSampler]:
-        msg = (f"step {step_idx} ({option.name}): bad '~' ground-sampler "
-               f"annotation - {reason}")
-        if strict:
-            raise ValueError(msg)
-        logging.warning("Dropping ground-sampler annotation: %s", msg)
-        return None
-
-    if not enabled:
-        # pylint: disable-next=import-outside-toplevel
-        from predicators.settings import CFG
+        return
+    # pylint: disable-next=import-outside-toplevel
+    from predicators.settings import CFG
+    note = (f"step {step_idx} ({option.name}): the '~' region "
+            "annotation was IGNORED - ground samplers are disabled in "
+            "this configuration, so the step's params seed the search "
+            "and sampling uses the default uniform samplers.")
+    if CFG.continual_point_values_only:
+        # This arm's text names nothing as switched off.
         note = (f"step {step_idx} ({option.name}): the '~' region "
-                "annotation was IGNORED - ground samplers are disabled in "
-                "this configuration, so the step's params seed the search "
-                "and sampling uses the default uniform samplers.")
-        if CFG.continual_point_values_only:
-            # This arm's text names nothing as switched off.
-            note = (f"step {step_idx} ({option.name}): the '~' region "
-                    "annotation was IGNORED: the step's params seed the "
-                    "search and sampling uses the default uniform samplers.")
-        logging.info("Ignoring ground-sampler annotation: %s", note)
-        if notices is not None and note not in notices:
-            notices.append(note)
-        return None
-    if len(raw_blocks) > 1:
-        return _bad("multiple '~' annotations on one line")
-    token = raw_blocks[0]
-    if not token.startswith('['):
-        # Named code sampler.
-        fns = ground_sampler_fns or {}
-        if token not in fns:
-            avail = (", ".join(sorted(fns))
-                     if fns else "none loaded - define GROUND_SAMPLERS in "
-                     "ground_samplers.py")
-            return _bad(f"unknown ground sampler '{token}' (available: "
-                        f"{avail})")
-        return GroundSampler(fn=fns[token], name=token)
-    if center is None:
-        return _bad("'~ [widths]' requires proposed center params in "
-                    "'[...]' on the same line")
-    tokens = [t.strip() for t in token[1:-1].split(',') if t.strip()]
-    if not tokens:
-        return _bad("empty '~ []' block; give one half-width per "
-                    "parameter or omit the block")
-    try:
-        widths = np.asarray([float(t) for t in tokens], dtype=np.float32)
-    except ValueError:
-        return _bad(f"non-numeric half-width in {token!r}")
-    expected = option.params_space.shape[0]
-    if widths.shape[0] != expected:
-        return _bad(f"{widths.shape[0]} half-width(s) but option "
-                    f"{option.name} expects {expected}")
-    if np.any(widths < 0):
-        return _bad("half-widths must be >= 0")
-    return GroundSampler(center=center, width=widths)
+                "annotation was IGNORED: the step's params seed the "
+                "search and sampling uses the default uniform samplers.")
+    logging.info("Ignoring region annotation: %s", note)
+    if notices is not None and note not in notices:
+        notices.append(note)
 
 
 def parse_sketch_from_text(
@@ -395,8 +326,6 @@ def parse_sketch_from_text(
     types: Set[Type],
     parse_continuous_params: bool = False,
     strict: bool = False,
-    parse_ground_samplers: bool = True,
-    ground_sampler_fns: Optional[Dict[str, ParameterizedSampler]] = None,
     notices: Optional[List[str]] = None,
 ) -> List[SketchStep]:
     """Parse plan-sketch text into ``SketchStep``s.
@@ -419,19 +348,14 @@ def parse_sketch_from_text(
     uses (``parse_model_output_into_option_plan`` with
     ``parse_continuous_params=True``) and stored as ``initial_params`` for
     the refinement to try first. Sketch lines also carry ``-> {subgoal}``
-    annotations and optional ``~`` ground-sampler annotations (a window
-    ``~ [w0, w1]`` of per-parameter half-widths, or ``~ my_sampler``
-    naming an entry of ``ground_sampler_fns``; refinement tries the
-    exact center once, then draws the step from the ground sampler).
-    Both would be misread as params text by that parser, so they are
-    stripped before parsing and read separately from the original (a
-    dropped line in tolerant mode misaligns them the same way;
-    ``strict`` tool inputs error instead).
+    annotations and may carry ``~`` region annotations (``~ [w0, w1]``
+    or ``~ name``). Both would be misread as params text by that parser,
+    so they are stripped before parsing and read separately from the
+    original (a dropped line in tolerant mode misaligns them the same
+    way; ``strict`` tool inputs error instead).
 
-    ``parse_ground_samplers`` is the caller-threaded value of
-    ``RefinementConfig.ground_samplers``: when False, any ``~``
-    annotation is accepted but ignored (params still seed the search;
-    sampling stays uniform), with an explanation appended to
+    A ``~`` annotation is accepted but ignored (params still seed the
+    search; sampling stays uniform), with an explanation appended to
     ``notices`` for the caller to surface in tool output.
     """
     cleaned_text = strip_code_fences(plan_text)
@@ -475,15 +399,8 @@ def parse_sketch_from_text(
             # refinement search sample the parameters (strict parsing lets
             # the empty list through for exactly this case).
             ip = None
-        ground_sampler = _resolve_ground_sampler(
-            regions[i] if i < len(regions) else [],
-            i,
-            option,
-            center=ip if ip is not None and ip.size > 0 else None,
-            strict=strict,
-            enabled=parse_ground_samplers,
-            ground_sampler_fns=ground_sampler_fns,
-            notices=notices)
+        _note_ignored_region(regions[i] if i < len(regions) else [], i, option,
+                             notices)
         if sg is not None:
             pos, neg = sg
             sketch.append(
@@ -491,15 +408,13 @@ def parse_sketch_from_text(
                            objects=objs,
                            subgoal_atoms=pos if pos else None,
                            subgoal_neg_atoms=neg if neg else None,
-                           initial_params=ip,
-                           ground_sampler=ground_sampler))
+                           initial_params=ip))
         else:
             sketch.append(
                 SketchStep(option=option,
                            objects=objs,
                            subgoal_atoms=None,
-                           initial_params=ip,
-                           ground_sampler=ground_sampler))
+                           initial_params=ip))
     # Coverage diagnostic: unannotated steps are invisible to per-step
     # refinement validation, execution monitoring, and suffix replanning.
     unannotated = [

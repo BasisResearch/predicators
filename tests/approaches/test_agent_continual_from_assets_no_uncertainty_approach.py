@@ -225,7 +225,6 @@ NO_UNCERTAINTY_OFF = (
     "agent_explorer_info_seeking_adaptive",
     "agent_explorer_info_seeking_noise_aware",
     "code_sim_learning_interval_belief",
-    "code_sim_learning_carry_posterior",
     "code_sim_learning_rollout_noise_filter",
     "continual_belief_frame",
     "continual_obs_noise_declared",

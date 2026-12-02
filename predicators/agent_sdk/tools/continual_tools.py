@@ -302,8 +302,7 @@ def parse_plan_lines(
                                    options=set(ctx.options),
                                    types=set(ctx.types),
                                    parse_continuous_params=True,
-                                   strict=True,
-                                   parse_ground_samplers=False)
+                                   strict=True)
     if not steps:
         raise ValueError("no skill line parsed. " + GRAMMAR)
     out = []

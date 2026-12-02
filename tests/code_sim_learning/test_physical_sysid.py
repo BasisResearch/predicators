@@ -1083,19 +1083,6 @@ def test_compute_residual_scaling_folds_declared_noise(monkeypatch):
     assert abs(blind.scales[("spinner", "yaw")] - np.pi) < 1e-12
 
 
-def test_compute_residual_scaling_disabled(monkeypatch):
-    """The CFG kill switch restores the raw (legacy) objective."""
-    from predicators.settings import CFG
-    monkeypatch.setattr(CFG, "code_sim_learning_rollout_scale_residuals",
-                        False)
-    traj = _angular_trajectory([0.0, 0.1], [0.0, 0.1])
-    assert trajectory_prep.compute_residual_scaling(
-        [traj], {"spinner": ["x", "yaw"]}) is None
-
-
-# ── Rest-point segmentation (multiple shooting) ────────────────────
-
-
 def test_split_at_rest_points_separates_phases():
     """Two motion phases with a long rest between -> two segments."""
     xs = ([0.01 * i for i in range(11)] + [0.1] * 40 +
@@ -1563,9 +1550,7 @@ def _ablation_fixtures():
     spec_b = ParamSpec("gain_b", 0.02, lo=0.0, hi=0.9)
     anchors = {"gain_a": 1.0, "gain_b": 0.02}
     prior_sigma = prior_widths([spec_a, spec_b], 0.75)
-    config = dataclasses.replace(SysIdConfig.from_cfg(),
-                                 anchor_ablation=True,
-                                 grid_flat_frac=0.05)
+    config = dataclasses.replace(SysIdConfig.from_cfg(), grid_flat_frac=0.05)
     # Observed data generated at the TRUE params (gain_a=2, gain_b=0.02):
     # dx = 0.02 per step.
     traj = _trajectory([0.02 * t for t in range(11)])

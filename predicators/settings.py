@@ -2361,17 +2361,6 @@ class GlobalSettings:
 
     # Agent bilevel approach settings
     agent_bilevel_max_samples_per_step = 50  # param samples per step
-    # When True, sketch steps may carry GROUND samplers - per-step, per-call
-    # sampling priors that replace uniform sampling for that step. Two
-    # forms after a step's `[params]`: a uniform window `~ [w1, w2]`
-    # (per-dimension half-widths around the proposed params) or a named
-    # code sampler `~ my_sampler` referencing GROUND_SAMPLERS in the
-    # sandbox's ground_samplers.py, loaded fresh on each refine call
-    # (signature (state, subgoal_atoms, rng, objects) -> params, so any
-    # state-conditioned region is expressible). Default False hides the
-    # grammar from the agent and rejects the annotations, keeping baseline
-    # arms free of the channel.
-    agent_bilevel_ground_samplers = False
     # Total options one policy rollout of sim.run_policy may issue: the
     # anti-oscillation bound that converts a retry loop that never
     # progresses into a bounded, attributable failure.
@@ -2489,25 +2478,11 @@ class GlobalSettings:
     # (every candidate scores 0) and reduces to first-feasible.
     agent_explorer_info_ensemble_size = 6
     # Per-parameter jitter as a fraction of the ParamSpec box width, for
-    # the uniform-fallback ensemble only (see calibrated flag below).
+    # the uniform-fallback ensemble only. The ensemble is a Laplace draw
+    # from the fit's LM Jacobian when the fit provides one; uniform jitter
+    # is for when it does not (e.g. oracle params, where no fit runs).
     agent_explorer_info_perturb_frac = 0.15
-    # Prefer a *calibrated* ensemble when the fit provides one: a Laplace
-    # draw from the LM Jacobian (per-transition or recurrent); uniform
-    # jitter only when it is not available (e.g. oracle params, where no
-    # fit runs).
-    agent_explorer_info_calibrated_ensemble = True
 
-    # Truncate each rollout-fit trajectory once the scored features have
-    # settled (physical_sysid.truncate_settled_tail): keep everything up
-    # to the last observed motion plus a margin, drop the static tail.
-    # Rationale: a free-running rollout diverges chaotically from the
-    # recording over hundreds of contact steps, and a long settled tail
-    # only re-scores that accumulated divergence every step, drowning
-    # the physical-parameter signal (run_20260705_203314: SSE at the
-    # TRUE friction exceeded SSE at the wrong one on full 500-step
-    # trajectories). Domino-style trajectories (push -> cascade ->
-    # long static settle) lose no information to the cut.
-    code_sim_learning_rollout_truncate_settled = True
     # Per-step observed feature delta that counts as "still moving"
     # (meters / radians; settled dominoes jitter ~1e-5, a toppling one
     # moves ~1e-2/step).
@@ -2601,24 +2576,6 @@ class GlobalSettings:
     # physics sweep's sigma points) inherit the floor.
     # 0 disables.
     code_sim_learning_rollout_min_posterior_width = 0.1
-    # Post-fit anchor-ablation backward elimination (False disables):
-    # for each physical param the LM MAP moved off its env-registry
-    # anchor, refit the REMAINING params with that param pinned at the
-    # anchor; if the refit is data-equivalent (SSE within
-    # max(noise floor, grid_flat_frac * SSE)), the move was compensatory
-    # and the param is reverted to its anchor. This is a global
-    # alternative-hypothesis test the local curvature probe cannot make:
-    # a co-adapted MAP has real curvature in every direction, so the
-    # probe stamps a compensating param "identified" even when an
-    # anchor-consistent basin explains the data equally well (measured on
-    # run_20260721_205821 seed1: the coordinate sweep overshot
-    # lateral_friction to 0.827 (true 0.5) and restitution 0.02 -> 0.75
-    # (true 0.02) / spinning_friction 0.5 -> 0.01 (true 0.5) then
-    # compensated for it, all three declared "identified"; the resulting
-    # belief sim invalidated every test plan). Uses the same
-    # data-equivalence tolerance as the grid flat set, so a genuinely
-    # identified param (whose revert destroys the SSE) is never touched.
-    code_sim_learning_rollout_anchor_ablation = True
     # The fit's Gaussian prior on each parameter is at least as wide as
     # the parameter's declared range (fit space), instead of 0.75x its
     # starting value. That prior width suits starting values that are
@@ -2669,17 +2626,6 @@ class GlobalSettings:
     # the survivor with the largest best-RMS is dropped and the fit
     # reruns, anchoring on the cleanest data.
     code_sim_learning_rollout_consistency_factor = 3.0
-    # Normalize rollout residuals per (type, feature): each residual is
-    # divided by the feature's observed motion span over the fit data
-    # (floored below), and residuals of features marked angular on their
-    # Type are wrapped to [-pi, pi] first and scaled by pi. Without
-    # this, raw angle errors dominate the SSE (a settled domino at roll
-    # -pi vs +pi reads as a (2*pi)^2 error per step; measured on
-    # run_20260711_141026: roll+yaw were 83% of the post-fit SSE with
-    # max errors of exactly 2*pi and pi) and position information is
-    # drowned. With normalization the SSE and every RMS threshold below
-    # are dimensionless fractions of typical motion.
-    code_sim_learning_rollout_scale_residuals = True
     # Huber cap on each (scaled) rollout residual: residuals beyond
     # this many scale units contribute linearly instead of
     # quadratically to the SSE/LM objective (0 disables). Rationale:
@@ -2691,7 +2637,8 @@ class GlobalSettings:
     # the recorded 0.09 m) - and one such spike can steer the grid fit
     # to a wrong basin. Capping bounds a diverged replay's vote while
     # still penalizing it. Value in dimensionless scale units (typical
-    # motion ~1 under scale_residuals).
+    # motion ~1: each residual is divided by its feature's observed
+    # motion span, and angular residuals are wrapped and divided by pi).
     code_sim_learning_rollout_huber_delta = 1.0
     # Extra weight on the per-trajectory SUMMARY residuals appended to
     # the per-step objective (0 disables): the settled endpoint
@@ -2769,17 +2716,6 @@ class GlobalSettings:
     # not blow up its (noise) residuals. Units: the feature's own
     # (meters / radians / ...).
     code_sim_learning_rollout_feature_scale_floor = 0.05
-    # Split each rollout-fit trajectory at rest points (all scored
-    # features quiescent for at least segment_min_rest_steps) into
-    # independently-scored segments, each re-anchored at an observed
-    # at-rest state (multiple shooting). Free-running an entire
-    # manipulation trajectory lets chaotic contact divergence compound
-    # across phases and shifts the SSE minimum away from the true
-    # parameters (replay-divergence bias, both directions observed);
-    # segments bound the compounding horizon and let trimming drop only
-    # the chaotic phase of a trajectory instead of the whole recording.
-    # Rest anchoring keeps the zero-velocity reset exact.
-    code_sim_learning_rollout_segment_on_rest = True
     # Consecutive settled steps (per settle_tol) required for a rest
     # point to become a segment boundary.
     code_sim_learning_rollout_segment_min_rest_steps = 10
@@ -2804,18 +2740,6 @@ class GlobalSettings:
     code_sim_learning_rollout_noise_filter = False
     code_sim_learning_rollout_noise_window = 8
     code_sim_learning_rollout_settle_sigmas = 3.0
-    # Carried posterior (section 3.3): the most likely value of every
-    # physical parameter the last applied fit deployed becomes the prior
-    # centre (the anchor) of the next fit - the value data-flat
-    # directions stay at, the grid sweep's anchor-nearest choice, the
-    # anchor ablation's baseline and the fallback for an uninformative
-    # parameter - so a level's fit starts where the last one ended
-    # instead of at the env registry's default (domino at 2 cm noise:
-    # friction stayed at the 0.1 registry anchor for the whole run).
-    # The width is not carried: the fit pools every level's data, so a
-    # carried width would count the earlier levels twice. Off keeps the
-    # registry anchor for every fit.
-    code_sim_learning_carry_posterior = False
     # Advisory, agent-owned structural repair and decision-driven probes.
     # Spend simulator compute on recorded-action validation before more real
     # experiments; default off for controlled continual MB comparisons.
@@ -2838,9 +2762,6 @@ class GlobalSettings:
     # new 0.4748 vs ~4.4 at the held 0.9313, yet the hold kept 0.9313
     # for the rest of the run). 0 disables arbitration.
     code_sim_learning_rollout_consistency_sse_ratio = 3.0
-    # Diagnostic: log the Hessian eigendecomposition at the MAP to
-    # spot unidentifiable parameter combinations. Adds ~5-15s per fit.
-    code_sim_learning_log_hessian_identifiability = False
     # The Laplace evidence (docs/uncertainty/design.md, section 3.4):
     # every rollout fit with a Jacobian at the MAP reports its log
     # evidence next to its SSE, and the sim.fit report quotes the delta
@@ -2850,10 +2771,6 @@ class GlobalSettings:
     # parameters, so under noise a rule that only fits the noise lowers
     # it while the SSE falls. Off: no evidence is computed or reported.
     code_sim_learning_fit_evidence = False
-    # If True, run the LM fit from a grid-seeded start rather than the
-    # declared init_values, and attach its MAP + Jacobian. Adds ~5-15s
-    # per fit.
-    code_sim_learning_warm_start_with_lm = True
 
     # Ablations A6+A7 combined ("no uncertainty"): when False, nothing
     # consumes a posterior over the model parameters. The physics-margin sigma

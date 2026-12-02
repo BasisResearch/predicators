@@ -50,7 +50,6 @@ _POINT_ESTIMATE_OFF = (
     "agent_explorer_info_seeking_adaptive",
     "agent_explorer_info_seeking_noise_aware",
     "code_sim_learning_interval_belief",
-    "code_sim_learning_carry_posterior",
     "agent_sim_learn_declared_params_only",
     "code_sim_learning_rollout_noise_filter",
     "continual_belief_frame",
