@@ -82,7 +82,6 @@ from predicators.code_sim_learning.grid_seed import \
 from predicators.code_sim_learning.identifiability import NOISE_FLOOR_EVALS, \
     format_identifiability, identifiability_report, \
     select_trustworthy_params
-from predicators.code_sim_learning.lm import log_hessian_identifiability
 from predicators.code_sim_learning.parameter_belief import \
     segment_temperatures, stable_seed
 from predicators.code_sim_learning.rollout_env import RolloutTrajectory, \
@@ -401,9 +400,6 @@ def fit_params_rollout(
                                           notes_out=lm_notes,
                                           flat_params_out=lm_flat)
     lm_seconds = time.monotonic() - lm_t0
-    if (config.log_hessian_identifiability and lm_jac is not None
-            and lm_jac.size > 0):
-        log_hessian_identifiability(lm_jac, names, noise_sigma, prior_sigma)
     # Box-flat verdicts from the LM bracket grid: for params without
     # grid-sweep coverage (rule params, or fits run with the grid
     # disabled), a measured flat-across-the-box SSE at the MAP is the
@@ -469,8 +465,8 @@ def fit_params_rollout(
     # The ablation pins moved parameters back to their anchors, which
     # only calibrated baselines warrant; a guess has no claim beyond the
     # prior the fit already folds in.
-    if (config.anchor_ablation and not config.anchors_are_guesses
-            and config.grid_flat_frac > 0 and trajectories):
+    if (not config.anchors_are_guesses and config.grid_flat_frac > 0
+            and trajectories):
         result = _anchor_backward_elimination(
             base_env,
             trajectories,

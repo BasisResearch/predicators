@@ -1,11 +1,9 @@
 """Shared Levenberg-Marquardt core and its optional pre-fit wrappers.
 
 ``solve_lm`` minimizes a residual vector under a ``ParamSpec`` box in
-the fit space; ``lm_prefit`` / ``lm_point_fit_result`` implement the
-CFG-gated LM point-fit flow shared by the three fit entry points in
-:mod:`fitting` and :mod:`physical_sysid`;
-``log_hessian_identifiability`` is the eigenanalysis diagnostic that
-reuses the LM Jacobian.
+the fit space; ``lm_prefit`` / ``lm_point_fit_result`` implement the LM
+point-fit flow shared by the three fit entry points in :mod:`fitting`
+and :mod:`physical_sysid`.
 """
 
 from __future__ import annotations
@@ -17,7 +15,6 @@ import numpy as np
 
 from predicators.code_sim_learning.fit_space import FitResult, ParamSpec, \
     fit_space_bounds, from_fit_space, scalar_from_fit_space, to_fit_space
-from predicators.settings import CFG
 
 logger = logging.getLogger(__name__)
 
@@ -26,51 +23,37 @@ def lm_prefit(
     lm_fit_fn: Callable[[], Tuple[np.ndarray, Optional[np.ndarray]]],
     sse_fn: Callable[[Dict[str, float]], float],
     names: List[str],
-    init_values: np.ndarray,
     noise_sigma: float,
-    prior_sigma: np.ndarray,
     label: str,
     warm_start_breakdown_fn: Optional[Callable[[Dict[str, float]],
                                                None]] = None,
     precomputed: Optional[Tuple[np.ndarray, Optional[np.ndarray]]] = None,
-) -> Tuple[np.ndarray, Optional[np.ndarray], Optional[np.ndarray]]:
-    """Optional one-shot LM fit shared by the three fit entry points (per-
-    transition, recurrent, and rollout).
+) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+    """One-shot LM fit shared by the three fit entry points (per- transition,
+    recurrent, and rollout).
 
-    Three independent uses, each behind its own CFG flag (the fit runs
-    once if any is set):
+    Two uses of the result:
 
-      * Hessian diagnostic — eigendecompose J^T J at the MAP
-        (``code_sim_learning_log_hessian_identifiability``).
-      * Point estimate — use theta_map as the fit's point estimate
-        instead of ``init_values`` (``code_sim_learning_warm_start_with_lm``).
-      * Laplace ensemble — info-seeking exploration reuses J at the MAP
+      * Point estimate - theta_map is the fit's point estimate, not
+        ``init_values``.
+      * Laplace ensemble - info-seeking exploration reuses J at the MAP
         for a calibrated posterior covariance, attached to the
-        ``FitResult`` (``agent_explorer_info_seeking``).
+        ``FitResult``.
 
-    Returns ``(walker_center, lm_theta, lm_jac)``: the point-estimate
-    center (the LM MAP when the point-estimate flag is set, else
-    ``init_values``), the LM MAP itself, and the Jacobian at the MAP
-    (the latter two ``None`` when LM didn't run or failed). ``lm_fit_fn``
-    and ``sse_fn`` carry the per-transition vs recurrent specifics; the
-    optional
+    Returns ``(lm_theta, lm_jac)``: the LM MAP and the Jacobian at the
+    MAP (``None`` when LM returned none). ``lm_fit_fn`` and ``sse_fn`` carry
+    the per-transition vs recurrent specifics; the optional
     ``warm_start_breakdown_fn`` lets the per-transition caller add its
     ``log_sse_breakdown`` to the warm-start log.
 
     ``precomputed`` short-circuits the LM run with an already-computed
     ``(theta_map, jac)`` from an identical earlier fit (same objective:
-    rules, specs, data). The Hessian diagnostic and warm-start SSE logs
-    are skipped too - the earlier fit already emitted them. LM residual
-    evals are full rollout passes at recurrent scale, so a caller that
-    just ran the fit must not pay for it twice.
+    rules, specs, data). The warm-start SSE logs are skipped too - the
+    earlier fit already emitted them. LM residual evals are full rollout
+    passes at recurrent scale, so a caller that just ran the fit must
+    not pay for it twice.
     """
-    walker_center = init_values
-    lm_theta: Optional[np.ndarray] = None
     lm_jac: Optional[np.ndarray] = None
-    if not (CFG.code_sim_learning_log_hessian_identifiability
-            or CFG.code_sim_learning_warm_start_with_lm
-            or CFG.agent_explorer_info_seeking):
-        return walker_center, lm_theta, lm_jac
     if precomputed is not None:
         theta_map, jac = precomputed
     else:
@@ -78,30 +61,24 @@ def lm_prefit(
     lm_theta = np.asarray(theta_map, dtype=float)
     if jac is not None and jac.size > 0:
         lm_jac = np.asarray(jac, dtype=float)
-        if (precomputed is None
-                and CFG.code_sim_learning_log_hessian_identifiability):
-            log_hessian_identifiability(jac, names, noise_sigma, prior_sigma)
-    if CFG.code_sim_learning_warm_start_with_lm:
-        walker_center = lm_theta
-        if precomputed is not None:
-            logger.info(
-                "Reusing the earlier %s LM MAP as the point estimate "
-                "(LM refit skipped).", label)
-        else:
-            logger.info("Using the %s LM MAP as the point estimate.", label)
-            lm_params = {n: float(lm_theta[i]) for i, n in enumerate(names)}
-            lm_sse = sse_fn(lm_params)
-            logger.info(
-                "After %s LM warm start - SSE: %.6f  log-likelihood: "
-                "%.2f", label, lm_sse, -0.5 * lm_sse / (noise_sigma**2))
-            if warm_start_breakdown_fn is not None:
-                warm_start_breakdown_fn(lm_params)
-    return walker_center, lm_theta, lm_jac
+    if precomputed is not None:
+        logger.info(
+            "Reusing the earlier %s LM MAP as the point estimate "
+            "(LM refit skipped).", label)
+    else:
+        logger.info("Using the %s LM MAP as the point estimate.", label)
+        lm_params = {n: float(lm_theta[i]) for i, n in enumerate(names)}
+        lm_sse = sse_fn(lm_params)
+        logger.info(
+            "After %s LM warm start - SSE: %.6f  log-likelihood: "
+            "%.2f", label, lm_sse, -0.5 * lm_sse / (noise_sigma**2))
+        if warm_start_breakdown_fn is not None:
+            warm_start_breakdown_fn(lm_params)
+    return lm_theta, lm_jac
 
 
 def lm_point_fit_result(
-    walker_center: np.ndarray,
-    lm_theta: Optional[np.ndarray],
+    lm_theta: np.ndarray,
     lm_jac: Optional[np.ndarray],
     names: List[str],
     noise_sigma: float,
@@ -112,23 +89,13 @@ def lm_point_fit_result(
 ) -> FitResult:
     """Single-point ``FitResult`` for the LM point fit.
 
-    Picks the point estimate: the LM MAP when one is available and
-    either the point-estimate flag or info-seeking asked for it (so the
-    Laplace covariance is anchored where the data places it, not at
-    init), else the initial parameter values. Carries the Laplace bundle
-    through.
+    The point estimate is the LM MAP of :func:`lm_prefit`, so the
+    Laplace covariance is anchored where the data places it. Carries the
+    Laplace bundle through.
     """
-    point = walker_center
-    if (not CFG.code_sim_learning_warm_start_with_lm
-            and CFG.agent_explorer_info_seeking and lm_theta is not None):
-        point = lm_theta
-        logger.info("Using %s LM MAP for the Laplace ensemble.", label)
-    elif CFG.code_sim_learning_warm_start_with_lm and lm_theta is not None:
-        logger.info("Using %s LM MAP parameters.", label)
-    else:
-        logger.info("Using initial parameter values.")
+    logger.info("Using %s LM MAP parameters.", label)
     return FitResult(names,
-                     point[None, :],
+                     lm_theta[None, :],
                      np.zeros(1),
                      jacobian=lm_jac,
                      noise_sigma=noise_sigma,
@@ -560,64 +527,3 @@ def solve_lm(
     if jac.size == 0:
         return x_ext, None
     return x_ext, jac
-
-
-def log_hessian_identifiability(
-    jacobian: np.ndarray,
-    param_names: List[str],
-    noise_sigma: float,
-    prior_sigma: np.ndarray,
-    top_k: int = 3,
-) -> None:
-    """Eigendecompose the Hessian at the MAP and log identifiability.
-
-    Under a Laplace approximation, the Hessian of the negative
-    log-posterior is the inverse posterior covariance. Its eigenvectors
-    are *combinations* of parameters (not individual params), and the
-    eigenvalues say how tightly the data constrains each combination:
-
-      * Large eigenvalue -> stiff direction: data pins this down.
-      * Small eigenvalue -> sloppy direction: data is silent here.
-
-    Sloppy directions point to parameter combinations no optimizer can
-    recover from the current data — typically structural rule-pair
-    degeneracy or under-excited input trajectories. The Gauss-Newton
-    approximation H ~= J^T J / sigma^2 + diag(1/prior_sigma^2) reuses
-    the LM Jacobian, so this analysis costs effectively nothing once
-    LM has run.
-    """
-    H_data = jacobian.T @ jacobian / (noise_sigma**2)
-    H_prior = np.diag(1.0 / prior_sigma**2)
-    H = H_data + H_prior
-
-    eigvals, eigvecs = np.linalg.eigh(H)  # ascending
-
-    cond = float(eigvals[-1] / max(eigvals[0], 1e-30))
-    logger.info("Hessian eigenanalysis (cond %.2e, %d params):", cond,
-                len(param_names))
-
-    def _format(vec: np.ndarray) -> str:
-        order = np.argsort(-np.abs(vec))
-        parts = []
-        for j in order[:4]:
-            if abs(vec[j]) < 0.05:
-                break
-            parts.append(f"{vec[j]:+.2f} {param_names[j]}")
-        return "  ".join(parts) if parts else "(uniform)"
-
-    n = len(eigvals)
-    k = min(top_k, n)
-    stiff_idx = list(range(n - 1, n - 1 - k, -1))
-    stiff_set = set(stiff_idx)
-    sloppy_idx = [i for i in range(k) if i not in stiff_set]
-
-    logger.info("  Stiff (well-constrained):")
-    for i in stiff_idx:
-        logger.info("    lambda = %10.3e :  %s", eigvals[i],
-                    _format(eigvecs[:, i]))
-
-    if sloppy_idx:
-        logger.info("  Sloppy (under-constrained):")
-        for i in sloppy_idx:
-            logger.info("    lambda = %10.3e :  %s", eigvals[i],
-                        _format(eigvecs[:, i]))

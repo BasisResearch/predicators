@@ -35,7 +35,6 @@ JOINT_BELIEF: Settings = {
     "code_sim_learning_rollout_min_posterior_width": 0.1,
     "code_sim_learning_rollout_consistency_factor": 0.0,
     "code_sim_learning_fit_evidence": True,
-    "code_sim_learning_carry_posterior": False,
 }
 
 # Decisions that wait for a rehearsal on the joint draws.

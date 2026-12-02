@@ -141,16 +141,12 @@ def _prep_rollouts(trajectories: list,
     for traj in trajectories:
         if traj.actions and len(traj.states) == len(traj.actions) + 1:
             rollouts.append((list(traj.states), list(traj.actions)))
-    if CFG.code_sim_learning_rollout_truncate_settled:
-        rollouts = [
-            truncate_settled_tail(r, residual_features) for r in rollouts
-        ]
-    if CFG.code_sim_learning_rollout_segment_on_rest:
-        segments: List[RolloutTrajectory] = []
-        for r in rollouts:
-            segments.extend(split_at_rest_points(r, residual_features))
-        if segments:
-            rollouts = segments
+    rollouts = [truncate_settled_tail(r, residual_features) for r in rollouts]
+    segments: List[RolloutTrajectory] = []
+    for r in rollouts:
+        segments.extend(split_at_rest_points(r, residual_features))
+    if segments:
+        rollouts = segments
     return rollouts
 
 

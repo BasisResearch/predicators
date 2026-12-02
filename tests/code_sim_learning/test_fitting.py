@@ -137,29 +137,9 @@ def test_fit_params_threads_laplace_bundle_when_info_seeking():
     assert result.prior_sigma is not None and result.prior_sigma.shape == (1, )
 
 
-def test_fit_params_no_bundle_when_lm_fully_disabled():
-    """With LM off (no warm-start, no Hessian, no info-seeking), no bundle."""
-    utils.reset_config({
-        "code_sim_learning_warm_start_with_lm": False,
-        "code_sim_learning_log_hessian_identifiability": False,
-        "agent_explorer_info_seeking": False,
-    })
-    simulator_fn, transitions, residual_features = _linear_transitions()
-    result = fit_params(
-        simulator_fn=simulator_fn,
-        transitions=transitions,
-        param_specs=[ParamSpec("k", 1.0, lo=0.0, hi=10.0)],
-        residual_features=residual_features,
-    )
-    # No LM ran: point estimate stays at init and no bundle is attached.
-    assert result.point_estimate["k"] == pytest.approx(1.0)
-    assert result.jacobian is None
-
-
 def test_fit_params_bundle_from_warm_start_lm():
     """The Laplace bundle is also populated by the default warm-start LM."""
     utils.reset_config({
-        "code_sim_learning_warm_start_with_lm": True,
         "agent_explorer_info_seeking": False,
     })
     simulator_fn, transitions, residual_features = _linear_transitions()
@@ -259,25 +239,6 @@ def test_fit_params_recurrent_threads_laplace_bundle():
     assert result.jacobian.shape == (2, 1)
     assert result.noise_sigma == pytest.approx(0.05)
     assert result.prior_sigma is not None and result.prior_sigma.shape == (1, )
-
-
-def test_fit_params_recurrent_no_bundle_when_lm_fully_disabled():
-    """With LM fully off, the recurrent fit stays at init, no bundle."""
-    utils.reset_config({
-        "code_sim_learning_warm_start_with_lm": False,
-        "code_sim_learning_log_hessian_identifiability": False,
-        "agent_explorer_info_seeking": False,
-    })
-    _, rules, trajs, latent_init, feats, _ = _mk_recurrent_problem()
-    result = fit_params_recurrent(
-        rules=rules,
-        trajectories=trajs,
-        param_specs=[ParamSpec("rate", 0.35, lo=0.01, hi=2.0)],
-        latent_init=latent_init,
-        residual_features=feats,
-    )
-    assert result.point_estimate["rate"] == pytest.approx(0.35)
-    assert result.jacobian is None
 
 
 def test_compute_residuals_matches_sse():

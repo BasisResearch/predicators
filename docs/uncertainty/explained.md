@@ -99,7 +99,9 @@ Implementation: [trajectory_prep.py](../../predicators/code_sim_learning/traject
 ## 4. Carrying an accepted parameter estimate
 
 **“Carry accepted parameter centers” describes this more accurately than “carry posterior.”**
-The flag is `code_sim_learning_carry_posterior`.
+The flag was `code_sim_learning_carry_posterior`.
+It was off in every arm since the principled belief (see [principled-belief.md](principled-belief.md)), and the code path was removed in December 2026.
+This section stays as a record of the design.
 Assuming “informative seed” means the previous estimate used in the next fit, there is no separate seed-quality test.
 The estimate is carried when the parameter's fitting verdict permits deployment:
 

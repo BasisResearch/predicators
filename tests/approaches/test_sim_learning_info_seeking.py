@@ -183,7 +183,6 @@ def test_select_ensemble_uses_laplace_when_only_jacobian():
     approach = _selector_approach(fit)
     utils.reset_config({
         "agent_explorer_info_seeking": True,
-        "agent_explorer_info_calibrated_ensemble": True,
         "agent_explorer_info_ensemble_size": 4,
     })
     members, method = approach._select_param_ensemble(4)
@@ -203,26 +202,6 @@ def test_select_ensemble_falls_back_to_uniform_without_calibration():
     approach = _selector_approach(fit)
     utils.reset_config({
         "agent_explorer_info_seeking": True,
-        "agent_explorer_info_calibrated_ensemble": True,
-        "agent_explorer_info_ensemble_size": 4,
-        "agent_explorer_info_perturb_frac": 0.2,
-    })
-    _, method = approach._select_param_ensemble(4)
-    assert method == "uniform-perturb"
-
-
-def test_select_ensemble_uniform_when_calibration_disabled():
-    """Select ensemble uniform when calibration disabled."""
-    from predicators.code_sim_learning.fit_space import FitResult
-
-    # Posterior samples exist, but the calibration flag is off -> uniform.
-    fit = FitResult(names=["a", "b"],
-                    samples=np.array([[1.1, 2.1], [0.9, 1.9]]),
-                    log_probs=np.zeros(2))
-    approach = _selector_approach(fit)
-    utils.reset_config({
-        "agent_explorer_info_seeking": True,
-        "agent_explorer_info_calibrated_ensemble": False,
         "agent_explorer_info_ensemble_size": 4,
         "agent_explorer_info_perturb_frac": 0.2,
     })
@@ -259,7 +238,6 @@ def test_lm_seed_skips_lm_refit(monkeypatch):
     import predicators.code_sim_learning.fitting as fitting_mod
     from predicators.code_sim_learning.fit_space import ParamSpec
     utils.reset_config({
-        "code_sim_learning_warm_start_with_lm": True,
         "agent_explorer_info_seeking": True,
     })
     calls = {"n": 0}

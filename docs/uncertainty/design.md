@@ -31,7 +31,7 @@ Noise then becomes a measured axis, a sigma sweep, and the model-based arm gets 
   This is the only place the code assumes a noise model, and it assumes one the env never produces.
 - Hidden state: `LatentTracker` (`predicators/code_sim_learning/latent_tracker.py`) runs the agent's rules forward on every real observation and never corrects on it.
   Its docstring names a Rao-Blackwellised particle filter over the parameter ensemble as the natural extension.
-- Ensembles: the info-seeking gate draws a calibrated Laplace ensemble to rank probes by disagreement (`agent_explorer_info_calibrated_ensemble`), and the program-world-model arm keeps belief particles at its capture gate (`agent_program_belief_particles`).
+- Ensembles: the info-seeking gate draws a calibrated Laplace ensemble to rank probes by disagreement, and the program-world-model arm keeps belief particles at its capture gate (`agent_program_belief_particles`).
   Both are used for one-off decisions and neither is updated by observations.
 - Model choice: one agent-authored simulator at a time, judged by its SSE against a noise floor.
   Nothing penalises a parameter the agent adds to absorb residual, which is harmless while observations are exact and stops being harmless once they carry noise.
@@ -305,6 +305,7 @@ Step 4 of section 7 landed on 2026-09-08 (branch `bridge-learning`), behind `cod
   The centre is what data-flat directions stay at, what the grid sweep's anchor-nearest choice and the anchor ablation revert to, and what an uninformative parameter falls back to, so a level's fit starts where the last one ended.
   The width is not carried: the fit pools every level's data, and a carried width would count the earlier levels twice.
   The carried values are checkpointed with the approach.
+  The carried posterior was off in every arm since the principled belief ([principled-belief.md](principled-belief.md)); the flag and its code path were removed in December 2026, and a fit's prior centres are now always the registry anchors.
 - Tests: `tests/code_sim_learning/test_noise_filter.py`.
 
 Step 5 of section 7 landed on 2026-09-08 (branch `bridge-learning`), behind `code_sim_learning_fit_evidence`, off by default.
