@@ -33,8 +33,6 @@ from predicators.agent_sdk.prompt_templates import render
 from predicators.agent_sdk.sandbox_setup import GeneratedReference, \
     ReferenceFiles
 from predicators.agent_sdk.tools.exploration import ProbeSurface
-from predicators.approaches.agent_continual_ablation_approach import \
-    AgentContinualNoFittingApproach
 from predicators.approaches.agent_continual_from_assets_approach import \
     AgentContinualFromAssetsApproach, _box
 from predicators.code_sim_learning.fit_space import ParamSpec
@@ -140,7 +138,7 @@ def reference_wording(name: str, source: Any) -> GeneratedReference:
 
 
 class AgentContinualFromAssetsNoFittingApproach(
-        AgentContinualFromAssetsApproach, AgentContinualNoFittingApproach):
+        AgentContinualFromAssetsApproach):
     """Agent-built models at their declared values, with no harness fit and
     none named."""
 
@@ -176,6 +174,8 @@ class AgentContinualFromAssetsNoFittingApproach(
                 "joint draws of the state belief and the declared ranges; "
                 "run it with continual_uncertainty_decisions and "
                 "belief_joint_draws > 0")
+        if not CFG.agent_sim_learn_declared_params_only:
+            raise ValueError("No-fitting arm requires declared_params_only")
         super().__init__(*args, **kwargs)
 
     @classmethod
@@ -201,6 +201,9 @@ class AgentContinualFromAssetsNoFittingApproach(
     def _no_model_section(self) -> str:
         return ("no_model_assets_loaded_declared"
                 if CFG.scene_manifest_loader else "no_model_assets_declared")
+
+    def _fit_available(self) -> bool:
+        return False
 
     def _declared_specs(self) -> List[ParamSpec]:
         """The parameters the loaded model declares, as it runs them."""
