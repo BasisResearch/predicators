@@ -84,7 +84,7 @@ The figure we expect to show is the cumulative steps versus levels won curve.
   It starts with no predicates: the goal is its natural-language description, and the predicates it invents as it learns are the only atoms it sees.
   There is no separate learning session: the same conversation that acts also writes `simulator.py` and `predicates.py`, fits them with `sim.fit`, and validates plans with `sim.run` / `sim.refine`, all in `run_python`.
   The `sim` probe reads the current files, so an edit is live on the next call; the prompt asks the agent to model early and often, reading the data before it acts and validating a plan in the model before spending real steps.
-- `agent_continual_model_free`: the model-free baseline, the same agent with the env and skill tools, the sandbox and the journal only: no belief model, no `sim`, no `run_python` and no learning session.
+- `agent_continual_direct`: the Direct agent (the model-free baseline), the same agent with the env and skill tools, the sandbox and the journal only: no belief model, no `sim`, no `run_python` and no learning session.
   It starts with no predicates too and invents none, so it never sees an atom; the observation is the object features and a render, and the goal is its description.
   Its own code in the sandbox reads the recorded data; what it cannot read off the data it learns from the environment at the price of steps.
 - Planned: a primitive-only agent and a fixed-schedule level player that reproduces the phased loop inside the protocol.
@@ -168,7 +168,7 @@ After the first five-environment results, four decisions landed the same evening
   A test level is one shot: `env_reset` is refused there without a charge, a `GAME_OVER` loses the level, and under the no-skipping rule the run ends with reason `level_lost`.
 - The prompt tells the agent to treat a reset as very expensive: the reset count is a headline result, and a reset is a last resort, never a retry button.
   The protocol still charges one step per reset; a higher price stays an option.
-- The model-free baseline exists: `agent_continual_model_free`, the same agent with the env and skill tools, the sandbox and the journal, and no belief model, `sim`, `run_python` or learning session.
+- The model-free baseline exists: `agent_continual_direct`, the same agent with the env and skill tools, the sandbox and the journal, and no belief model, `sim`, `run_python` or learning session.
   Both agent arms share one play loop.
 - Solve and learn are one conversation: the model-based arm's rounds carry the model workbench (`run_python` with `sim`, `sim.fit`, `sim.residuals`, `sim.run`, `sim.refine`), so the agent models and acts in the same context instead of a separate learning session; the two prompts are merged into one.
 - Both agent arms start with no predicates (the runs above gave the model-based arm `Holding`); the allowlist `agent_sim_learn_kept_predicates_names` can hand either arm env predicates, and `["none"]` spells the empty vocabulary explicitly.

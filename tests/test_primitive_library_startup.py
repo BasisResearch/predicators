@@ -75,7 +75,7 @@ def _flags_for(env_name: str) -> Dict[str, Any]:
 @pytest.mark.slow
 @pytest.mark.parametrize("env_name", sorted(_ENV_FLAGS))
 @pytest.mark.parametrize("approach",
-                         ["agent_continual_model_free", "agent_continual"])
+                         ["agent_continual_direct", "agent_continual"])
 def test_agent_arm_starts_under_the_primitive_library(tmp_path: Any,
                                                       env_name: str,
                                                       approach: str) -> None:

@@ -30,7 +30,7 @@ from predicators.agent_sdk.scene_simulator_prompts import scene_manifest_legend
 from predicators.agent_sdk.tools.continual_tools import CONTINUAL_TOOL_NAMES, \
     play_tool_names
 from predicators.approaches.agent_continual_approach import \
-    AgentContinualModelFreeApproach
+    AgentContinualDirectApproach
 from predicators.approaches.scene_package_mixin import SIMULATOR_SOURCE_PATHS
 from predicators.option_model import _OptionModelBase, _OracleOptionModel
 from predicators.settings import CFG
@@ -45,7 +45,7 @@ _SCENE_FILES = ("scene/", "assets/")
 _LEVEL_SCENES = "scene/levels/"
 
 
-class AgentContinualDirectBaseSimApproach(AgentContinualModelFreeApproach):
+class AgentContinualDirectBaseSimApproach(AgentContinualDirectApproach):
     """The direct agent with the supplied base simulator in ``run_python``."""
 
     _save_suffix = "AgentContinualDirectBaseSim"

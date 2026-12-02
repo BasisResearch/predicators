@@ -13,14 +13,12 @@ the approach class that holds their machinery:
   files, so an edit is live on the next call; after the session the arm
   reloads the files, deploys the fit and installs the invented
   predicates.
-* ``AgentContinualModelFreeApproach`` (``agent_continual_model_free``)
-  is the model-free baseline on ``AgentBaseApproach``: the same env
-  and skill tools, sandbox and journal, but no belief model, no ``sim``
-  and no ``run_python``. What it knows comes from the recorded data and
-  the real environment.
-* ``AgentContinualDirectApproach`` (``agent_continual_direct``) is that
-  same baseline under a name that says nothing of what the arm leaves
-  out: the agent can read its run folder's path.
+* ``AgentContinualDirectApproach`` (``agent_continual_direct``) is the
+  Direct agent on ``AgentBaseApproach``: the same env and skill tools,
+  sandbox and journal, but no belief model, no ``sim`` and no
+  ``run_python``. What it knows comes from the recorded data and the
+  real environment. Its name says nothing of what the arm leaves out:
+  the agent can read its run folder's path.
 
 Neither arm starts with a predicate: the observation is the object
 features and a render, the goal is its natural-language description,
@@ -1013,10 +1011,10 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
             save_dict.get("episodes_at_last_fit", 0))
 
 
-class AgentContinualModelFreeApproach(ContinualPlayMixin, ScenePackageMixin,
-                                      AgentBaseApproach):
-    """The model-free baseline of the continual protocol: the env and skill
-    tools, the sandbox and the journal, and nothing else.
+class AgentContinualDirectApproach(ContinualPlayMixin, ScenePackageMixin,
+                                   AgentBaseApproach):
+    """The Direct agent of the continual protocol: the env and skill tools, the
+    sandbox and the journal, and nothing else.
 
     No belief model, no ``sim``, no ``run_python`` and no learning
     session; the agent's own code in the sandbox reads the recorded
@@ -1031,11 +1029,11 @@ class AgentContinualModelFreeApproach(ContinualPlayMixin, ScenePackageMixin,
     has (``tests/approaches/test_baseline_arm_wording.py``).
     """
 
-    _save_suffix = "AgentContinualModelFree"
+    _save_suffix = "AgentContinualDirect"
 
     @classmethod
     def get_name(cls) -> str:
-        return "agent_continual_model_free"
+        return "agent_continual_direct"
 
     # -- The arm's declarations -------------------------------------------
 
@@ -1105,20 +1103,3 @@ class AgentContinualModelFreeApproach(ContinualPlayMixin, ScenePackageMixin,
     def _load_extra_save_state(self, save_dict: Dict[str, Any]) -> None:
         super()._load_extra_save_state(save_dict)
         self._load_continual_save_state(save_dict)
-
-
-class AgentContinualDirectApproach(AgentContinualModelFreeApproach):
-    """The Direct agent of the rebuttal cohort: ``AgentContinualModelFree``
-    under a neutral name.
-
-    The agent's working directory sits under a folder named after the
-    approach and the menu key, and the agent can read that path. The
-    parent's name says what the arm leaves out, so this class changes
-    the name and nothing else.
-    """
-
-    _save_suffix = "AgentContinualDirect"
-
-    @classmethod
-    def get_name(cls) -> str:
-        return "agent_continual_direct"

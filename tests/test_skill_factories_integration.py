@@ -1924,7 +1924,7 @@ def test_setup_options_follow_the_arm(boil_env):
         assert "PickJug" in names and not names & (primitive - {"Wait"})
         utils.update_config({"approach": "agent_continual"})
         assert {o.name for o in setup_options(env)} == primitive
-        utils.update_config({"approach": "agent_continual_model_free"})
+        utils.update_config({"approach": "agent_continual_direct"})
         assert {o.name for o in setup_options(env)} == primitive
     finally:
         utils.update_config({

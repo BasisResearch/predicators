@@ -1,4 +1,4 @@
-"""Tests for AgentContinualModelFreeApproach: the model-free baseline of the
+"""Tests for AgentContinualDirectApproach: the model-free baseline of the
 continual protocol, driven by a scripted agent over the real play tools on
 pybullet_boil (the agent approaches need a PyBullet env to construct)."""
 import asyncio
@@ -14,7 +14,7 @@ from predicators.agent_sdk.sandbox_setup import trajectories_path
 from predicators.agent_sdk.tools.continual_tools import CONTINUAL_TOOL_NAMES
 from predicators.approaches import BaseApproach, create_approach
 from predicators.approaches.agent_continual_approach import \
-    AgentContinualApproach, AgentContinualModelFreeApproach
+    AgentContinualApproach, AgentContinualDirectApproach
 from predicators.approaches.agent_sim_learning_approach import \
     resolve_kept_predicate_names
 from predicators.approaches.continual_play_mixin import ContinualPlayMixin
@@ -32,7 +32,7 @@ def _config(tmp_path: Any, **overrides: Any) -> None:
         "env":
         "pybullet_boil",
         "approach":
-        "agent_continual_model_free",
+        "agent_continual_direct",
         "seed":
         0,
         "num_train_tasks":
@@ -66,13 +66,20 @@ def _config(tmp_path: Any, **overrides: Any) -> None:
         # As the phased agent_model_free arm runs: no simulator at all.
         "agent_planner_use_simulator":
         False,
+        # These tests cover the class without the files the Direct arm's
+        # table adds or removes: no reward model tool, and the skill
+        # reference file. test_baseline_arm_wording.py covers the arm.
+        "continual_provide_reward_model":
+        False,
+        "continual_provide_skills_reference":
+        True,
         "experiment_id":
         "modelfree",
         **overrides,
     })
 
 
-def _make_approach(name: str = "agent_continual_model_free") -> Any:
+def _make_approach(name: str = "agent_continual_direct") -> Any:
     env = create_new_env("pybullet_boil", do_cache=False, use_gui=False)
     options = get_gt_options(env.get_name())
     approach = create_approach(name, env.predicates, options, env.types,
@@ -114,7 +121,7 @@ def test_model_free_arm_has_no_model_surface(tmp_path: Any) -> None:
     _config(tmp_path)
     env, approach = _make_approach()
     del env
-    assert approach.get_name() == "agent_continual_model_free"
+    assert approach.get_name() == "agent_continual_direct"
     assert approach._get_solve_tool_names() == MODEL_FREE_TOOLS  # pylint: disable=protected-access
     assert approach._option_model is None  # pylint: disable=protected-access
     assert approach._get_all_predicates() == set()  # pylint: disable=protected-access
@@ -131,7 +138,7 @@ def test_model_free_arm_has_no_model_surface(tmp_path: Any) -> None:
     # an approach of its own, so the registry never sees it.
     assert not issubclass(ContinualPlayMixin, BaseApproach)
     assert issubclass(AgentContinualApproach, ContinualPlayMixin)
-    assert issubclass(AgentContinualModelFreeApproach, ContinualPlayMixin)
+    assert issubclass(AgentContinualDirectApproach, ContinualPlayMixin)
     assert AgentContinualApproach.get_name() == "agent_continual"
 
 
@@ -206,7 +213,7 @@ def test_play_loop_with_a_scripted_model_free_agent(tmp_path: Any) -> None:
     assert "### Round 1" in attempts and "Learning session" not in attempts
     saved = [
         f for f in os.listdir(os.path.join(str(tmp_path), "saved"))
-        if f.endswith(".AgentContinualModelFree")
+        if f.endswith(".AgentContinualDirect")
     ]
     assert saved, "the approach checkpointed under its own suffix"
 
@@ -365,8 +372,7 @@ def test_both_arms_start_with_no_predicates(tmp_path: Any) -> None:
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("name",
-                         ["agent_continual", "agent_continual_model_free"])
+@pytest.mark.parametrize("name", ["agent_continual", "agent_continual_direct"])
 def test_play_round_under_the_primitive_library(tmp_path: Any,
                                                 name: str) -> None:
     """Both arms start and play a round under skill_library=primitive with raw
