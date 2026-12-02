@@ -9,6 +9,8 @@ import io
 import json
 import math
 import os
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -1050,11 +1052,15 @@ def test_a_fit_waits_for_a_track_the_pipeline_is_still_writing(tmp_path):
     def _fake_sleep(_seconds):
         """Third look, the pipeline has finished."""
         calls.append(1)
-        if len(calls) >= 3:
+        if len(calls) == 3:
             _one_frame_track(tmp_path, "late.json")
 
+    # A clock for this module alone. Replacing time.sleep itself would hand
+    # the fake to every thread of the process, and a thread another test
+    # left running would then rewrite the track while this test reads it.
+    clock = SimpleNamespace(monotonic=time.monotonic, sleep=_fake_sleep)
     monkeypatched = pytest.MonkeyPatch()
-    monkeypatched.setattr(observation_track.time, "sleep", _fake_sleep)
+    monkeypatched.setattr(observation_track, "time", clock)
     try:
         tracks = observation_track.load_tracks(manifest, wait_s=60.0)
     finally:
