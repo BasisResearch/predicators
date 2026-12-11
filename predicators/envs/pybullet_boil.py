@@ -164,6 +164,9 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
         # would let one env's _reset_state overwrite another env's
         # running heat (a state without the privileged block zeroed it).
         self._heat_levels: Dict[str, float] = {}
+        # Where the spill block is drawn: None = at the faucet outlet, else
+        # the xy of the jug that boiled over.
+        self._spill_xy: Optional[Tuple[float, float]] = None
 
         # Create humans - one for each possible jug
         self._humans: List[Object] = []
@@ -445,6 +448,7 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
             p.removeBody(self._spilled_water_id,
                          physicsClientId=self._physics_client_id)
             self._spilled_water_id = None
+        self._spill_xy = None
 
         # Initialize to take 10 steps for spill to occur
         # pylint: disable=protected-access
@@ -560,11 +564,19 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
             jug_obj, state)
 
     def _handle_heating_logic(self, state: State) -> None:
-        """If a jug with water is on a turned-on burner, increment jug 'heat'
-        up to 1.0."""
+        """Raise the heat of each jug that a lit burner heats, and lower the
+        heat of every other jug by ``CFG.boil_heat_decay``.
+
+        The heat stops at the boil point (1.0), or, when
+        ``CFG.boil_boil_over_heat`` is set, rises to that value, where
+        the jug boils over and spills.
+        """
         # Note: should also check jug is not held by the robot
         burners = state.get_objects(self._burner_type)
         jugs = state.get_objects(self._jug_type)
+        boil_over = CFG.boil_boil_over_heat
+        max_heat = 1.0 if boil_over is None else boil_over
+        heated = set()
         for i, burner_obj in enumerate(burners):
             burner_on = self._is_switch_on(self._burner_switches[i].id)
             burner_prev_on = burner_obj.prev_on > 0.5
@@ -593,8 +605,24 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
 
                     if state.get(jug_obj, "water_volume") > required_vol and\
                         not self._Holding_holds(state, [self._robot, jug_obj]):
-                        new_heat = min(1.0, old_heat + self.heating_speed)
+                        new_heat = min(max_heat, old_heat + self.heating_speed)
                         self._heat_levels[jug_obj.name] = new_heat
+                        heated.add(jug_obj.name)
+                        if boil_over is not None and new_heat >= boil_over:
+                            self._boil_over(jug_obj, state)
+        if CFG.boil_heat_decay > 0.0:
+            for jug_obj in jugs:
+                if jug_obj.name not in heated:
+                    self._heat_levels[jug_obj.name] = max(
+                        0.0,
+                        self._heat_of(jug_obj) - CFG.boil_heat_decay)
+
+    def _boil_over(self, jug_obj: Object, state: State) -> None:
+        """Spill at once, at the jug: a boil-over has no grace steps."""
+        if self._spill_xy is None:
+            self._spill_xy = (state.get(jug_obj, "x"), state.get(jug_obj, "y"))
+        old_spill = max(0.0, self._faucet._spilled_level)  # pylint: disable=protected-access
+        self._increment_spillage(old_spill, state)
 
     def _update_liquid_colors(self, state: State) -> None:
         """Simple linear interpolation from blue (0.0) to red (1.0) based on
@@ -607,9 +635,10 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
                 continue
             heat = self._heat_of(jug_obj)
             # Weighted interpolation from (0,0,1) => (1,0,0)
-            r = heat
+            # Heat can pass the boil point (1.0) when jugs can boil over.
+            r = min(1.0, heat)
             g = 0.0
-            b = 1.0 - heat
+            b = 1.0 - r
             alpha = 0.9
             update_object(water_id,
                           color=(r, g, b, alpha),
@@ -712,8 +741,12 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
 
         The side length is 'spilled_size'.
         """
-        # Center the spill where the faucet output is.
-        output_x, output_y = self._faucet_outlet_xy(state, self._faucet)
+        # Center the spill where the faucet output is, or at the jug that
+        # boiled over.
+        if self._spill_xy is not None:
+            output_x, output_y = self._spill_xy
+        else:
+            output_x, output_y = self._faucet_outlet_xy(state, self._faucet)
 
         half_len = spilled_size / 2.0
         # Keep it very thin in Z

@@ -179,3 +179,33 @@ ENVS:
       continual_obs_noise_scalar: 0.0
       continual_steps_per_level: 5000
       num_train_tasks: 1
+  # Boil with heat that has to be predicted: the boil settings, plus a jug
+  # that loses heat while nothing heats it and boils over (a spill) at
+  # heat 1.6. bubbling_level reads 1 from heat 1.0 up, so the heat above
+  # the boil point is hidden. On the two-jug test level the first jug has
+  # to leave the burner hot enough to still boil when the second one does,
+  # and below the boil-over heat.
+  boil_v2:
+    NAME: pybullet_boil
+    FLAGS:
+      max_initial_demos: 0
+      excluded_objects_in_state_str: switch
+      max_num_steps_option_rollout: 100
+      horizon: 500
+      boil_goal: simple
+      boil_require_jug_full_to_heatup: true
+      script_option_file_name: boil.txt
+      boil_water_fill_speed: 0.0015
+      pybullet_birrt_path_subsample_ratio: 2
+      boil_num_jugs_train: [1]
+      boil_num_jugs_test: [2]
+      boil_num_burner_train: [1]
+      boil_num_burner_test: [1]
+      boil_faucet_align_threshold: 0.05
+      boil_heat_decay: 0.002
+      boil_boil_over_heat: 1.6
+      continual_obs_noise_position: 0.0125
+      continual_obs_noise_orientation: 0.05
+      continual_obs_noise_scalar: 0.07
+      continual_steps_per_level: 5000
+      num_train_tasks: 1

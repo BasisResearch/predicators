@@ -1468,6 +1468,18 @@ class GlobalSettings:
     # jug visibly beside the spout still filled, and an agent that found
     # such a rim point in training carried it to the test and spilled.
     boil_faucet_align_threshold = 0.05
+    # Heat a jug loses per step while nothing heats it (off the burner,
+    # burner off, held, or below the fill line). 0 keeps the heat for good,
+    # so jugs can be boiled one after the other with no timing. Above 0, a
+    # boiled jug that waits for a second one falls off the boil unless it
+    # was heated past the boil point first.
+    boil_heat_decay = 0.0
+    # Hidden heat at which a jug boils over and spills, which loses the
+    # level. None stops the heat at the boil point (1.0), so a jug can sit
+    # on a lit burner for ever. With a value above 1.0 the heat keeps
+    # rising past the boil point, where bubbling_level shows nothing new
+    # (it is already 1), so the time to boil over has to be predicted.
+    boil_boil_over_heat: Optional[float] = None
     # For the mobile_fetch robot: park the base (x-aligned to each reach
     # target, a stand-off in front in y) before reaching, so the arm reaches
     # straight forward at a comfortable distance instead of sideways over the
