@@ -137,3 +137,45 @@ ENVS:
       continual_obs_noise_scalar: 0.0
       continual_steps_per_level: 5000
       num_train_tasks: 1
+  # Domino at low friction: the same turn geometry as
+  # domino_high_friction_turn, with dominoes that slide. A straight chain
+  # then topples only at gaps of 11 to 13 cm (4 to 16 cm at friction 0.5),
+  # so a spare blue at a closer gap breaks the chain, and the turn needs 3
+  # blues where friction 0.5 needs 2. No planning friction is set: the
+  # generator's differentiation filters are off and the training span
+  # sits in the window where 2 blues cross it (1 and 3 do not).
+  domino_turn_v2:
+    NAME: pybullet_domino
+    FLAGS:
+      max_initial_demos: 0
+      excluded_objects_in_state_str: loc,rot,angle,direction
+      horizon: 500
+      domino_initialize_at_finished_state: false
+      domino_use_domino_blocks_as_target: true
+      domino_use_continuous_place: true
+      process_planning_heuristic_weight: 2.0
+      domino_has_glued_dominos: false
+      keep_failed_demos: true
+      predicate_invent_invent_derived_predicates: true
+      pybullet_birrt_extend_num_interp: 20
+      pybullet_birrt_path_subsample_ratio: 2
+      domino_min_block_tasks: true
+      # The real cascade verdict reads the engine's contacts, for every
+      # arm: a push that only a fingertip on the green makes stands
+      # without the counterfactual replay.
+      domino_contact_verdict: true
+      domino_true_friction: 0.1
+      domino_min_block_span_lo: 0.35
+      domino_min_block_span_hi: 0.37
+      domino_min_block_turn_entry_lo: 0.21
+      domino_min_block_turn_entry_hi: 0.24
+      domino_min_block_turn_exit_lo: 0.17
+      domino_min_block_turn_exit_hi: 0.2
+      domino_min_block_num_blues: 4
+      domino_block_cost: 0.1
+      domino_test_turn_ratio: 1.0
+      continual_obs_noise_position: 0.01
+      continual_obs_noise_orientation: 0.04
+      continual_obs_noise_scalar: 0.0
+      continual_steps_per_level: 5000
+      num_train_tasks: 1
