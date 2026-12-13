@@ -7,7 +7,7 @@ Examples are illustrative; use the current environment's types and features.
 ## Model API reference
 
 Write dynamics in `./simulator.py` and optional monitoring predicates in `./predicates.py`.
-Use observed evidence to distinguish parameter errors from missing mechanisms; do not encode an unexplained task answer.
+Do not encode an unexplained task answer.
 The example names below are placeholders for this environment's types and features.
 
 <!-- section: paramspec -->
@@ -17,34 +17,33 @@ The example names below are placeholders for this environment's types and featur
 ParamSpec(name, init_value, lo=None, hi=None, scale="linear", discrete=False)
 ```
 
-Declare learnable constants in `AGENT_PARAM_SPECS` with finite, plausible bounds.
-Use `scale="log"` for positive multiplicative scales, with a strictly positive lower bound; use `discrete=True` for integer choices or counts.
-A parameter needs an effect on scored recorded features to be identifiable.
+Give every parameter finite, plausible bounds.
+Use `scale="log"` for positive multiplicative scales, with a strictly positive lower bound, and `discrete=True` for integer choices or counts.
+A parameter is identifiable only if it changes scored recorded features.
 Values used only by predicates stay at their initial values unless set explicitly.
 
 <!-- section: observation_noise -->
 ## Observation noise and the fit
 
-Do not smooth or filter the data before `sim.fit`; retain the raw recorded features.
-The fit accounts for the declared observation channel and model noise floor.
-Inspect residuals relative to that noise model and the report's units.
-A rejected fit alone does not identify whether the cause is model structure, parameter values, starting-state uncertainty, or a fitting limitation.
-A rollout starts from an uncertain observation or belief estimate; use recorded transitions to constrain effects too small to identify from one frame.
+Do not smooth or filter the data before `sim.fit`: the fit accounts for the declared observation noise and a model noise floor.
+Read residuals relative to that noise and in the report's units.
+A rejected fit alone does not say whether the cause is model structure, parameter values, starting-state uncertainty or a fitting limit.
+Use recorded transitions to constrain effects too small to see in one frame.
 
 <!-- section: observation_noise_declared -->
 ## Observation noise and the declared values
 
-Retain the raw recorded features; the declared observation channel and model noise floor set the scale on which residuals are judged.
-Inspect residuals relative to that noise model and the report's units.
-A mismatch alone does not identify whether the cause is model structure, declared values, starting-state uncertainty, or a limitation of an estimator you wrote.
-A rollout starts from an uncertain observation or belief estimate; use recorded transitions to constrain effects too small to identify from one frame.
+Keep the raw recorded features: the declared observation noise and a model noise floor set the scale on which residuals are judged.
+Read residuals relative to that noise and in the report's units.
+A mismatch alone does not say whether the cause is model structure, declared values, starting-state uncertainty or a limit of an estimator you wrote.
+Use recorded transitions to constrain effects too small to see in one frame.
 
 <!-- section: predicates -->
 ## `predicates.py`
 
 Export `LEARNED_PREDICATES`, a list of `Predicate` objects.
 The loader supplies `Predicate`, `np`, `<typename>_type` for each environment type, and `params`, a live view of model parameter values.
-Classifiers receive a state and their bound objects and return a boolean.
+A classifier receives a state and its bound objects and returns a boolean.
 
 ```python
 LEARNED_PREDICATES = [
@@ -55,14 +54,14 @@ LEARNED_PREDICATES = [
 ```
 
 Define predicates for outcomes you rely on: they support skill expectations, divergence checks, and `Wait` targets.
-Share a physical threshold with its mechanism and keep completion thresholds reachable within the model's output range.
-Call `sim.predicates()` after edits to load the definitions and inspect whether each grounding ever holds, changes, or latches in the recordings.
-Supplied environment predicates and invented predicates remain distinct even if they have the same name.
+Share a physical threshold with its mechanism, and keep completion thresholds within the model's output range.
+Call `sim.predicates()` after edits to load them and to see whether each grounding ever holds, changes or latches in the recordings.
+Supplied and invented predicates stay distinct even with the same name.
 
 <!-- section: predicates_latent -->
 A classifier can accept a keyword argument named exactly `latent` to read inferred model memory, for example `lambda state, objs, latent=None: (latent or {}).get(objs[0].name, {}).get("charge", 0.0) >= params["done"]`.
-`sim.predicates()` reconstructs that memory over recordings before scoring such classifiers.
-Treat their output as model-dependent; prefer an observable classifier when its readings already carry the needed signal.
+`sim.predicates()` reconstructs that memory over the recordings first.
+Such a classifier is model-dependent; prefer an observable one when its readings carry the signal.
 
 <!-- section: no_harness_fitting -->
 ### No harness parameter fitting

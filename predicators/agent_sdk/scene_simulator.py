@@ -590,7 +590,7 @@ def scene_simulator_description() -> str:
         "its volume at 1000 kg/m^3, and the other material values are the "
         "engine's defaults where no file sets one. The simulator reads each "
         "body's pose, colour and held flag from the engine; every other "
-        "feature (a switch reading, a level, a flag) keeps the value of the "
+        "feature (a reading, a counter, a flag) keeps the value of the "
         "state a rollout starts from. "
         "`sim.reset(task_idx=None, mods=None, current=False)` sets the "
         "current state: a level's initial observation by default (`task_idx` "
