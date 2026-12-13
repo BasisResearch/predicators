@@ -2,11 +2,13 @@
 
 For every approach in a launcher config on one environment, this builds
 the real approach, plays two scripted conversation rounds against the
-real environment (one zero action, then give up), and writes what the
+real environment (one zero action, or one observation read for an arm
+without raw control, then give up), and writes what the
 agent would have been sent: the full system prompt with the sandbox
 suffix, the sandbox CLAUDE.md, the reference files, the tool list with
-descriptions, the first-round query and the continuation query. Nothing
-is sent to a model.
+descriptions, the first-round query and the continuation query. Each arm
+gets one folder with one file per prompt part. Nothing is sent to a
+model.
 
     python -m scripts.dump_continual_arm_prompts \
         --config empiric/benchmark.yaml \
@@ -35,6 +37,7 @@ from predicators.envs import create_new_env
 from predicators.ground_truth_models import get_gt_options
 from predicators.run.continual import ContinualRun
 from predicators.run.level_players import create_level_player
+from predicators.settings import CFG
 from predicators.structs import Dataset
 from scripts.cluster_utils import RunConfig, generate_run_configs
 
@@ -73,6 +76,11 @@ def _scripted_result() -> List[Dict[str, Any]]:
     }]
 
 
+def _has_tool(agent: Any, name: str) -> bool:
+    tools = agent._tool_context.extra_mcp_tools  # pylint: disable=protected-access
+    return any(t.name == name for t in tools)
+
+
 def _call(agent: Any, name: str, **args: Any) -> str:
     tools = agent._tool_context.extra_mcp_tools  # pylint: disable=protected-access
     tool = next(t for t in tools if t.name == name)
@@ -81,7 +89,7 @@ def _call(agent: Any, name: str, **args: Any) -> str:
 
 
 def dump_arm(cfg: RunConfig, seed: int, work_dir: str, out_dir: str) -> str:
-    """Play two scripted rounds for one arm and write its review copy."""
+    """Play two scripted rounds for one arm and write its review folder."""
     flags = {k: v for k, v in cfg.flags.items() if k != "log"}
     utils.reset_config({
         **flags,
@@ -111,6 +119,7 @@ def dump_arm(cfg: RunConfig, seed: int, work_dir: str, out_dir: str) -> str:
                                  [t.task for t in env.get_train_tasks()])
     queries: List[str] = []
     round_tools: List[List[Any]] = []
+    first_calls: List[str] = []
 
     def query(message: str, *_args: Any,
               **_kwargs: Any) -> List[Dict[str, Any]]:
@@ -118,14 +127,37 @@ def dump_arm(cfg: RunConfig, seed: int, work_dir: str, out_dir: str) -> str:
         ctx = agent._tool_context  # pylint: disable=protected-access
         round_tools.append(list(ctx.extra_mcp_tools))
         if len(queries) == 1:
-            _call(agent, "env_step", action=[0.0] * env.action_space.shape[0])
+            # An arm without raw control has no env_step, so its first
+            # round reads the observation and acts on nothing.
+            if _has_tool(agent, "env_step"):
+                first_calls.append("one zero action")
+                _call(agent,
+                      "env_step",
+                      action=[0.0] * env.action_space.shape[0])
+            else:
+                first_calls.append("one observation read")
+                _call(agent, "env_observe")
         else:
+            # The two recorded rounds are over once the second query is
+            # in. A training level refuses a give-up under
+            # continual_refuse_training_give_up, and an arm that deploys
+            # a supplied model every round never trips the idle guard,
+            # so later rounds lift the refusal to end the run.
+            if len(queries) > 2:
+                utils.update_config(
+                    {"continual_refuse_training_give_up": False})
             _call(agent, "give_up", note="prompt review")
         return _scripted_result()
 
+    refuse_give_up = CFG.continual_refuse_training_give_up
     agent._query_agent_sync = query  # pylint: disable=protected-access
     agent.prepare_for_continual(Dataset([]))
-    ContinualRun(env, agent, create_level_player(env, agent)).run()
+    try:
+        ContinualRun(env, agent, create_level_player(env, agent)).run()
+    finally:
+        # The prompt and the tool list below read the run's own setting.
+        utils.update_config(
+            {"continual_refuse_training_give_up": refuse_give_up})
     # The run is over, so no level's recording can keep the manifest the
     # reference files below rebuild.
     agent._play_session = None  # pylint: disable=protected-access
@@ -144,50 +176,50 @@ def dump_arm(cfg: RunConfig, seed: int, work_dir: str, out_dir: str) -> str:
         if t.name not in {s.name
                           for s in static_tools}
     ]
-    parts = [
+    sections = [
+        ("1_system_prompt.md", "System prompt", system_prompt.strip()),
+        ("2_sandbox_claude_md.md", "Sandbox CLAUDE.md", claude_md.strip()),
+        ("3_reference_files.md", "Reference files",
+         "\n".join(f"- `reference/{dst}` {_reference_source(src)}"
+                   for dst, src in sorted(references.items())) or "(none)"),
+        ("4_tools.md", "Tools", "\n".join([
+            "Static protocol tools:",
+            "",
+            _tool_rows(static_tools),
+            "",
+            "Tools attached per round:",
+            "",
+            _tool_rows(dynamic) if dynamic else "(none)",
+        ])),
+        ("5_round_1_query.md", "Round 1 query (first round of the run)",
+         queries[0].strip()),
+        ("6_round_2_query.md",
+         f"Round 2 query (continuation after {first_calls[0]})",
+         queries[1].strip() if len(queries) > 1 else "(no second round)"),
+    ]
+    arm_dir = os.path.join(out_dir, cfg.approach)
+    os.makedirs(arm_dir, exist_ok=True)
+    for name, title, body in sections:
+        with open(os.path.join(arm_dir, name), "w", encoding="utf-8") as f:
+            f.write(f"# {title}\n\n{body}\n")
+    index = [
         f"**`{cfg.approach}` on `{cfg.env}`**",
         "",
         f"Rendered from the launcher config with round key "
         f"`{cfg.experiment_id}`, seed {seed}, by "
         "`scripts/dump_continual_arm_prompts.py`. Two scripted rounds: "
-        "one zero action, then give up. Nothing was sent to a model.",
+        f"{first_calls[0]}, then give up. Nothing was sent to a model.",
         "",
-        "# System prompt",
+        "The files follow the order in which the harness assembles the "
+        "text:",
         "",
-        system_prompt.strip(),
-        "",
-        "# Sandbox CLAUDE.md",
-        "",
-        claude_md.strip(),
-        "",
-        "# Reference files",
-        "",
-        "\n".join(f"- `reference/{dst}` {_reference_source(src)}"
-                  for dst, src in sorted(references.items())) or "(none)",
-        "",
-        "# Tools",
-        "",
-        "Static protocol tools:",
-        "",
-        _tool_rows(static_tools),
-        "",
-        "Tools attached per round:",
-        "",
-        _tool_rows(dynamic) if dynamic else "(none)",
-        "",
-        "# Round 1 query (first round of the run)",
-        "",
-        queries[0].strip(),
-        "",
-        "# Round 2 query (continuation after one zero action)",
-        "",
-        queries[1].strip() if len(queries) > 1 else "(no second round)",
+        *(f"{i}. [{title}]({name})"
+          for i, (name, title, _) in enumerate(sections, start=1)),
         "",
     ]
-    path = os.path.join(out_dir, f"{cfg.approach}.md")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(parts))
-    return path
+    with open(os.path.join(arm_dir, "README.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(index))
+    return arm_dir
 
 
 def main() -> None:

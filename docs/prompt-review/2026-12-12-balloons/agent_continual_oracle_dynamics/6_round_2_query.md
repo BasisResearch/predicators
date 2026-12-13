@@ -1,0 +1,44 @@
+# Round 2 query (continuation after one zero action)
+
+Round 2 of the run: you stopped, and level 1 is not settled, so it continues from the observation below. The level, the skills and the journal are as before.
+
+## Ledger
+
+[ledger] level 1/3; steps 0 this level, 0 this run, 15000 remaining; resets 0 this level, 0 this run; active 0.00/48 h
+
+[context] size not reported yet; 0 turns this run; compacted 0x
+
+## Current observation
+
+[episode] NOT_FINISHED
+[level] 1/3 (train task 0); goal atoms: (not expressible in your predicates; the goal description is the goal)
+[goal] Open clips to free balloons so that the oak box floats up and hangs still with its centre inside the green band (0.51 to 0.56 m). Each balloon is held by the clip in front of it: gold (balloon0, clip0), red (balloon1, clip1), green (balloon2, clip2). A balloon that reaches the ceiling bursts and the level is lost; a freed balloon cannot be clipped back. Success requires remaining inside the band at speed below 0.01 m/s for 25 consecutive environment steps.
+[noise] position sigma 0.01 m, orientation sigma 0.02 rad on object features (robot exact; one draw per step)
+[atoms] (none)
+[objects]
+  {'balloon0:balloon': {'x': 0.7113, 'y': 1.4187, 'z': 0.4364, 'color': 3.0000, 'clip': 0.0000, 'tied': 0.0000, 'popped': 0.0000},
+   'balloon1:balloon': {'x': 0.8710, 'y': 1.4146, 'z': 0.4336, 'color': 0.0000, 'clip': 1.0000, 'tied': 0.0000, 'popped': 0.0000},
+   'balloon2:balloon': {'x': 1.0430, 'y': 1.4295, 'z': 0.4230, 'color': 2.0000, 'clip': 2.0000, 'tied': 0.0000, 'popped': 0.0000},
+   'band:band': {'x': 0.4073, 'y': 1.4138, 'lo': 0.5079, 'hi': 0.5579},
+   'box:box': {'x': 0.4204, 'y': 1.3967, 'z': 0.4328, 'color': 1.0000, 'speed': 0.0000},
+   'clip0:clip': {'x': 0.6975, 'y': 1.2327, 'z': 0.3946, 'rot': -0.0063, 'is_on': 0.0000},
+   'clip1:clip': {'x': 0.8741, 'y': 1.2504, 'z': 0.3987, 'rot': 0.0273, 'is_on': 0.0000},
+   'clip2:clip': {'x': 1.0233, 'y': 1.2435, 'z': 0.4090, 'rot': 0.0019, 'is_on': 0.0000},
+   'robot:robot': {'x': 0.7498, 'y': 1.1004, 'z': 0.8500, 'fingers': 0.0400, 'roll': 0.0000, 'tilt': 1.5708, 'wrist': -1.5709}}
+[belief] each object smoothed over the frames it rested through (value+-spread):
+  balloon0: x 0.7113+-0.0100, y 1.4187+-0.0100, z 0.4364+-0.0100 (1 frame)
+  balloon1: x 0.8710+-0.0100, y 1.4146+-0.0100, z 0.4336+-0.0100 (1 frame)
+  balloon2: x 1.0430+-0.0100, y 1.4295+-0.0100, z 0.4230+-0.0100 (1 frame)
+  band: x 0.4073+-0.0100, y 1.4138+-0.0100 (1 frame)
+  box: x 0.4204+-0.0100, y 1.3967+-0.0100, z 0.4328+-0.0100 (1 frame)
+  clip0: x 0.6975+-0.0100, y 1.2327+-0.0100, z 0.3946+-0.0100, rot -0.0063+-0.0200 (1 frame)
+  clip1: x 0.8741+-0.0100, y 1.2504+-0.0100, z 0.3987+-0.0100, rot 0.0273+-0.0200 (1 frame)
+  clip2: x 1.0233+-0.0100, y 1.2435+-0.0100, z 0.4090+-0.0100, rot 0.0019+-0.0200 (1 frame)
+
+## Model and data
+
+Model: the supplied simulator, fixed for the run and not exposed as source; `predicates.py` none. Calibration: fixed oracle mechanisms and parameters; no oracle controller. Recorded episodes so far: 0 (0 steps).
+
+## Next action
+
+Choose the next action from this state and carry it out with the tools, following the decision workflow.
