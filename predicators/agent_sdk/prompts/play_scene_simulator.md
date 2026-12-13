@@ -16,7 +16,7 @@ You receive the scene's geometry and assets, the robot's skills, and a simulator
 It holds the robot, its skills with their real controllers, and the scene's bodies as loaded from the scene manifest and the asset files.
 A body loaded from a URDF file has the file's masses, a moving body built from shapes has the mass of its volume at 1000 kg/m^3, and the other material values are the engine's defaults where no file sets one.
 An observed body with a static base stands at the pose the level's scene has it at, whatever noise one observation of it carries.
-The simulator reads each body's pose, colour and held flag from the engine; every other reading (a switch state, a level, a flag) keeps the value of the state that a rollout starts from.
+The simulator reads each body's pose, colour and held flag from the engine; every other reading (a reading, a counter, a flag) keeps the value of the state that a rollout starts from.
 So a rollout predicts reach, grasps, contacts and how the bodies move, and it carries every other reading through unchanged.
 A rollout is this simulator's prediction and costs no environment steps.
 

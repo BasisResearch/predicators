@@ -85,39 +85,37 @@ Recorded features carry the same noise.
 <!-- section: workflow -->
 ## Decision workflow
 
-1. Read the goal, current observation, budget, model status, and prior evidence.
+1. Read the goal, observation, budget, model status and prior evidence.
    State the next useful outcome and what uncertainty could change your choice.
-2. Use existing recordings and sandbox computation first.
-   Update and validate the model when new evidence challenges a mechanism you intend to rely on.
+2. Use recordings and sandbox computation first.
+   Update and validate the model when new evidence challenges a mechanism you rely on.
    __MODEL_READY__
    With no informative data yet, choose a small real experiment with a predicted, observable outcome.
 3. Rehearse candidate actions in `sim` before spending real steps, __REHEARSAL_CLAUSE__.
    __SIM_FIRST_ROUND__
    A skill that fails in `sim` reports the controller's diagnostic; the real environment withholds it.
-   Rehearse uncertain parameters and poses where supported.
    __FINAL_REHEARSAL__
-4. Act with explicit expected outcomes when your predicate vocabulary supports them.
-   Inspect the result and divergences, then update your explanation and next action from that evidence.
+4. Act with explicit expected outcomes when your predicates support them, then inspect the result and divergences.
 
-A simulated success or failure is conditional on the candidate model; neither proves what the real environment will do.
-Prefer plans with margin across models consistent with the data.
-Rehearsal cannot replace model validation, and an imperfect model must not prevent initial evidence collection.
+A simulated outcome is conditional on the model; it proves nothing about the real environment.
+Prefer plans with margin across the models the data allow.
+Rehearsal does not replace model validation, and an imperfect model must not prevent initial evidence collection.
 
 __ADAPTIVE_INFO_SEEKING__
 
 <!-- section: model_ready_fitted -->
-Before acting on a test level, have a fitted `simulator.py` that explains the training recordings; the test level is where the model earns its keep.
+Before acting on a test level, have a fitted `simulator.py` that explains the training recordings.
 
 <!-- section: model_ready_declared -->
-Before acting on a test level, have a `simulator.py` whose declared values explain the training recordings; the test level is where the model earns its keep.
+Before acting on a test level, have a `simulator.py` whose declared values explain the training recordings.
 
 <!-- section: workflow_point_estimate -->
 ## Decision workflow
 
-1. Read the goal, current observation, budget, model status, and prior evidence.
+1. Read the goal, observation, budget, model status and prior evidence.
    State the next useful outcome.
-2. Use existing recordings and sandbox computation first.
-   Update and validate the model when new evidence challenges a mechanism you intend to rely on.
+2. Use recordings and sandbox computation first.
+   Update and validate the model when new evidence challenges a mechanism you rely on.
    __MODEL_READY__
    With no informative data yet, choose a small real experiment with a predicted, observable outcome.
 3. Rehearse candidate actions in `sim` before spending real steps, __REHEARSAL_CLAUSE__.
@@ -125,12 +123,11 @@ Before acting on a test level, have a `simulator.py` whose declared values expla
    A skill that fails in `sim` reports the controller's diagnostic; the real environment withholds it.
    __REHEARSE_LINE__
    Before an action that can finish or lose the level, replay the whole plan from the initial state, including the executed prefix: once with `trials>=2, solved=True`, and once with `contacts=True`.
-   Read the evaluator's `note`, inspect unexpected contacts, and revise plans that violate the task or rely on unintended interactions.
-4. Act with explicit expected outcomes when your predicate vocabulary supports them.
-   Inspect the result and divergences, then update your explanation and next action from that evidence.
+   Read the evaluator's `note`, and revise plans that violate the task or rely on unintended contacts.
+4. Act with explicit expected outcomes when your predicates support them, then inspect the result and divergences.
 
-A simulated success or failure is conditional on the candidate model; neither proves what the real environment will do.
-Rehearsal cannot replace model validation, and an imperfect model must not prevent initial evidence collection.
+A simulated outcome is conditional on the model; it proves nothing about the real environment.
+Rehearsal does not replace model validation, and an imperfect model must not prevent initial evidence collection.
 
 <!-- section: sim_first_round_twin -->
 `sim` runs the real skill controllers on the visible physics from the first round, so whether a grasp pose is reachable, a path is collision-free or a lift holds is checkable before any fitting; fitting is for the hidden mechanisms.
@@ -139,7 +136,7 @@ Rehearsal cannot replace model validation, and an imperfect model must not preve
 `sim` has no world until your `simulator.py` loads; build the scene first, then rehearse in it: whether a grasp pose is reachable, a path is collision-free or a lift holds is only as reliable as the geometry and contacts you constructed.
 
 <!-- section: sim_first_round_scene_loaded -->
-`sim` has no world until your `simulator.py` loads; write it first, then rehearse in it: the harness loads the scene's geometry, and whether a contact holds or a body moves as predicted is only as reliable as the masses, materials and mechanisms you gave the model.
+`sim` has no world until your `simulator.py` loads. The harness loads the scene's geometry; a rehearsal is only as reliable as the masses, materials and mechanisms you gave the model.
 
 <!-- section: rehearse_fitted -->
 Rehearse at the current state estimate and the fitted parameter values.
@@ -188,34 +185,34 @@ A plan that succeeds throughout that range needs no additional probing just to n
 
 On a test level, `skills_invoke` and `skills_execute_plan` refuse, charging nothing, until `./simulator.py` loads and declares `RESIDUAL_FEATURES`.
 Fitting and validating it before you rely on it is still your decision.
-The refusal says which condition is unmet.
-Train levels are not gated: collect evidence there first.
-Loading a model does not itself enable automatic rehearsal; use `sim` to check plans before execution.
+The refusal names the unmet condition.
+Training levels are not gated.
+Loading a model rehearses nothing: check plans in `sim` before you run them.
 
 <!-- section: model_gate_scene -->
 ### Test levels require a loaded model
 
 On a test level, `skills_invoke` and `skills_execute_plan` refuse, charging nothing, until `./simulator.py` loads and declares `RESIDUAL_FEATURES`.
-The refusal says which condition is unmet.
-Train levels are not gated: collect evidence there first.
-Loading a model does not itself enable automatic rehearsal; use `sim` to check plans before execution.
+The refusal names the unmet condition.
+Training levels are not gated.
+Loading a model rehearses nothing: check plans in `sim` before you run them.
 
 <!-- section: model_gate_fit -->
 ### Test levels require a fitted model
 
 On a test level, `skills_invoke` and `skills_execute_plan` refuse, charging nothing, until `./simulator.py` loads, declares `RESIDUAL_FEATURES` and, when it declares parameters, has been fitted with `sim.fit()` in its current form.
-Every edit of the file needs a new fit before the next skill on a test level, so finish editing first.
-The refusal says which condition is unmet.
-Train levels are not gated: collect evidence there first.
-Loading a model does not itself enable automatic rehearsal; use `sim` to check plans before execution.
+Every edit needs a new fit, so finish editing first.
+The refusal names the unmet condition.
+Training levels are not gated.
+Loading a model rehearses nothing: check plans in `sim` before you run them.
 
 <!-- section: rehearsal_gate -->
 ### Test-level steps wait for a joint rehearsal
 
 On a test level, `skills_invoke` and `skills_execute_plan` refuse, charging nothing, until `sim.run(plan)` has rehearsed, on the joint draws of the belief from the current observation, a plan whose first lines are the request.
-Rehearse the whole remaining plan from `sim.reset(current=True)`: its first line is then the next request, and its P-hat says how the plan fares across the parameters and states the data still allow.
-Each real step changes the observation, so rehearse the rest of the plan again before the next step.
-A request of `Wait` lines alone needs no rehearsal, and the `Wait` lines that end a request need not match the rehearsed plan's; runs at the point estimate (`draws=0`) and runs from staged states do not count.
+Rehearse the whole remaining plan from `sim.reset(current=True)`, and rehearse the rest again after each real step, because each step changes the observation.
+A request of `Wait` lines alone needs no rehearsal, and the `Wait` lines that end a request need not match the rehearsed plan's.
+Runs with `draws=0` and runs from staged states do not count.
 
 <!-- section: rehearsal_win_first -->
 On a test level, act on the plan whose rehearsal from the current observation has the highest P-hat, and use cost only to break ties.
@@ -226,78 +223,72 @@ Those `Wait` lines must cover the request's own, so rehearse a request with at l
 Rehearse another step whose draws avoid it, or, if your model is wrong there, repair it and rehearse again.
 
 <!-- section: rehearsal_safe_plan -->
-A rehearsed request is refused too, charging nothing, when any draw of its rehearsal ends the episode in GAME_OVER at any line of the plan: a lost draw is a world the data still allow, and a GAME_OVER ends a test level.
-Find a plan no draw loses, or settle what separates the lost draws: repair the model if it is wrong there, or collect data that rules their parameters out.
-While the scene moves, a plan that loses fewer draws than a rehearsal of `Wait` lines alone from the same observation passes, since doing nothing is then the larger risk.
+A rehearsed request is refused too, charging nothing, when any draw of its rehearsal ends the episode in GAME_OVER at any line of the plan: a lost draw is a world the data still allow.
+Find a plan that no draw loses, or settle what separates the lost draws: repair the model if it is wrong there, or collect data that rules their parameters out.
+While the scene moves, a plan that loses fewer draws than `Wait` lines alone from the same observation passes.
 
 <!-- section: rehearsal_still_start -->
-Start a new plan only from rest: while the belief sees a body moving, a request that starts a new plan is refused, charging nothing, because a rehearsal from there starts from a speed estimated from noisy frames.
-Send `Wait` lines until the scene rests, and rehearse the whole plan from rest.
-Then send its lines in order with nothing in between: they run on that rehearsal, so they need no new one while the scene moves.
-If waiting itself is the danger, rehearse `Wait` lines alone from the current observation; a plan that loses fewer draws than they do passes.
-After __WAIT__ steps from the first refusal any plan passes, for a scene that never rests.
+Start a new plan only from rest: while the belief sees a body moving, a request that starts a new plan is refused, charging nothing, because its rehearsal would start from a speed estimated from noisy frames.
+Send `Wait` lines until the scene rests, rehearse the whole plan from rest, then send its lines in order with nothing in between; they need no new rehearsal while the scene moves.
+If waiting itself is the danger, a plan that loses fewer draws than `Wait` lines alone from the current observation passes.
+After __WAIT__ steps from the first refusal any plan passes.
 
 <!-- section: practise_after_reset -->
 ### A reset training level asks for a rehearsal
 
-Your first attempt at a training level is free: it gives a model its first recording.
-After a reset of a level you have not won, `skills_invoke` and `skills_execute_plan` wait as they do on a test level: for a loaded, fitted `./simulator.py`, and for a rehearsal on the joint draws from the current observation of a plan that begins with the request.
+Your first attempt at a training level is free.
+After a reset of a level you have not won, `skills_invoke` and `skills_execute_plan` wait as on a test level: for a loaded, fitted `./simulator.py`, and for a rehearsal on the joint draws from the current observation of a plan that begins with the request.
 Raw control waits for the model too.
-No P-hat is asked for, so an experiment runs once you have rehearsed it.
-A level that resists a repeated design is a sign that the model or the design is wrong, and a rehearsal is the cheap place to find out which.
+No P-hat is required, so an experiment runs once you have rehearsed it.
 
 <!-- section: practise_after_reset_declared -->
 ### A reset training level asks for a rehearsal
 
-Your first attempt at a training level is free: it gives a model its first recording.
-After a reset of a level you have not won, `skills_invoke` and `skills_execute_plan` wait as they do on a test level: for a loaded `./simulator.py`, and for a rehearsal on the joint draws from the current observation of a plan that begins with the request.
+Your first attempt at a training level is free.
+After a reset of a level you have not won, `skills_invoke` and `skills_execute_plan` wait as on a test level: for a loaded `./simulator.py`, and for a rehearsal on the joint draws from the current observation of a plan that begins with the request.
 Raw control waits for the model too.
-No P-hat is asked for, so an experiment runs once you have rehearsed it.
-A level that resists a repeated design is a sign that the model or the design is wrong, and a rehearsal is the cheap place to find out which.
+No P-hat is required, so an experiment runs once you have rehearsed it.
 
 <!-- section: claim_check -->
 ### Claim checks
 
-At set points a skill request is refused, charging nothing, until you call `claims_record` with the belief the step leans on most: at each reset of a training level from reset __RESETS__ on, once a training level when a rehearsal reaches P-hat __WIN__ (a win ends the level and the experiments it allows), and once a test level when you act below P-hat __LOW__.
-List the recordings that tested the belief directly and what varied between them: one probe at one setting tests that setting only, and a model's agreement is no direct test.
+At set points a skill request is refused, charging nothing, until you call `claims_record` with the belief the step leans on most: at each reset of a training level from reset __RESETS__ on, once a training level when a rehearsal reaches P-hat __WIN__, and once a test level when you act below P-hat __LOW__.
+List the recordings that tested the belief directly and what varied between them: one probe tests one setting only, and a model's agreement is no direct test.
 Give a rival explanation of the same evidence and the cheapest run that separates the two, with what each predicts.
-Then run it, real or rehearsed, and close the record with `claims_resolve`; a step on a test level waits for open records to close.
+Run it, real or rehearsed, and close the record with `claims_resolve`; a test-level step waits for open records to close.
 
 <!-- section: predictive_check -->
 ### Each rehearsed step is checked against its rehearsal
 
-When a request that a joint rehearsal from the current observation began with runs in full, its result compares the real outcome with that rehearsal's draws on the features `RESIDUAL_FEATURES` scores.
-An outcome farther from the draws than chance allows over those features is reported with the feature, its value and the draws' spread.
-Such a miss shows the fit understating the model's error on steps its recordings did not show: a mechanism the model lacks or gets wrong, or a regime the recordings never reached.
-From then on the joint draws of that `simulator.py` come from its belief at the temperature that would have put the outcome within the draws, so P-hat counts the miss; a refit keeps that temperature as a floor, and an edit of the file starts over.
+When a rehearsed request runs in full, its result compares the real outcome with that rehearsal's draws on the features `RESIDUAL_FEATURES` scores.
+An outcome farther from the draws than chance allows is reported with the feature, its value and the draws' spread.
+Such a miss means the fit understates the model's error there: a mechanism the model lacks or gets wrong, or a regime the recordings never reached.
+From then on the joint draws of that `simulator.py` come from its belief at the temperature that puts the outcome within the draws; a refit keeps that temperature as a floor, and an edit of the file starts over.
 
 <!-- section: predictive_check_declared -->
 ### Each rehearsed step is checked against its rehearsal
 
-When a request that a joint rehearsal from the current observation began with runs in full, its result compares the real outcome with that rehearsal's draws on the features `RESIDUAL_FEATURES` scores.
-An outcome farther from the draws than chance allows over those features is reported with the feature, its value and the draws' spread.
-Such a miss shows the draws understating the model's error on steps its recordings did not show: a mechanism the model lacks or gets wrong, a regime the recordings never reached, or declared ranges narrower than the recordings allow.
+When a rehearsed request runs in full, its result compares the real outcome with that rehearsal's draws on the features `RESIDUAL_FEATURES` scores.
+An outcome farther from the draws than chance allows is reported with the feature, its value and the draws' spread.
+Such a miss means the draws understate the model's error there: a mechanism the model lacks or gets wrong, a regime the recordings never reached, or declared ranges narrower than the recordings allow.
 The draws follow your declarations: widen a range or repair the model before you rely on the next rehearsal.
 
 <!-- section: rehearsal_reliability -->
 ### State estimates, timing, and execution discrepancies
 
-State the next useful outcome and what uncertainty could change your choice.
-Use existing recordings to constrain plausible scene geometry and current motion; distinguish observations, inferred state, and assumptions.
-Average observations of static features when their uncertainty could change the action, preserving coherent geometry rather than treating independent noisy coordinates as exact.
-Stage the current robot configuration and available inferred model memory before rehearsing a continuation.
-Check units, timestep, coordinates, forces, object-specific behavior, and missing interactions against observations and the documented APIs; do not guess the time represented by an action.
-Verify that staged scene edits affect the simulated contacts and geometry as intended.
+Distinguish observations, inferred state and assumptions.
+Average observations of static features when their uncertainty could change the action, and keep the geometry coherent.
+Stage the current robot configuration and inferred model memory before rehearsing a continuation, and verify that staged scene edits change the simulated contacts as intended.
+Do not guess the time an action represents: check units and the timestep against the documented APIs.
 
 __STATE_REHEARSAL__
-Compare predicted switch or contact times, total skill duration, intermediate motion, and maximum excursion, not just endpoint success.
-Prefer plans with a safe continuation across plausible state and timing variation; a recoverable undershoot can be preferable to a precise nominal prediction near an irreversible failure.
+Compare predicted event and contact times, skill duration, intermediate motion and maximum excursion, not just endpoint success.
+Near a failure that cannot be undone, prefer a recoverable undershoot to a precise nominal prediction.
 
-Compare execution with the predicted outcome after each consequential action.
-If timing or motion disagrees, reassess before committing the next action or a long wait; stopping robot motion does not necessarily stop moving objects or active mechanisms.
+After each consequential action, compare the result with the prediction, and reassess before the next action or a long wait if timing or motion disagrees.
+Stopping the robot does not stop moving objects or active mechanisms.
 Split a plan where an intermediate observation could change the continuation.
 If uncertainty changes the decision, rehearse a low-cost probe with distinguishable predicted outcomes that preserves future choices.
-Record discrepancies, rejected explanations, and unresolved uncertainty in the journal; keep simulation computation separate from real steps and resets.
 
 <!-- section: oracle_discrepancies -->
 ### When supplied predictions disagree with evidence
@@ -313,69 +304,62 @@ Do not repeat an experiment or analysis without new evidence or a new hypothesis
 <!-- section: model_repair -->
 ### When the model disagrees with evidence
 
-Treat a rejected fit as evidence to investigate, not a hard action gate or a reason to give up.
+A rejected fit is evidence to investigate, not a hard action gate or a reason to give up.
 
-1. Replay the recordings with `sim.validate()` and inspect per-trajectory errors, coverage, and residual locations.
+1. Replay the recordings with `sim.validate()` and inspect per-trajectory errors, coverage and residual locations.
    `UNVALIDATED` means no fit succeeded; `PARTIAL FIT` means some recorded motion was excluded.
-   A low error on accepted segments can hide important counterexamples.
-2. Compare alternative dynamics structures as well as parameter values.
-   Check units, timestep, coordinates, forces, object-specific behavior, and missing interactions against observations and __REPAIR_REFERENCE__.
-   Preserve candidate code, parameter values, and reports; compare candidates on the same recordings and feature scope.
-   Use held-out training recordings when enough independent experience exists; data used to select a model is no longer held out.
-   Use only evidence available in this run, never future test outcomes or hidden task-generation rules.
-3. Rehearse useful plans under the candidates still consistent with the evidence.
-   A parameter sweep cannot detect an omitted mechanism.
-   If the candidates agree on a useful action, resolving all remaining uncertainty is unnecessary.
-4. If their disagreement changes your action, simulate candidate real probes first.
-   Predict distinguishable outcomes relative to observation noise and how each outcome changes the next decision.
+   A low error on accepted segments can hide counterexamples.
+2. Compare alternative dynamics structures as well as parameter values, on the same recordings and features.
+   Check units, timestep, coordinates, forces, object-specific behavior and missing interactions against observations and __REPAIR_REFERENCE__.
+   Keep candidate code, values and reports.
+   Data used to select a model is no longer held out.
+   Use only evidence from this run, never future test outcomes or hidden task-generation rules.
+3. Rehearse useful plans under the candidates the evidence still allows.
+   If they agree on a useful action, the remaining uncertainty need not be resolved.
+4. If their disagreement changes your action, simulate candidate real probes first, and predict outcomes that differ by more than the observation noise.
    Prefer low-cost probes that preserve future choices, using training resets where available.
-   Do not repeat an experiment because the model failed to fit its earlier recording, or repeat a model search without new evidence or a new hypothesis.
+   Do not repeat an experiment or a model search without new evidence or a new hypothesis.
 
-Record candidate comparisons, rejected hypotheses, and unresolved uncertainty in the journal.
-Keep simulator computation separate from real steps and resets in those records.
+Record candidate comparisons, rejected hypotheses and unresolved uncertainty in the journal.
 
 <!-- section: model_repair_declared -->
 ### When the model disagrees with evidence
 
-Treat a model that does not explain its recordings as evidence to investigate, not a hard action gate or a reason to give up.
+A model that does not explain its recordings is evidence to investigate, not a hard action gate or a reason to give up.
 
-1. Replay the recordings with `sim.validate()` and inspect per-trajectory errors, coverage, and residual locations.
-   A low error on some recordings can hide important counterexamples.
-2. Compare alternative dynamics structures as well as parameter values.
-   Check units, timestep, coordinates, forces, object-specific behavior, and missing interactions against observations and __REPAIR_REFERENCE__.
-   Preserve candidate code, parameter values, and reports; compare candidates on the same recordings and feature scope.
-   Use held-out training recordings when enough independent experience exists; data used to select a model is no longer held out.
-   Use only evidence available in this run, never future test outcomes or hidden task-generation rules.
-3. Rehearse useful plans under the candidates still consistent with the evidence.
-   A parameter sweep cannot detect an omitted mechanism.
-   If the candidates agree on a useful action, resolving all remaining uncertainty is unnecessary.
-4. If their disagreement changes your action, simulate candidate real probes first.
-   Predict distinguishable outcomes relative to observation noise and how each outcome changes the next decision.
+1. Replay the recordings with `sim.validate()` and inspect per-trajectory errors, coverage and residual locations.
+   A low error on some recordings can hide counterexamples.
+2. Compare alternative dynamics structures as well as parameter values, on the same recordings and features.
+   Check units, timestep, coordinates, forces, object-specific behavior and missing interactions against observations and __REPAIR_REFERENCE__.
+   Keep candidate code, values and reports.
+   Data used to select a model is no longer held out.
+   Use only evidence from this run, never future test outcomes or hidden task-generation rules.
+3. Rehearse useful plans under the candidates the evidence still allows.
+   If they agree on a useful action, the remaining uncertainty need not be resolved.
+4. If their disagreement changes your action, simulate candidate real probes first, and predict outcomes that differ by more than the observation noise.
    Prefer low-cost probes that preserve future choices, using training resets where available.
-   Do not repeat an experiment because the model failed to explain its earlier recording, or repeat a model search without new evidence or a new hypothesis.
+   Do not repeat an experiment or a model search without new evidence or a new hypothesis.
 
-Record candidate comparisons, rejected hypotheses, and unresolved uncertainty in the journal.
-Keep simulator computation separate from real steps and resets in those records.
+Record candidate comparisons, rejected hypotheses and unresolved uncertainty in the journal.
 
 <!-- section: model_repair_point_estimate -->
 ### When the model disagrees with evidence
 
-Treat a rejected fit as evidence to investigate, not a hard action gate or a reason to give up.
+A rejected fit is evidence to investigate, not a hard action gate or a reason to give up.
 
-1. Replay the recordings with `sim.validate()` and inspect per-trajectory errors, coverage, and residual locations.
+1. Replay the recordings with `sim.validate()` and inspect per-trajectory errors, coverage and residual locations.
    `UNVALIDATED` means no fit succeeded; `PARTIAL FIT` means some recorded motion was excluded.
-   A low error on accepted segments can hide important counterexamples.
-2. Compare alternative dynamics structures as well as parameter values.
-   Check units, timestep, coordinates, forces, object-specific behavior, and missing interactions against observations and __REPAIR_REFERENCE__.
-   Preserve candidate code, parameter values, and reports; compare candidates on the same recordings and feature scope.
-   Use held-out training recordings when enough independent experience exists; data used to select a model is no longer held out.
-   Use only evidence available in this run, never future test outcomes or hidden task-generation rules.
+   A low error on accepted segments can hide counterexamples.
+2. Compare alternative dynamics structures as well as parameter values, on the same recordings and features.
+   Check units, timestep, coordinates, forces, object-specific behavior and missing interactions against observations and __REPAIR_REFERENCE__.
+   Keep candidate code, values and reports.
+   Data used to select a model is no longer held out.
+   Use only evidence from this run, never future test outcomes or hidden task-generation rules.
 3. Keep one candidate deployed at its __REPAIR_VALUES__ values and rehearse plans under it.
-   A parameter sweep cannot detect an omitted mechanism, and no ensemble of candidates is carried: choose the candidate the recordings support best, then act.
-   Do not repeat an experiment because the model failed to fit its earlier recording, or repeat a model search without new evidence or a new hypothesis.
+   No ensemble of candidates is carried: choose the candidate the recordings support best, then act.
+   Do not repeat an experiment or a model search without new evidence or a new hypothesis.
 
 Record candidate comparisons and rejected hypotheses in the journal.
-Keep simulator computation separate from real steps and resets in those records.
 
 <!-- section: tools -->
 ## Tools
@@ -491,10 +475,9 @@ __ROBUSTNESS_ROW__
 ### Interpreting task verdicts
 
 `is_goal_state(state, task_idx=None)` and `evaluate_trajectory(states, actions=None, task_idx=None)` expose a level's reward model, the current level's by default.
-`sim.run(...).states` supplies a continuous predicted trajectory to score.
+Score a predicted trajectory with `sim.run(...).states`.
 Where evaluation includes a physical replay, it uses your candidate simulator; even a verdict on recorded states can depend on that model.
-Pass action labels for tasks whose evaluator replays an action: one `("Skill", ("obj", ...), (param, ...))` per transition, or `None` for an unlabeled transition.
-Without labels the evaluator may use a canonical action; read the verdict's `note` to see what it actually scored.
+For a task whose evaluator replays an action, pass one `("Skill", ("obj", ...), (param, ...))` label per transition, or `None`; without labels the evaluator may use a canonical action, and the verdict's `note` says what it scored.
 __SWEEP_VERDICT_LINE__
 Only the live environment's `WIN` certifies completion.
 
@@ -519,13 +502,13 @@ After an edit, the candidate uses carried or declared values until explicitly fi
 After an edit, the candidate uses the values written in its declarations; inspect the report's parameter values and validation status.
 
 <!-- section: fit_rows_harness -->
-| Estimate parameters | `sim.fit()` fits and publishes declared parameters from the available recordings. With no learnable constants, skip fitting and validate directly. |
-| Check recorded behavior | `sim.validate()` replays recordings at deployed values, including recordings rejected by a robust fit. `sim.residuals()` locates errors; read which parameter values its report scores. |
-| Compare hypotheses | `sim.fit(traj_idxs=[...])` reports a fit without publishing it. Pass those values to `sim.validate(traj_idxs=[...], params={...})` to compare candidates on identical data. |
+| Estimate parameters | `sim.fit()` fits and publishes the declared parameters from the recordings. |
+| Check recorded behavior | `sim.validate()` replays recordings at the deployed values, including recordings a robust fit rejected; `sim.residuals()` locates errors. Read which parameter values a report scores. |
+| Compare hypotheses | `sim.fit(traj_idxs=[...])` reports a fit without publishing it; `sim.validate(traj_idxs=[...], params={...})` scores candidate values on the same data. |
 
 <!-- section: fit_rows_declared -->
-| Check recorded behavior | `sim.validate()` replays recordings at the declared values and `sim.residuals()` locates errors; read which parameter values its report scores. |
-| Compare hypotheses | `sim.validate(traj_idxs=[...], params={...})` replays recordings under candidate values without editing the file, so alternatives are compared on identical data. A value takes effect once you write it into the declaration. |
+| Check recorded behavior | `sim.validate()` replays recordings at the declared values and `sim.residuals()` locates errors. Read which parameter values a report scores. |
+| Compare hypotheses | `sim.validate(traj_idxs=[...], params={...})` scores candidate values on the same data without editing the file. A value takes effect once you write it into the declaration. |
 
 <!-- section: sweep_verdict_identified -->
 `evaluate_trajectory(states, actions, physics_sweep=True)` checks replay verdicts across the identified physical-parameter range.
@@ -570,10 +553,9 @@ __ROBUSTNESS_ROW__
 ### Interpreting task verdicts
 
 `is_goal_state(state, task_idx=None)` and `evaluate_trajectory(states, actions=None, task_idx=None)` expose a level's reward model, the current level's by default.
-`sim.run(...).states` supplies a continuous predicted trajectory to score.
+Score a predicted trajectory with `sim.run(...).states`.
 Where evaluation includes a physical replay, it uses the model; even a verdict on recorded states can depend on it.
-Pass action labels for tasks whose evaluator replays an action: one `("Skill", ("obj", ...), (param, ...))` per transition, or `None` for an unlabeled transition.
-Without labels the evaluator may use a canonical action; read the verdict's `note` to see what it actually scored.
+For a task whose evaluator replays an action, pass one `("Skill", ("obj", ...), (param, ...))` label per transition, or `None`; without labels the evaluator may use a canonical action, and the verdict's `note` says what it scored.
 __SWEEP_VERDICT_LINE__
 Only the live environment's `WIN` certifies completion.
 
@@ -612,9 +594,8 @@ Load assets through `cls.asset("urdf/...")`, which resolves under `reference/ass
 
 __REF_LISTING__
 
-These read-only files are the engine wrapper and the scene base your simulator subclasses, the manifest of the scene's bodies, and the files the base loads them from.
-`SceneBase` is injected when `./simulator.py` loads; do not import the reference copy there.
-The base loads every body of the manifest itself; read the manifest to learn the bodies' names, shapes, joints and limits.
+These read-only files are the engine wrapper, the scene base your simulator subclasses, the scene manifest and the asset files the base loads.
+Read the manifest to learn the bodies' names, shapes, joints and limits.
 
 <!-- section: scene_refs_model_free -->
 ## Scene files
@@ -689,89 +670,89 @@ You receive the physics engine, the scene's geometry and assets, and the robot's
 <!-- section: arm_from_assets -->
 ## EMPIRIC from assets
 
-No domain simulator, domain-specific observation mapping, or mechanism implementation is supplied.
+No domain simulator, observation mapping or mechanism is supplied.
 __SCENE_OWNERSHIP__
-A scalar surviving a reset does not mean its dynamics or joint mapping are implemented.
-The manifest is supplied reconstructed geometry, not a calibrated dynamics model.
-Asset files can contain nominal physical constants; treat them as assumptions to validate, not identified values.
-An engine material you do not declare is not fitted: rehearsal samples it over a plausible range, so a plan that works only near its default fails on some draws.
-Declare the materials your tasks' contacts depend on, so the recordings can fit them.
-A declared parameter's prior spans its declared range, and one the recordings do not constrain keeps that whole range in the belief: declare ranges you can defend.
-A declared material's range never stays narrower than its plausible range; the scene contract lists those ranges.
+The manifest is reconstructed geometry, and the constants in asset files are nominal: validate them.
+A scalar that survives a reset does not mean your model implements its dynamics or joint mapping.
+Declare uncertain constants in `AGENT_PARAM_SPECS`; the harness fits them, keeps a belief over them and rehearses plans on draws of that belief.
+The prior spans each declared range, and a parameter the recordings do not constrain keeps its whole range in the belief: declare ranges you can defend.
+An undeclared engine material is not fitted and no draw varies it: declare the materials your tasks' contacts depend on.
+A fit cannot repair missing geometry, a wrong observation mapping or a missing mechanism.
+Keep learned memory in `MODEL_STATE_INIT`/`model_state`, infer it from observation history only, and restore its engine effects with `restore_model_state`.
+Before you trust predictions, check observation round trips, parameter effects, replay of recordings and `sim.reset(current=True).check_restore()`.
+Build a task-relevant predictive model: it must predict failed action outcomes as well as successful ones.
 
-Declare uncertain constants with `AGENT_PARAM_SPECS`; the harness retains fitting, belief handling and uncertainty-aware rehearsal.
-Use `sim.fit()` and `sim.validate()` on recorded experience, and compare held-out action outcomes where available.
-Fitting parameter values cannot repair missing geometry, incorrect observation mappings or missing mechanisms.
-Store learned memory in `MODEL_STATE_INIT`/`model_state`, infer it from observation history, and restore its engine effects with `restore_model_state`.
-Never initialize model memory from hidden real-world simulator state.
-Check observation round trips, parameter effects, independent replay, and `sim.reset(current=True).check_restore()` before trusting predictions.
-Build a task-relevant predictive model, not a source-code replica: it must predict both successful and failed action outcomes.
-Write each mechanism as the force, torque or constraint it applies as a function of the current state, and let the engine produce the motion: rest positions, displacements and timings then follow from the model.
-A model that sets a rest position, a rise or a delay it measured reproduces the recordings it was fitted on, but it predicts nothing for a combination they did not show, and test levels can combine what the training levels showed in new ways.
-Give each parameter to the part that owns it: a balloon's pull, a fan's push and a spring's stiffness belong to that balloon, fan or spring and stay the same whatever it acts on, and each body has its own mass.
-Then what one level measured carries over to a level that combines the parts in a new way.
-A pull written as the acceleration it gives the body it moves fits the recordings just as well, but it gives every body that same acceleration, so it fails when a test level puts the part on a lighter or heavier body.
+### Model form
+
+Write each mechanism as the force, torque or constraint it applies as a function of the current state, and let the engine produce the motion.
+A model that sets a measured rest position, displacement or delay predicts nothing for a combination the recordings did not show, and test levels can combine what training levels showed in new ways.
+Give each parameter to the part that owns it: a part's force stays the same whatever it acts on, and each body has its own mass.
+A force written as the acceleration of one body does not carry over to a body of another mass.
 When training showed each part on one body only, the recordings may fix only the ratio of the part's force to that body's mass: declare each body's mass with the range its material and size allow, so the belief keeps every ratio they leave open.
-When two forms of a mechanism fit the recordings about equally well and predict differently for a plan you need (a force that stays constant with height, or one that fades with it), keep both: declare a parameter that blends the forms, so the fit weighs them and the belief and every rehearsal cover each.
-A small difference in how well the forms fit is no evidence for either; a recorded effect that only one form predicts is, such as how an oscillation's frequency changes when a load is added.
-A prediction of your model that would block a plan is a hypothesis: test it on the real system or keep the plan robust to it, and remove it from the model only on evidence against it.
-An argument from how the task seems to have been designed (that a centred or tidy answer must be the intended one, say) is no evidence about the world, and it never outweighs a failure your model predicts.
-A prediction that a step stays clear of a failure a test level cannot undo (a spill, a burst, a fall) is a hypothesis as well: the recordings support it only as far as they went, so before a test plan relies on it, run that step on a training level at least as far as the plan will take it, or keep the plan short of it.
-Recordings that never reached such a failure show only that its onset lies beyond them: write it in the model as a declared threshold (a duration, a load, a height) whose range starts where the recordings stopped, never as absent, so the fit keeps every onset they allow and a rehearsal that goes further draws the risk.
-A rehearsal's draws spread only as far as the levels your model was fitted on allow, and on a new level, with its own geometry and parts, the model's error stays unknown until a step there has been checked against its rehearsal: it can be many times that spread.
-So make your first step on a new level one whose rehearsed outcome stays clear of every failure the level cannot undo by several times the draws' spread.
-Choose it to exercise what this level combines that no training level showed, such as a part on a body it never moved, and let its outcome, checked against the rehearsal, show how your model errs there before any step comes closer.
-A step can lose a level without any failure event: on a level without resets, a step after which no plan your model allows can still win (a balloon freed that no winning set contains, a block glued where no design uses it) loses it as surely as a burst.
-So make a measurement step only with parts some winning plan uses, and before you take it, check that each outcome its rehearsal allows still leaves a plan that can win.
-A training level ends the moment its goal holds, and a test level allows no resets: before you complete a training level, run on it the experiments your model needs for the tests, above all actions started from states that earlier actions produced, which a test level may chain. A reset on a training level costs one step.
-A skill call that fails can still move what it touched.
-Before you repeat a failed call, compare where its target rests now with where it rested before the first attempt: a target that each failure pushes away can end where no skill reaches it, and on a test level that loses the level.
-`sim` has no world until your scene model loads; collect small informative real experiments when the model is not yet adequate.
+When two forms of a mechanism fit about equally well and predict differently for a plan you need, declare a parameter that blends the forms, so the fit weighs them and every rehearsal covers both.
+A small difference in fit is no evidence for a form; a recorded effect that only one form predicts is.
+Before you give each part a shape of its own or add a parameter to fit a misfit, test the structure the misfit may come from: whose state a force depends on and where it acts are choices the recordings can decide, so fit each choice and compare their evidence.
+When two recordings end alike within their noise and your model makes them end differently by more, its structure is wrong, however well it fits the rest.
+
+### Predictions are hypotheses
+
+A model prediction that would block a plan is a hypothesis: test it on the real system or keep the plan robust to it, and remove it from the model only on evidence against it.
+An argument from how the task seems to have been designed is no evidence about the world, and it never outweighs a failure your model predicts.
+A prediction that a step stays clear of a failure a test level cannot undo is a hypothesis too: before a test plan relies on it, run that step on a training level at least as far as the plan will take it, or keep the plan short of it.
+Recordings that never reached a failure show only that its onset lies beyond them: write it as a declared threshold whose range starts where the recordings stopped, never as absent, so a rehearsal that goes further draws the risk.
+
+### New levels and steps that cannot be undone
+
+On a new level the model's error is unknown until a step there has been checked against its rehearsal: it can be many times the draws' spread.
+So make your first step on a new level one whose rehearsed outcome stays clear of every failure the level cannot undo by several times that spread, and choose it to exercise what this level combines that no training level showed.
+A step can lose a level without any failure event: on a level without resets, a step after which no plan your model allows can still win loses it.
+Make a measurement step only with parts some winning plan uses, and check first that each outcome its rehearsal allows still leaves a plan that can win.
+A training level ends when its goal holds, and a test level allows no resets: before you complete a training level, run on it the experiments your model needs for the tests, above all actions started from states that earlier actions produced.
+A skill call that fails can still move what it touched: before you repeat it, compare where the target rests now with where it rested before, because a target pushed out of reach loses a test level.
 
 <!-- section: arm_from_assets_point_estimate -->
 ## EMPIRIC from assets
 
-No domain simulator, domain-specific observation mapping, or mechanism implementation is supplied.
+No domain simulator, observation mapping or mechanism is supplied.
 __SCENE_OWNERSHIP__
-A scalar surviving a reset does not mean its dynamics or joint mapping are implemented.
-The manifest is supplied reconstructed geometry, not a calibrated dynamics model.
-Asset files can contain nominal physical constants; treat them as assumptions to validate, not identified values.
-An engine material you do not declare is not fitted: every rollout runs it at the scene's own value, so a plan that works only near that value fails when the real material differs.
-Declare the materials your tasks' contacts depend on, so the recordings can fit them.
-The fit searches the whole declared range of each parameter, and a parameter the recordings do not constrain keeps the value you declared: declare ranges and values you can defend.
-A declared material's range never stays narrower than its plausible range; the scene contract lists those ranges.
+The manifest is reconstructed geometry, and the constants in asset files are nominal: validate them.
+A scalar that survives a reset does not mean your model implements its dynamics or joint mapping.
+Declare the constants you do not know in `AGENT_PARAM_SPECS`; the harness fits them, and every rollout runs one value for each.
+The fit searches each declared range, and a parameter the recordings do not constrain keeps the value you declared: declare ranges and values you can defend.
+An undeclared engine material is not fitted and every rollout runs it at the scene's own value: declare the materials your tasks' contacts depend on.
+A fit cannot repair missing geometry, a wrong observation mapping or a missing mechanism.
+Keep learned memory in `MODEL_STATE_INIT`/`model_state`, infer it from observation history only, and restore its engine effects with `restore_model_state`.
+Before you trust predictions, check observation round trips, parameter effects, replay of recordings and `sim.reset(current=True).check_restore()`.
+Build a task-relevant predictive model: it must predict failed action outcomes as well as successful ones.
 
-Declare the constants you do not know with `AGENT_PARAM_SPECS`; the harness fits them, and every rollout runs one value for each.
-Use `sim.fit()` and `sim.validate()` on recorded experience, and compare held-out action outcomes where available.
-Fitting parameter values cannot repair missing geometry, incorrect observation mappings or missing mechanisms.
-Store learned memory in `MODEL_STATE_INIT`/`model_state`, infer it from observation history, and restore its engine effects with `restore_model_state`.
-Never initialize model memory from hidden real-world simulator state.
-Check observation round trips, parameter effects, independent replay, and `sim.reset(current=True).check_restore()` before trusting predictions.
-Build a task-relevant predictive model, not a source-code replica: it must predict both successful and failed action outcomes.
-Write each mechanism as the force, torque or constraint it applies as a function of the current state, and let the engine produce the motion: rest positions, displacements and timings then follow from the model.
-A model that sets a rest position, a rise or a delay it measured reproduces the recordings it was fitted on, but it predicts nothing for a combination they did not show, and test levels can combine what the training levels showed in new ways.
-Give each parameter to the part that owns it: a balloon's pull, a fan's push and a spring's stiffness belong to that balloon, fan or spring and stay the same whatever it acts on, and each body has its own mass.
-Then what one level measured carries over to a level that combines the parts in a new way.
-A pull written as the acceleration it gives the body it moves fits the recordings just as well, but it gives every body that same acceleration, so it fails when a test level puts the part on a lighter or heavier body.
+### Model form
+
+Write each mechanism as the force, torque or constraint it applies as a function of the current state, and let the engine produce the motion.
+A model that sets a measured rest position, displacement or delay predicts nothing for a combination the recordings did not show, and test levels can combine what training levels showed in new ways.
+Give each parameter to the part that owns it: a part's force stays the same whatever it acts on, and each body has its own mass.
+A force written as the acceleration of one body does not carry over to a body of another mass.
 When training showed each part on one body only, the recordings may fix only the ratio of the part's force to that body's mass: declare each body's mass with the range its material and size allow, and give it the value you judge most likely, since the fit cannot tell the two apart.
-When two forms of a mechanism fit the recordings about equally well and predict differently for a plan you need (a force that stays constant with height, or one that fades with it), keep both: declare a parameter that blends the forms, so the fit weighs them.
-A small difference in how well the forms fit is no evidence for either; a recorded effect that only one form predicts is, such as how an oscillation's frequency changes when a load is added.
-Before you give each part a shape of its own or add a parameter to fit a misfit, test the structure the misfit may come from: whose state a force depends on (the body it acts on, or a body it holds or pulls) and where it acts are choices the recordings can decide, so fit each choice and compare their evidence.
-Recordings that differ only in the order or the place of the same parts test that structure directly: when they end alike and your model makes them end differently, its structure is wrong, however well it fits the rest.
-A prediction of your model that would block a plan is a hypothesis: test it on the real system or keep the plan robust to it, and remove it from the model only on evidence against it.
-An argument from how the task seems to have been designed (that a centred or tidy answer must be the intended one, say) is no evidence about the world, and it never outweighs a failure your model predicts.
-A prediction that a step stays clear of a failure a test level cannot undo (a spill, a burst, a fall) is a hypothesis as well: the recordings support it only as far as they went, so before a test plan relies on it, run that step on a training level at least as far as the plan will take it, or keep the plan short of it.
-Recordings that never reached such a failure show only that its onset lies beyond them: write it in the model as a declared threshold (a duration, a load, a height) whose range starts where the recordings stopped, never as absent, so a rollout that goes past it meets the failure.
-Your model was fitted on the levels played so far, and on a new level, with its own geometry and parts, its error stays unknown until a step there has been compared with its rollout.
-So make your first step on a new level one whose rollout stays clear of every failure the level cannot undo.
-Choose it to exercise what this level combines that no training level showed, such as a part on a body it never moved, and compare its outcome with the rollout to see how your model errs there before any step comes closer.
-A step can lose a level without any failure event: on a level without resets, a step after which no plan your model allows can still win (a balloon freed that no winning set contains, a block glued where no design uses it) loses it as surely as a burst.
-So make a measurement step only with parts some winning plan uses, and before you take it, check that the outcome its rollout predicts still leaves a plan that can win.
-A training level ends the moment its goal holds, and a test level allows no resets: before you complete a training level, run on it the experiments your model needs for the tests, above all actions started from states that earlier actions produced, which a test level may chain. A reset on a training level costs one step.
-A skill call that fails can still move what it touched.
-Before you repeat a failed call, compare where its target rests now with where it rested before the first attempt: a target that each failure pushes away can end where no skill reaches it, and on a test level that loses the level.
+When two forms of a mechanism fit about equally well and predict differently for a plan you need, declare a parameter that blends the forms, so the fit weighs them.
+A small difference in fit is no evidence for a form; a recorded effect that only one form predicts is.
+Before you give each part a shape of its own or add a parameter to fit a misfit, test the structure the misfit may come from: whose state a force depends on and where it acts are choices the recordings can decide, so fit each choice and compare their evidence.
+When two recordings end alike and your model makes them end differently, its structure is wrong, however well it fits the rest.
+
+### Predictions are hypotheses
+
+A model prediction that would block a plan is a hypothesis: test it on the real system or keep the plan robust to it, and remove it from the model only on evidence against it.
+An argument from how the task seems to have been designed is no evidence about the world, and it never outweighs a failure your model predicts.
+A prediction that a step stays clear of a failure a test level cannot undo is a hypothesis too: before a test plan relies on it, run that step on a training level at least as far as the plan will take it, or keep the plan short of it.
+Recordings that never reached a failure show only that its onset lies beyond them: write it as a declared threshold whose range starts where the recordings stopped, never as absent, so a rollout that goes past it meets the failure.
+
+### New levels and steps that cannot be undone
+
+On a new level the model's error is unknown until a step there has been compared with its rollout.
+So make your first step on a new level one whose rollout stays clear of every failure the level cannot undo, and choose it to exercise what this level combines that no training level showed.
+A step can lose a level without any failure event: on a level without resets, a step after which no plan your model allows can still win loses it.
+Make a measurement step only with parts some winning plan uses, and check first that the outcome its rollout predicts still leaves a plan that can win.
+A training level ends when its goal holds, and a test level allows no resets: before you complete a training level, run on it the experiments your model needs for the tests, above all actions started from states that earlier actions produced.
+A skill call that fails can still move what it touched: before you repeat it, compare where the target rests now with where it rested before, because a target pushed out of reach loses a test level.
 An observation gives poses and readings, and no speeds: a rollout from `sim.reset(current=True)` starts every body at rest, so rehearse from a scene at rest.
-`sim` has no world until your scene model loads; collect small informative real experiments when the model is not yet adequate.
 
 <!-- section: scene_ownership_built -->
 Build `./simulator.py` as a `SceneBase` subclass using the scene manifest and assets.
@@ -786,46 +767,47 @@ You own the masses and materials, joint/readout mappings, mechanisms, parameters
 <!-- section: arm_from_assets_declared -->
 ## EMPIRIC from assets
 
-No domain simulator, domain-specific observation mapping, or mechanism implementation is supplied.
+No domain simulator, observation mapping or mechanism is supplied.
 __SCENE_OWNERSHIP__
-A scalar surviving a reset does not mean its dynamics or joint mapping are implemented.
-The manifest is supplied reconstructed geometry, not a calibrated dynamics model.
-Asset files can contain nominal physical constants; treat them as assumptions to validate, not identified values.
+The manifest is reconstructed geometry, and the constants in asset files are nominal: validate them.
+A scalar that survives a reset does not mean your model implements its dynamics or joint mapping.
 The model runs at the values its declarations give: each `init_value` is the value the planning model runs at and the centre of the rehearsal draws of that parameter, and each `[lo, hi]` is the range those draws stay inside.
 Estimate each value, and how uncertain the recordings leave it, from recorded experience by any method you choose, and write the result into the declaration.
-An engine material you do not declare keeps your scene's value in every draw: declare the materials your tasks' contacts depend on, with ranges as wide as the recordings leave them.
+Declare uncertain constants in `AGENT_PARAM_SPECS`; the harness keeps a belief from your declarations and rehearses plans on draws of that belief.
 A parameter the recordings do not constrain stays as uncertain as your declaration leaves it: declare values and ranges you can defend.
+An undeclared engine material keeps your scene's value in every draw: declare the materials your tasks' contacts depend on, with ranges as wide as the recordings leave them.
+Better parameter values cannot repair missing geometry, a wrong observation mapping or a missing mechanism.
+Keep learned memory in `MODEL_STATE_INIT`/`model_state`, infer it from observation history only, and restore its engine effects with `restore_model_state`.
+Before you trust predictions, check observation round trips, parameter effects, replay of recordings and `sim.reset(current=True).check_restore()`.
+Build a task-relevant predictive model: it must predict failed action outcomes as well as successful ones.
 
-Declare uncertain constants with `AGENT_PARAM_SPECS`; the harness runs belief handling and uncertainty-aware rehearsal on your declarations.
-Use `sim.validate()` on recorded experience, and compare held-out action outcomes where available.
-Better parameter values cannot repair missing geometry, incorrect observation mappings or missing mechanisms.
-Store learned memory in `MODEL_STATE_INIT`/`model_state`, infer it from observation history, and restore its engine effects with `restore_model_state`.
-Never initialize model memory from hidden real-world simulator state.
-Check observation round trips, parameter effects, independent replay, and `sim.reset(current=True).check_restore()` before trusting predictions.
-Build a task-relevant predictive model, not a source-code replica: it must predict both successful and failed action outcomes.
-Write each mechanism as the force, torque or constraint it applies as a function of the current state, and let the engine produce the motion: rest positions, displacements and timings then follow from the model.
-A model that sets a rest position, a rise or a delay it measured reproduces the recordings it was measured on, but it predicts nothing for a combination they did not show, and test levels can combine what the training levels showed in new ways.
-Give each parameter to the part that owns it: a balloon's pull, a fan's push and a spring's stiffness belong to that balloon, fan or spring and stay the same whatever it acts on, and each body has its own mass.
-Then what one level measured carries over to a level that combines the parts in a new way.
-A pull written as the acceleration it gives the body it moves matches the recordings just as well, but it gives every body that same acceleration, so it fails when a test level puts the part on a lighter or heavier body.
+### Model form
+
+Write each mechanism as the force, torque or constraint it applies as a function of the current state, and let the engine produce the motion.
+A model that sets a measured rest position, displacement or delay predicts nothing for a combination the recordings did not show, and test levels can combine what training levels showed in new ways.
+Give each parameter to the part that owns it: a part's force stays the same whatever it acts on, and each body has its own mass.
+A force written as the acceleration of one body does not carry over to a body of another mass.
 When training showed each part on one body only, the recordings may fix only the ratio of the part's force to that body's mass: declare each body's mass with the range its material and size allow, so the draws keep every ratio they leave open.
-When two forms of a mechanism match the recordings about equally well and predict differently for a plan you need (a force that stays constant with height, or one that fades with it), keep both: declare a parameter that blends the forms, with a range that covers each, so every rehearsal covers each.
-A small difference in how well the forms match is no evidence for either; a recorded effect that only one form predicts is, such as how an oscillation's frequency changes when a load is added.
-Before you give each part a shape of its own or add a parameter to remove a mismatch, test the structure the mismatch may come from: whose state a force depends on (the body it acts on, or a body it holds or pulls) and where it acts are choices the recordings can decide, so replay each choice with `sim.validate()` and compare their errors.
-Recordings that differ only in the order or the place of the same parts test that structure directly: when they end alike within their noise and your model makes them end differently by more, its structure is wrong, however well it matches the rest.
-A prediction of your model that would block a plan is a hypothesis: test it on the real system or keep the plan robust to it, and remove it from the model only on evidence against it.
-An argument from how the task seems to have been designed (that a centred or tidy answer must be the intended one, say) is no evidence about the world, and it never outweighs a failure your model predicts.
-A prediction that a step stays clear of a failure a test level cannot undo (a spill, a burst, a fall) is a hypothesis as well: the recordings support it only as far as they went, so before a test plan relies on it, run that step on a training level at least as far as the plan will take it, or keep the plan short of it.
-Recordings that never reached such a failure show only that its onset lies beyond them: write it in the model as a declared threshold (a duration, a load, a height) whose range starts where the recordings stopped, never as absent, so a rehearsal that goes further draws the risk.
-A rehearsal's draws spread only as far as your declared ranges let them, and on a new level, with its own geometry and parts, the model's error stays unknown until a step there has been checked against its rehearsal: it can be many times that spread.
-So make your first step on a new level one whose rehearsed outcome stays clear of every failure the level cannot undo by several times the draws' spread.
-Choose it to exercise what this level combines that no training level showed, such as a part on a body it never moved, and let its outcome, checked against the rehearsal, show how your model errs there before any step comes closer.
-A step can lose a level without any failure event: on a level without resets, a step after which no plan your model allows can still win (a balloon freed that no winning set contains, a block glued where no design uses it) loses it as surely as a burst.
-So make a measurement step only with parts some winning plan uses, and before you take it, check that each outcome its rehearsal allows still leaves a plan that can win.
-A training level ends the moment its goal holds, and a test level allows no resets: before you complete a training level, run on it the experiments your model needs for the tests, above all actions started from states that earlier actions produced, which a test level may chain. A reset on a training level costs one step.
-A skill call that fails can still move what it touched.
-Before you repeat a failed call, compare where its target rests now with where it rested before the first attempt: a target that each failure pushes away can end where no skill reaches it, and on a test level that loses the level.
-`sim` has no world until your scene model loads; collect small informative real experiments when the model is not yet adequate.
+When two forms of a mechanism match the recordings about equally well and predict differently for a plan you need, declare a parameter that blends the forms, with a range that covers each, so every rehearsal covers both.
+A small difference in how well the forms match is no evidence for a form; a recorded effect that only one form predicts is.
+Before you give each part a shape of its own or add a parameter to remove a mismatch, test the structure the mismatch may come from: whose state a force depends on and where it acts are choices the recordings can decide, so replay each choice with `sim.validate()` and compare their errors.
+When two recordings end alike within their noise and your model makes them end differently by more, its structure is wrong, however well it matches the rest.
+
+### Predictions are hypotheses
+
+A model prediction that would block a plan is a hypothesis: test it on the real system or keep the plan robust to it, and remove it from the model only on evidence against it.
+An argument from how the task seems to have been designed is no evidence about the world, and it never outweighs a failure your model predicts.
+A prediction that a step stays clear of a failure a test level cannot undo is a hypothesis too: before a test plan relies on it, run that step on a training level at least as far as the plan will take it, or keep the plan short of it.
+Recordings that never reached a failure show only that its onset lies beyond them: write it as a declared threshold whose range starts where the recordings stopped, never as absent, so a rehearsal that goes further draws the risk.
+
+### New levels and steps that cannot be undone
+
+A rehearsal's draws spread only as far as your declared ranges let them, and on a new level the model's error is unknown until a step there has been checked against its rehearsal: it can be many times that spread.
+So make your first step on a new level one whose rehearsed outcome stays clear of every failure the level cannot undo by several times that spread, and choose it to exercise what this level combines that no training level showed.
+A step can lose a level without any failure event: on a level without resets, a step after which no plan your model allows can still win loses it.
+Make a measurement step only with parts some winning plan uses, and check first that each outcome its rehearsal allows still leaves a plan that can win.
+A training level ends when its goal holds, and a test level allows no resets: before you complete a training level, run on it the experiments your model needs for the tests, above all actions started from states that earlier actions produced.
+A skill call that fails can still move what it touched: before you repeat it, compare where the target rests now with where it rested before, because a target pushed out of reach loses a test level.
 
 <!-- section: sandbox_frozen_files -->
 - The supplied dynamics model runs inside `sim`; there is no `./simulator.py` to read or write. `./predicates.py`: your predicate definitions, whose contract the predicate API reference below specifies.
@@ -837,17 +819,18 @@ Before an action that can finish or lose the level, replay the whole plan from t
 Read the evaluator's `note`, inspect unexpected contacts, and revise plans that violate the task or rely on unintended interactions.
 
 <!-- section: final_rehearsal_joint -->
-Before an action that can finish or lose the level, rehearse it with `sim.run(plan)`: it reports the success estimate P-hat over the joint draws of the belief, each scored by the task evaluator on the episode so far followed by that draw's rollout, the parameter ranges on which draws fail, and a step-by-step rollout from the belief mean with contacts.
-Act once you judge P-hat high enough for what the action risks; otherwise revise the plan or gather information first.
-Inspect unexpected contacts, and revise plans that violate the task or rely on unintended interactions.
+Before an action that can finish or lose the level, rehearse it with `sim.run(plan)`.
+It reports the success estimate P-hat over the joint draws of the belief, each scored by the task evaluator on the episode so far followed by that draw's rollout, the parameter ranges on which draws fail, and a step-by-step rollout from the belief mean with contacts.
+Act once P-hat is high enough for what the action risks; otherwise revise the plan or gather information.
+Revise plans that violate the task or rely on unintended contacts.
 
 <!-- section: state_rehearsal_legacy -->
 Rehearse plausible starting states with `belief_draws` and controller variability with repeated `trials`, using separate calls as required by the API.
 Use parameter sweeps only when the model has a supported uncertainty range; they cannot detect an omitted mechanism or an incorrect scene.
 
 <!-- section: state_rehearsal_joint -->
-`sim.run(plan)` covers plausible starting states, controller variability and any uncertain parameter values, with the model memory those values imply, in one estimate.
-Use `sim.run(plan, physics_sweep=True)` only when the model has a supported uncertainty range: it stress-tests each parameter at the ends of its 95% interval, locates failure boundaries but carries no probability, and cannot detect an omitted mechanism or an incorrect scene.
+`sim.run(plan)` covers plausible starting states, controller variability and uncertain parameter values, with the model memory they imply, in one estimate.
+`sim.run(plan, physics_sweep=True)` stress-tests each parameter at the ends of its 95% interval: it locates failure boundaries, carries no probability, and cannot detect an omitted mechanism or an incorrect scene.
 
 <!-- section: refine_cell_legacy -->
 `sim.refine(plan, require_goal=True)` searches skill parameters; run the refined plan continuously with `sim.run(plan, solved=True)`.

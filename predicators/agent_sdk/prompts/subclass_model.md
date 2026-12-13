@@ -46,8 +46,8 @@ Export `RESIDUAL_ENV`, a subclass of the supplied `SceneBase`, from `./simulator
 `SceneBase` is pre-injected when the file loads; its source is at `reference/base_sim/scene_base.py`, read-only.
 It supplies the robot, its home pose and gripper conventions, the observation types, the render camera, the binding of observed object names to the bodies you load, and your bodies' engine materials as parameters; it holds no scene, no mechanism and no calibration.
 Override the classmethod `initialize_pybullet(cls, using_gui)`: call `super()` (it connects the engine and loads the ground plane and the robot), load every body the manifest lists with `p.loadURDF(cls.asset(path), globalScaling=scale, useFixedBase=..., physicsClientId=client)` or `p.createMultiBody` for primitive shapes, and return the bodies dict with each observed object's body id under its observed name (`None` under the name of an observed object that has no body).
-A body the manifest marks `visual_only` has no collision shape: nothing touches it, but it is part of the scene a camera sees, such as a ceiling or a target band, and its visual shapes give its place and size.
-Observed poses set body poses through the base; features no pose carries (a switch reading, a level, a flag) round-trip through the base's feature store unless you override `_set_domain_specific_state` and `_get_domain_specific_feature` to back them with joints or your own state, calling `super()` for the rest.
+A body the manifest marks `visual_only` has no collision shape: nothing touches it, but it is part of the scene a camera sees, and its visual shapes give its place and size.
+Observed poses set body poses through the base; features no pose carries (a reading, a counter, a flag) round-trip through the base's feature store unless you override `_set_domain_specific_state` and `_get_domain_specific_feature` to back them with joints or your own state, calling `super()` for the rest.
 Implement the mechanisms in `_domain_specific_step(self)`; ordinary Python functions and methods can keep simple mechanisms small.
 
 Declare learnable constants in the class's `AGENT_PARAM_SPECS` and read their current values with `self.agent_param(name)`.
@@ -87,27 +87,27 @@ __LEVEL_SCENES__
 <!-- section: simulator_scene_loaded -->
 ## `simulator.py`: a scene simulator subclass
 
-Export `RESIDUAL_ENV`, a subclass of the supplied `SceneBase`, from `./simulator.py`.
-`SceneBase` is pre-injected when the file loads; its source is at `reference/base_sim/scene_base.py`, read-only.
-It supplies the robot, its home pose and gripper conventions, the observation types, the render camera, the scene's bodies and their engine materials as parameters; it holds no mechanism and no calibration.
-The base loads the scene: every body the scene manifest lists, as the deployment builds it, with its shapes, mesh files, joints, joint limits, hard stops and contact margins, and each observed object's body under its observed name.
+Export `RESIDUAL_ENV`, a subclass of `SceneBase`, as the only dynamics implementation.
+`SceneBase` is injected when the file loads; its source is at `reference/base_sim/scene_base.py`, read-only, and you do not import it.
+It supplies the robot, its home pose and gripper conventions, the observation types, the render camera and the scene's bodies; it holds no mechanism and no calibration.
+The base loads the scene: every body the scene manifest lists, with its shapes, meshes, joints, limits, hard stops and contact margins, and each observed object's body under its observed name.
 Do not build bodies and do not override `initialize_pybullet`.
-A body no observation names stands at the pose the manifest lists; an observed body takes its pose from each state.
+A body no observation names stands at its manifest pose; an observed body takes its pose from each state.
 __STATIC_POSES__
-The manifest records no masses, frictions, restitution or damping, so the loaded bodies do not have the deployment's: a body loaded from a URDF file has the file's masses, a moving body built from shapes has the mass of its volume at 1000 kg/m^3, and every material is PyBullet's default.
-Your model adds what the manifest leaves out: the masses and materials, as declared parameters; the features that no body pose carries; and the mechanisms.
-Get a body's id from `self.body(name)` or from its object's `id` each time you use it; do not keep a copy, because the base loads another level's scene when a state of that level is set.
-Override `_on_scene_loaded(self)` to set up what your model keeps per body (a joint index, a joint motor setting, a constraint): the base calls it after every load.
-Observed poses set body poses through the base; features no pose carries (a switch reading, a level, a flag) round-trip through the base's feature store unless you override `_set_domain_specific_state` and `_get_domain_specific_feature` to back them with joints or your own state, calling `super()` for the rest.
-Implement the mechanisms in `_domain_specific_step(self)`; ordinary Python functions and methods can keep simple mechanisms small.
+The manifest records no masses or materials: a body from a URDF file has the file's masses, a moving body built from shapes has the mass of its volume at 1000 kg/m^3, and every material is PyBullet's default.
+Your model adds the masses and materials as declared parameters, the features that no body pose carries, and the mechanisms.
+Get a body's id from `self.body(name)` or its object's `id` each time you use it, because the base loads another level's scene when a state of that level is set.
+Override `_on_scene_loaded(self)` to set up what your model keeps per body (a joint index, a joint motor setting, a constraint); the base calls it after every load.
+Features no pose carries (a reading, a counter, a flag) round-trip through the base's feature store unless you override `_set_domain_specific_state` and `_get_domain_specific_feature`, calling `super()` for the rest.
+Implement the mechanisms in `_domain_specific_step(self)`.
 
-Declare learnable constants in the class's `AGENT_PARAM_SPECS` and read their current values with `self.agent_param(name)`.
-The base offers the engine materials of the bodies as parameters: for every observed type whose objects have bodies, `<type>_mass` (total mass, with inertia scaled to it), `<type>_lateral_friction`, `<type>_spinning_friction` (resistance to twisting about a contact), `<type>_rolling_friction`, `<type>_restitution`, `<type>_linear_damping` and `<type>_angular_damping`; and `support_lateral_friction`, `support_spinning_friction`, `support_rolling_friction` and `support_restitution` for the static bodies no observation names (a type whose bodies are all static has the four contact properties only).
-Declare any of these names in `AGENT_PARAM_SPECS` to make it a parameter of your model: the base sets it on every body of its group after each reset and whenever its value changes, so do not also set it in your own code.
+Declare learnable constants in `AGENT_PARAM_SPECS` and read them with `self.agent_param(name)`.
+The base offers the engine materials as parameter names: for every observed type whose objects have bodies, `<type>_mass` (total mass, with inertia scaled to it), `<type>_lateral_friction`, `<type>_spinning_friction` (resistance to twisting about a contact), `<type>_rolling_friction`, `<type>_restitution`, `<type>_linear_damping` and `<type>_angular_damping`; and for the static bodies no observation names, `support_lateral_friction`, `support_spinning_friction`, `support_rolling_friction` and `support_restitution`.
+A type whose bodies are all static has the four contact properties only.
+Declare a name to make it a parameter of your model: the base sets it on every body of its group after each reset and whenever its value changes, so do not set it in your own code.
 __UNDECLARED_MATERIALS__
-Declare `RESIDUAL_FEATURES` on the class or module as `{type_name: [feature_name, ...]}` to select the observed quantities __FEATURE_SCORER__ your scene on: the poses that forces and contacts move and the readings your mechanisms change.
-The deployment gate requires it; an empty one scores every feature of the scene's objects that the recorded data shows changing.
-Export only `RESIDUAL_ENV` as the dynamics implementation.
+Declare `RESIDUAL_FEATURES` as `{type_name: [feature_name, ...]}` to select the observed quantities __FEATURE_SCORER__ your scene on: the poses that forces and contacts move and the readings your mechanisms change.
+The deployment gate requires it; an empty one scores every feature that the recordings show changing.
 
 ```python
 # SceneBase, np and ParamSpec are supplied by the loader.
@@ -124,8 +124,7 @@ class MyScene(SceneBase):
 RESIDUAL_ENV = MyScene
 ```
 
-`widget` and `update_widgets` above illustrate the structure; use this environment's manifest, types and features.
-A body's origin can be away from the observed pose reference, and a joint reading needs your mapping; check that `sim.reset(current=True)` reconstructs the initial observation before relying on the scene.
+A body's origin can differ from the observed pose reference, and a joint reading needs your mapping: check that `sim.reset(current=True)` reconstructs the initial observation.
 __LEVEL_SCENES__
 
 <!-- section: simulator_scene_only -->
@@ -135,8 +134,8 @@ Export `RESIDUAL_ENV`, a subclass of the supplied `SceneBase`, from `./simulator
 `SceneBase` is pre-injected when the file loads; its source is at `reference/base_sim/scene_base.py`, read-only.
 It supplies the robot, its home pose and gripper conventions, the observation types, the render camera and the binding of observed object names to the bodies you load; it holds no scene, no mechanism and no calibration.
 Override the classmethod `initialize_pybullet(cls, using_gui)`: call `super()` (it connects the engine and loads the ground plane and the robot), load every body the manifest lists with `p.loadURDF(cls.asset(path), globalScaling=scale, useFixedBase=..., physicsClientId=client)` or `p.createMultiBody` for primitive shapes, and return the bodies dict with each observed object's body id under its observed name (`None` under the name of an observed object that has no body).
-A body the manifest marks `visual_only` has no collision shape: nothing touches it, but it is part of the scene a camera sees, such as a ceiling or a target band, and its visual shapes give its place and size.
-Observed poses set body poses through the base; features no pose carries (a switch reading, a level, a flag) round-trip through the base's feature store unless you override `_set_domain_specific_state` and `_get_domain_specific_feature` to back them with joints or your own state, calling `super()` for the rest.
+A body the manifest marks `visual_only` has no collision shape: nothing touches it, but it is part of the scene a camera sees, and its visual shapes give its place and size.
+Observed poses set body poses through the base; features no pose carries (a reading, a counter, a flag) round-trip through the base's feature store unless you override `_set_domain_specific_state` and `_get_domain_specific_feature` to back them with joints or your own state, calling `super()` for the rest.
 Materials keep the value your scene gives them, or PyBullet's default: lateral friction 0.5, spinning and rolling friction 0, restitution 0 and damping 0.04.
 Declare `RESIDUAL_FEATURES` on the class or module as `{type_name: [feature_name, ...]}`, naming the observed quantities the scene reproduces; the deployment gate requires it, and it may be empty.
 Export only `RESIDUAL_ENV`.
@@ -166,20 +165,19 @@ __LEVEL_SCENES__
 <!-- section: simulator_scene_only_loaded -->
 ## `simulator.py`: a scene subclass
 
-Export `RESIDUAL_ENV`, a subclass of the supplied `SceneBase`, from `./simulator.py`.
-`SceneBase` is pre-injected when the file loads; its source is at `reference/base_sim/scene_base.py`, read-only.
+Export `RESIDUAL_ENV`, a subclass of `SceneBase`, as the only dynamics implementation.
+`SceneBase` is injected when the file loads; its source is at `reference/base_sim/scene_base.py`, read-only, and you do not import it.
 It supplies the robot, its home pose and gripper conventions, the observation types, the render camera and the scene's bodies; it holds no mechanism and no calibration.
-The base loads the scene: every body the scene manifest lists, as the deployment builds it, with its shapes, mesh files, joints, joint limits, hard stops and contact margins, and each observed object's body under its observed name.
+The base loads the scene: every body the scene manifest lists, with its shapes, meshes, joints, limits, hard stops and contact margins, and each observed object's body under its observed name.
 Do not build bodies and do not override `initialize_pybullet`.
-A body no observation names stands at the pose the manifest lists; an observed body takes its pose from each state.
-An observed body with a static base (a platform, a wall, a fixed switch housing) stands at the pose the level's scene has it at, whatever noise one observation of it carries; only a state that shows it moved by more than that noise moves it.
-The manifest records no masses, frictions, restitution or damping, so the loaded bodies do not have the deployment's: a body loaded from a URDF file has the file's masses, a moving body built from shapes has the mass of its volume at 1000 kg/m^3, and every material is PyBullet's default (lateral friction 0.5, spinning and rolling friction 0, restitution 0 and damping 0.04).
+A body no observation names stands at its manifest pose; an observed body takes its pose from each state.
+An observed body with a static base stands at the pose the level's scene has it at, whatever noise one observation of it carries; only a state that shows it moved by more than that noise moves it.
+The manifest records no masses or materials: a body from a URDF file has the file's masses, a moving body built from shapes has the mass of its volume at 1000 kg/m^3, and every material is PyBullet's default (lateral friction 0.5, spinning and rolling friction 0, restitution 0 and damping 0.04).
 Your model declares no parameters and adds no mechanisms; it may set a body's physical values once, in `_on_scene_loaded` with `p.changeDynamics`.
-Get a body's id from `self.body(name)` or from its object's `id` each time you use it; do not keep a copy, because the base loads another level's scene when a state of that level is set.
-Override `_on_scene_loaded(self)` to set up what your model keeps per body (a joint index, a joint motor setting): the base calls it after every load.
-Observed poses set body poses through the base; features no pose carries (a switch reading, a level, a flag) round-trip through the base's feature store unless you override `_set_domain_specific_state` and `_get_domain_specific_feature` to back them with joints or your own state, calling `super()` for the rest.
-Declare `RESIDUAL_FEATURES` on the class or module as `{type_name: [feature_name, ...]}`, naming the observed quantities the scene reproduces; the deployment gate requires it, and it may be empty.
-Export only `RESIDUAL_ENV`.
+Get a body's id from `self.body(name)` or its object's `id` each time you use it, because the base loads another level's scene when a state of that level is set.
+Override `_on_scene_loaded(self)` to set up what your model keeps per body (a joint index, a joint motor setting); the base calls it after every load.
+Features no pose carries (a reading, a counter, a flag) round-trip through the base's feature store unless you override `_set_domain_specific_state` and `_get_domain_specific_feature`, calling `super()` for the rest.
+Declare `RESIDUAL_FEATURES` as `{type_name: [feature_name, ...]}`, naming the observed quantities the scene reproduces; the deployment gate requires it, and it may be empty.
 
 ```python
 # SceneBase and np are supplied by the loader.
@@ -191,12 +189,11 @@ class MyScene(SceneBase):
 RESIDUAL_ENV = MyScene
 ```
 
-`widget` above illustrates the structure; use this environment's manifest, types and features.
-A body's origin can be away from the observed pose reference, and a joint reading needs your mapping; check that `sim.reset(current=True)` reconstructs the initial observation before relying on the scene.
+A body's origin can differ from the observed pose reference, and a joint reading needs your mapping: check that `sim.reset(current=True)` reconstructs the initial observation.
 __LEVEL_SCENES__
 
 <!-- section: level_scenes_loaded -->
-The fit replays the recordings of every level with your current model, each in the scene of its own level: `reference/scene/levels/` holds the manifest of every level played so far, and the base loads the scene a state belongs to.
+The fit replays the recordings of every level in the scene of that level: `reference/scene/levels/` holds the manifest of every level played so far.
 So write mechanisms that hold for every level's objects, counts and sizes: read positions and sizes from the state or the bodies, not from the numbers of one level.
 
 <!-- section: level_scenes_loaded_no_fit -->
@@ -222,10 +219,10 @@ A body of another kind keeps the size you build it with, and a rehearsal names t
 When a level adds objects that your scene does not load, edit `initialize_pybullet` to load them too; the harness rebuilds your world when the file changes.
 
 <!-- section: static_poses -->
-An observed body with a static base (a platform, a wall, a fixed switch housing) stands at the pose the level's scene has it at, whatever noise one observation of it carries; only a state that shows it moved by more than that noise moves it.
+An observed body with a static base stands at the pose the level's scene has it at, whatever noise one observation of it carries; only a state that shows it moved by more than that noise moves it.
 
 <!-- section: static_poses_plain -->
-An observed body with a static base (a platform, a wall, a fixed switch housing) stands at the pose the level's scene has it at; only a state that shows it clearly moved moves it.
+An observed body with a static base stands at the pose the level's scene has it at; only a state that shows it clearly moved moves it.
 
 <!-- section: undeclared_materials_kept -->
 Undeclared, a material keeps the value your scene gives it, or PyBullet's default: lateral friction 0.5, spinning and rolling friction 0, restitution 0 and damping 0.04.
@@ -248,11 +245,11 @@ The recordings narrow the range only where they test the material, so put your b
 
 <!-- section: undeclared_materials_declared_only -->
 Undeclared, a material keeps the value your scene gives it, or PyBullet's default (lateral friction 0.5, spinning and rolling friction 0, restitution 0 and damping 0.04), in the fit and in every joint draw of `sim.run`.
-No draw varies it, so a rehearsal says nothing about a material you did not declare, and neither does `physics_sweep`.
+No draw varies it, so a rehearsal and `physics_sweep` say nothing about a material you did not declare.
 Declare each material that a plan's outcome can turn on: the fit then measures it, and the draws carry what the recordings leave open.
 The plausible ranges are __PLAUSIBLE_RANGES__.
 A declared material's range covers at least its plausible range: a narrower declared range is widened to it, and the model status lists each one widened.
-The recordings narrow the range only where they test the material, so put your best value in `init_value`.
+The recordings narrow a range only where they test the material, so put your best value in `init_value`.
 
 <!-- section: undeclared_materials_fitted -->
 Undeclared, a material is not fitted: the fit and every rollout keep the value your scene gives it, or PyBullet's default (lateral friction 0.5, spinning and rolling friction 0, restitution 0 and damping 0.04).
@@ -264,42 +261,29 @@ The fit moves a value only where the recordings test the material, so put your b
 <!-- section: dynamics -->
 ## Step and restoration behavior
 
-Each primitive action advances the base physics, updates declared model memory, then calls `_domain_specific_step` once.
-Forces applied by that hook take effect during the following physics step.
-The hook has engine access, including forces, torques, body properties and constraints; pass `physicsClientId=self._physics_client_id` to PyBullet calls.
-Use real engine constraints for bodies that must move together.
-Use the base's command and state restoration helpers where available so attachments and pending effects survive planning branches.
-Do not implement a physical joint by repeatedly writing the follower's pose.
-
-Keep simple mechanisms in helper functions with explicit inputs and outputs.
-Apply a mechanism to every relevant object or pair, using stable object names for remembered state.
-Do not put mutable model state on shared `Object` instances or class attributes.
-Make engine properties survive `_set_state` and body recreation; `_on_agent_params_changed` can apply __CHANGED_CONSTANTS__, but a reset may recreate a body afterward.
-Restore any extra engine state your model creates and verify that replay from a saved state matches continuous execution.
-If inferred memory creates attachments or other persistent engine effects, implement `restore_model_state(self)` to realize them immediately after reset, before controller initiation and motion planning.
-The hook must be idempotent: do not step physics, advance counters, snap poses, or infer new joints there.
-For rigid links inferred by your own observation-driven model, call `self.restore_model_attachments([(name_a, name_b), ...])` from this hook and when the inferred links change during dynamics.
-This registers links for held-assembly collision checking and snapshot restoration; creating an unregistered engine constraint is insufficient.
-The helper does not supply attachment rules or infer links from the real environment.
-Run `sim.reset(current=True).check_restore()` after model edits and before trusting a held-assembly rehearsal.
-It checks pose and inferred-memory round trips in fresh worlds without physical steps; a pass does not establish that your inferred memory is correct.
+Each primitive action advances the base physics, updates declared model memory, then calls `_domain_specific_step` once; forces applied there act during the next physics step.
+The hook has full engine access; pass `physicsClientId=self._physics_client_id` to PyBullet calls.
+Join bodies that must move together with engine constraints, never by writing the follower's pose each step.
+Use the base's command and state restoration helpers where available, so attachments and pending effects survive planning branches.
+Apply a mechanism to every relevant object or pair, and key remembered state by object name, not on shared `Object` instances or class attributes.
+Make engine properties survive `_set_state` and body recreation: `_on_agent_params_changed` can apply __CHANGED_CONSTANTS__, but a reset may recreate a body afterward.
+Restore any extra engine state your model creates, and verify that replay from a saved state matches continuous execution.
+If inferred memory creates attachments or other persistent engine effects, implement `restore_model_state(self)` to realize them right after a reset, before controller initiation and motion planning.
+The hook must be idempotent: do not step physics, advance counters, snap poses or infer new joints there.
+For rigid links your model infers, call `self.restore_model_attachments([(name_a, name_b), ...])` from this hook and whenever the links change; it registers them for held-assembly collision checking and snapshot restoration, which an unregistered engine constraint does not get.
+Run `sim.reset(current=True).check_restore()` after model edits; it checks pose and memory round trips, not that the inferred memory is correct.
 
 For geometric conditions, transform a learned local offset by the object's orientation before comparing contact points.
-Declare offsets, distances, rates and thresholds as parameters with finite plausible bounds.
-Check that recorded positive and negative examples separate before choosing a cutoff.
-Share a threshold between a mechanism and its predicate, and match completion thresholds to the model's output range.
-Keep the base's existing physics unless the recorded trajectories support changing it.
+Declare offsets, distances, rates and thresholds as parameters with finite bounds, and check that recorded positive and negative examples separate before choosing a cutoff.
+Keep the base's physics unless the recordings support changing it.
 
 <!-- section: memory -->
 ## Hidden model state
 
 When a mechanism needs memory, declare `MODEL_STATE_INIT` on the subclass as a dict or a callable returning a fresh dict.
-The optional classmethod `update_model_state(observation, model_state, params, action)` updates that dict in place, once per primitive action.
-It receives sanitized observable features, the current parameter values and the action.
-It must be a pure observation-driven update: no engine access, external side effects or privileged state.
+The optional classmethod `update_model_state(observation, model_state, params, action)` updates that dict in place, once per primitive action, from observable features, the parameter values and the action only: no engine access, side effects or privileged state.
 The first observation initializes memory without advancing it.
-Store counters, accumulated quantities, previous observed values for edge detection, and irreversible flags here.
-Key object-specific entries by `obj.name` and pair-specific entries by both names.
+Store counters, accumulated quantities, previous observed values and irreversible flags, keyed by `obj.name` (by both names for a pair).
 
 ```python
 class MyDynamics(__BASE_CLASS__):
@@ -318,11 +302,9 @@ class MyDynamics(__BASE_CLASS__):
         apply_readouts_and_forces(self, self.model_state)
 ```
 
-Implement the illustrative helper above to turn inferred memory into observable outputs or engine effects.
-The runtime carries independent copies in `State.latent` across prediction, resets and planning branches; read the instance's current dict through `self.model_state`.
-Execution tracking uses the same callback on real observations; this is an inferred state estimate and inherits __ESTIMATE_ERRORS__.
-Do not treat it as measured truth or as a particle filter.
-Prefer observable predicates when their readings already carry the necessary signal.
+Turn the memory into observable outputs or engine effects in `_domain_specific_step`, reading it through `self.model_state`.
+The runtime carries independent copies in `State.latent` across prediction, resets and planning branches.
+Execution tracking runs the same callback on real observations: the result is an estimate that inherits __ESTIMATE_ERRORS__, not measured truth.
 
 <!-- section: physical_params -->
 ## Supplied physical parameter menu

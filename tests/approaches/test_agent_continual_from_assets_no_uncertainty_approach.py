@@ -152,14 +152,9 @@ ARM_WORDING: Dict[Tuple[str, str], Tuple[List[str], List[str]]] = {
         "A predicate inferred from model memory is an inference, not a "
         "measured fact."
     ]),
-    ("play_system", "model_gate_fit"): ([
-        "Loading a model does not itself enable automatic rehearsal; use "
-        "`sim` to check plans before execution."
-    ], ["Use `sim` to check plans before execution."]),
     ("play_system", "model_repair_point_estimate"): ([
-        "   A parameter sweep cannot detect an omitted mechanism, and no "
-        "ensemble of candidates is carried: choose the candidate the "
-        "recordings support best, then act.",
+        "   No ensemble of candidates is carried: choose the candidate "
+        "the recordings support best, then act.",
         "Record candidate comparisons and rejected hypotheses in the "
         "journal.",
     ], [
@@ -213,9 +208,6 @@ ARM_WORDING: Dict[Tuple[str, str], Tuple[List[str], List[str]]] = {
         "Repeated rehearsals at the same state and dynamics (`trials>=2`) "
         "check controller reliability.",
     ]),
-    ("subclass_model", "memory"):
-    (["Do not treat it as measured truth or as a particle filter."],
-     ["Do not treat it as measured truth."]),
 }
 # The switches No uncertainty turns off (common.yaml turns most of them on).
 NO_UNCERTAINTY_OFF = (
@@ -742,7 +734,7 @@ def test_prompt_offers_the_fit_and_names_nothing_the_arm_leaves_out(
     assert "latest observation as the current state" in prompt
     assert "the fitted value of each parameter" in prompt
     assert "starts every body at rest" in prompt
-    assert "Use `sim` to check plans before execution." in prompt
+    assert "check plans in `sim` before you run them." in prompt
     assert "(`trials>=2`) check controller reliability. |" in prompt
     # Nothing is described as withheld, switched off or forbidden.
     for absent in ("No explicit uncertainty", "do not average",
