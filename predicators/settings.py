@@ -1388,6 +1388,12 @@ class GlobalSettings:
     fan_ramp_rise = 0.003
     # Extra exposed landing length, without moving the target or adding walls.
     fan_ramp_landing_extension = 0.10
+    # Additions to the last leg of the test course, both off by default.
+    # A slot of this width, in metres, in front of the target deck.
+    fan_test_slot_width = 0.0
+    # A second downhill ramp of this length, in metres, in front of the
+    # target deck (and of the slot, when there is one).
+    fan_test_second_ramp_length = 0.0
     fan_train_num_pos_x = 3
     fan_train_num_pos_y = 3
     # The historical arena's test split was 6 x 6. The loc bounds in

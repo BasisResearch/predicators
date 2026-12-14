@@ -1060,19 +1060,47 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
             if not 0.0 <= landing_extension <= 0.10:
                 raise ValueError(
                     "Fan ramp landing extension must be in [0, 0.10]")
+            # The test course can add a second ramp and a slot to its last
+            # leg. Each ramp drops by the same rise, so the decks before the
+            # second ramp stand one rise higher and the target deck stays at
+            # table height.
+            slot = CFG.fan_test_slot_width if transfer else 0.0
+            ramp2 = CFG.fan_test_second_ramp_length if transfer else 0.0
+            if not 0.0 <= slot <= 0.04:
+                raise ValueError("Fan test slot width must be in [0, 0.04]")
+            if not 0.0 <= ramp2 <= 0.20:
+                raise ValueError(
+                    "Fan test second ramp length must be in [0, 0.20]")
+            mid = self.table_height + (rise if ramp2 > 0 else 0.0)
+            top = mid + rise
             if transfer:
-                initial[self._platforms[0]] = slab(
-                    0.51, start_y, 0.32, 0.36, self.table_height + rise,
-                    (self.table_height + rise) / 2)
+                leg_y = start_y + 0.14
+                deck_y = leg_y + ramp2 + slot
+                initial[self._platforms[0]] = slab(0.51, start_y, 0.32, 0.36,
+                                                   top, top / 2)
                 initial[self._platforms[1]] = slab(
                     (1.07 + turn_x + 0.16 + landing_extension) / 2, start_y,
-                    turn_x + 0.16 + landing_extension - 1.07, 0.28,
-                    self.table_height, self.table_height / 2)
-                initial[self._platforms[2]] = slab(turn_x,
-                                                   (start_y + 0.14 + 2.02) / 2,
-                                                   0.28, 2.02 - start_y - 0.14,
+                    turn_x + 0.16 + landing_extension - 1.07, 0.28, mid,
+                    mid / 2)
+                initial[self._platforms[2]] = slab(turn_x, (deck_y + 2.02) / 2,
+                                                   0.28, 2.02 - deck_y,
                                                    self.table_height,
                                                    self.table_height / 2)
+                if ramp2 > 0:
+                    # Descends along +y, from the landing to the target deck.
+                    initial[self._platforms[4]] = dict(slab(
+                        turn_x, leg_y + ramp2 / 2, 0.28, ramp2, mid, mid / 2),
+                                                       rot=np.pi / 2,
+                                                       rise=rise)
+                if ramp2 > 0 or slot > 0:
+                    # Keep the target on the shortened deck, clear of both
+                    # of its ends.
+                    lo, hi = deck_y + 0.07, 2.02 - 0.07
+                    if lo > hi:
+                        raise ValueError("The test course leaves no room "
+                                         "for the target deck")
+                    initial[self._target]["y"] = float(
+                        np.clip(target_xy[1], lo, hi))
                 ramp_width = 0.28
             else:
                 initial[self._platforms[0]] = slab(
@@ -1089,11 +1117,11 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
                         0.90, y, 1.10, 0.002, self.boundary_wall_height,
                         self.table_height + self.boundary_wall_height / 2)
                 ramp_width = 0.70
-            initial[self._platforms[-1]] = dict(slab(
-                0.87, start_y if transfer else 1.65, 0.40, ramp_width,
-                self.table_height + rise, (self.table_height + rise) / 2),
-                                                rise=rise)
-            initial[self._ball]["z"] += rise
+            initial[self._platforms[3]] = dict(slab(
+                0.87, start_y if transfer else 1.65, 0.40, ramp_width, top,
+                top / 2),
+                                               rise=rise)
+            initial[self._ball]["z"] += rise * (2 if ramp2 > 0 else 1)
             initial[self._target]["x"] = turn_x
             # Keep the wider ramp scene centered on the robot. Fans are
             # translated by _fan_bank_poses(), so translate every other

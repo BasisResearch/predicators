@@ -463,6 +463,119 @@ def test_ramp_geometry_gravity_and_model_restore(landing_extension, ramp_rise):
         p.disconnect(restarted._physics_client_id)
 
 
+def _course_config(slot, ramp2, **extra):
+    return {
+        "env": "pybullet_fan",
+        "seed": 0,
+        "num_train_tasks": 1,
+        "num_test_tasks": 1,
+        "fan_exposed_transfer": True,
+        "fan_inertial_transfer": True,
+        "fan_ramp_transfer": True,
+        "fan_ramp_landing_extension": 0.10,
+        "fan_ramp_rise": 0.003,
+        "fan_train_num_walls_per_task": [0],
+        "fan_test_num_walls_per_task": [0],
+        "fan_test_slot_width": slot,
+        "fan_test_second_ramp_length": ramp2,
+        **extra
+    }
+
+
+def _surface_z(env, x, y):
+    hit = p.rayTest((x, y, 0.8), (x, y, 0.1),
+                    physicsClientId=env._physics_client_id)[0]
+    return hit[3][2] if hit[0] >= 0 else None
+
+
+@pytest.mark.parametrize("slot,ramp2", [(0.02, 0.0), (0.0, 0.14),
+                                        (0.02, 0.14)])
+def test_test_course_slot_and_second_ramp(slot, ramp2):
+    """The test course gains a slot and a second ramp; training does not."""
+    utils.reset_config(_course_config(0.0, 0.0))
+    plain = PyBulletFanEnv(use_gui=False)
+    plain_train = plain.reset("train", 0).copy()
+    plain_test = plain.reset("test", 0).copy()
+    p.disconnect(plain._physics_client_id)
+    utils.reset_config(_course_config(slot, ramp2))
+    env = PyBulletFanEnv(use_gui=False)
+    base = base_simulator_class("pybullet_fan")(use_gui=False)
+    try:
+        rise = 0.003
+        train = env.reset("train", 0)
+        # The training level is the benchmark's, object for object.
+        assert sorted(o.name for o in train) == sorted(o.name
+                                                       for o in plain_train)
+        for obj in plain_train:
+            twin = next(o for o in train if o.name == obj.name)
+            assert np.allclose(train[twin], plain_train[obj])
+        test = env.reset("test", 0)
+        ramps = sorted(test.get_objects(env._ramp_type), key=lambda o: o.name)
+        assert len(ramps) == (2 if ramp2 > 0 else 1)
+        base._set_state(test)
+        restored = base._get_state()
+        for ramp in ramps:
+            assert np.allclose(restored[ramp], test[ramp], atol=1e-5)
+        steps = 2 if ramp2 > 0 else 1
+        bay, landing, deck = env._platforms[:3]
+        assert test.get(bay, "z_len") == pytest.approx(0.4 + steps * rise)
+        assert test.get(landing,
+                        "z_len") == pytest.approx(0.4 + (steps - 1) * rise)
+        assert test.get(deck, "z_len") == pytest.approx(0.4)
+        plain_ball = next(o for o in plain_test if o.name == "ball")
+        assert test.get(env._ball, "z") == pytest.approx(
+            plain_test.get(plain_ball, "z") + (steps - 1) * rise)
+        x = test.get(env._target, "x")
+        leg_y = test.get(landing, "y") + test.get(landing, "y_len") / 2
+        deck_y = test.get(deck, "y") - test.get(deck, "y_len") / 2
+        assert deck_y == pytest.approx(leg_y + ramp2 + slot)
+        assert deck_y + 0.07 <= test.get(env._target, "y") <= 2.02 - 0.07
+        # Rays do not register the box decks, so read their bounding boxes.
+        boxes = {
+            o.name: p.getAABB(env._boundary_named(o).id,
+                              physicsClientId=env._physics_client_id)
+            for o in env._platforms if o in test
+        }
+        assert boxes["platform_2"][1][2] == pytest.approx(0.4, abs=1e-5)
+        assert boxes["platform_2"][0][1] == pytest.approx(deck_y, abs=1e-5)
+        before = boxes["ramp_1" if ramp2 > 0 else "platform_1"]
+        # The slot is the open gap between the deck and the body before it.
+        assert boxes["platform_2"][0][1] - before[1][1] == pytest.approx(
+            slot, abs=1e-5)
+        if ramp2 > 0:
+            ramp = ramps[1]
+            assert test.get(ramp, "rot") == pytest.approx(np.pi / 2)
+            assert test.get(ramp, "rise") == pytest.approx(rise)
+            for frac in (0.25, 0.75):
+                assert _surface_z(env, x,
+                                  leg_y + frac * ramp2) == pytest.approx(
+                                      0.4 + rise * (1 - frac), abs=1e-5)
+            # The second ramp sends a resting ball toward the target deck.
+            rolling = test.copy()
+            rolling.set(env._ball, "x", x)
+            rolling.set(env._ball, "y", leg_y + 0.25 * ramp2)
+            rolling.set(env._ball, "z", 0.4 + 0.75 * rise + env.ball_radius)
+            start_y = rolling.get(env._ball, "y")
+            for _ in range(40):
+                rolling = env.simulate(rolling, _noop(rolling))
+            assert rolling.get(env._ball, "y") > start_y + 0.01
+            assert rolling.get(env._ball, "z") > 0.40
+    finally:
+        p.disconnect(env._physics_client_id)
+        p.disconnect(base._physics_client_id)
+
+
+def test_test_course_additions_require_the_ramp():
+    """A slot or a second ramp without the first ramp is a config error."""
+    utils.reset_config(
+        _course_config(0.02,
+                       0.0,
+                       fan_ramp_transfer=False,
+                       fan_inertial_transfer=True))
+    with pytest.raises(ValueError, match="require the ramp"):
+        PyBulletFanEnv(use_gui=False)
+
+
 def test_ramp_fan_banks_have_separate_evenly_spaced_supports():
     """Fan posts touch the floor, stay off the deck, and cover each edge."""
     utils.reset_config({

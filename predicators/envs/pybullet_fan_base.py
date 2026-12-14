@@ -412,6 +412,10 @@ class PyBulletFanBaseEnv(PyBulletEnv):
             if not CFG.fan_inertial_transfer:
                 raise ValueError("Ramp transfer requires inertial transfer")
             self._platforms.append(Object("ramp_0", self._ramp_type))
+            if CFG.fan_test_second_ramp_length > 0:
+                self._platforms.append(Object("ramp_1", self._ramp_type))
+        elif CFG.fan_test_second_ramp_length > 0 or CFG.fan_test_slot_width > 0:
+            raise ValueError("The test course additions require the ramp")
 
         # Ball
         self._ball = Object("ball", self._ball_type)
