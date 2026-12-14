@@ -2216,6 +2216,27 @@ class GlobalSettings:
     # settle is a fixed time and never a wait for rest.
     bridge_goal_settle_substeps = 60
 
+    # Balance2 (the bridge scene with one narrow fixed leg): span counts
+    # for the train/test task distributions; the body pool is their max.
+    balance2_train_span_blocks = 2
+    balance2_test_span_blocks = 4
+    # Density of material 1 over the density of material 0. A block's
+    # mass is its density times its length.
+    balance2_density_ratio = 3.0
+    # Width of the fixed leg along the beam, in metres.
+    balance2_leg_width = 0.02
+    # Each span block's length is drawn from this range, in metres.
+    balance2_span_length_range = (0.06, 0.14)
+    # Certify a candidate balance only once every robot link is at least
+    # this far from every block, and after this many physics substeps of
+    # free settling (480 is two seconds).
+    balance2_goal_robot_clearance = 0.01
+    balance2_goal_settle_substeps = 480
+    # A balance counts once it has held for this many steps in a row with
+    # the robot clear. A beam that tips within the dwell falls while the
+    # episode still runs, so the level's fall rule applies to it.
+    balance2_goal_dwell_steps = 24
+
     # bridge policy parameters
     bridge_policy = "learned_ldl"  # default bridge policy
 
@@ -2954,6 +2975,7 @@ class GlobalSettings:
                     # Bridge plans are long (up to ~27 options in the
                     # full variant), each option ~60-100 low-level steps.
                     "pybullet_bridge": 3000,
+                    "pybullet_balance2": 3000,
                     "pybullet_switch": 2000,
                     "pybullet_barrier": 2000,
                     # Busyboard plans are short in options (a few presses

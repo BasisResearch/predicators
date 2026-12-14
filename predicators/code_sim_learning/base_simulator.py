@@ -8,6 +8,7 @@ from functools import lru_cache
 from typing import Any, Dict, List, Optional, Set, Tuple, Type
 
 from predicators import utils
+from predicators.envs.pybullet_balance2_base import PyBulletBalance2BaseEnv
 from predicators.envs.pybullet_balloons_base import PyBulletBalloonsBaseEnv
 from predicators.envs.pybullet_boil_base import PyBulletBoilBaseEnv
 from predicators.envs.pybullet_bridge_base import PyBulletBridgeBaseEnv
@@ -93,6 +94,11 @@ class _BridgeModelBase(_VisibleModelMixin, PyBulletBridgeBaseEnv):
     """Bridge geometry and readouts without glue/cure laws or tasks."""
 
 
+class _Balance2ModelBase(_VisibleModelMixin, PyBulletBalance2BaseEnv):
+    """Balance2 geometry and readouts, every block of one density, without
+    glue/cure laws, the fall law or tasks."""
+
+
 class _DominoModelBodies(DominoBodiesComponent):
     """Concrete body component without predicate/task semantics."""
 
@@ -136,6 +142,7 @@ def base_simulator_class(env_name: str) -> Optional[Type[PyBulletEnv]]:
         "pybullet_boil": _BoilModelBase,
         "pybullet_fan": _FanModelBase,
         "pybullet_bridge": _BridgeModelBase,
+        "pybullet_balance2": _Balance2ModelBase,
         "pybullet_domino": _DominoModelBase,
     }
     if env_name in visible:
