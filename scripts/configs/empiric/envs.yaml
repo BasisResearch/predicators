@@ -77,6 +77,34 @@ ENVS:
       balance2_goal_robot_clearance: 0.01
       balance2_goal_settle_substeps: 480
       balance2_goal_dwell_steps: 24
+  # The same levels with the order of the blocks along the test beam
+  # fixed by the goal. Parked like balance2.
+  balance2_v2:
+    NAME: pybullet_balance2
+    SKIP: true
+    FLAGS:
+      max_initial_demos: 0
+      horizon: 3000
+      skill_place_settle_preload_force: 3.0
+      wait_option_max_steps: 120
+      pybullet_birrt_contact_margin: -0.005
+      pybullet_pin_held_weld_assemblies: true
+      continual_obs_noise_position: 0.005
+      continual_obs_noise_orientation: 0.02
+      continual_obs_noise_scalar: 0.0
+      continual_steps_per_level: 10000
+      num_train_tasks: 1
+      balance2_train_span_blocks: 2
+      balance2_test_span_blocks: 4
+      balance2_density_ratio: 3.0
+      balance2_leg_width: 0.02
+      balance2_span_length_range: [0.06, 0.14]
+      pybullet_grasp_max_force: 10000.0
+      bridge_lift_before_transit: true
+      balance2_goal_robot_clearance: 0.01
+      balance2_goal_settle_substeps: 480
+      balance2_goal_dwell_steps: 24
+      balance2_test_fixed_order: true
   # Boil: one jug in training, two jugs on the test level, with the 5 cm
   # faucet tolerance.
   boil:

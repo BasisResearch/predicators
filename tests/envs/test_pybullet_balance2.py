@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import List, Sequence
+from typing import List, Optional, Sequence
 
 import numpy as np
 import pybullet as p
@@ -52,13 +52,19 @@ def _hold(env: PyBulletBalance2Env) -> Action:
     return Action(np.array(env._pybullet_robot.get_joints(), dtype=np.float32))
 
 
-def _beam_state(env: PyBulletBalance2Env, init: State,
-                seat_offset: float) -> State:
+def _beam_state(env: PyBulletBalance2Env,
+                init: State,
+                seat_offset: float,
+                order: Optional[Sequence[str]] = None) -> State:
     """``init`` with its span blocks glued into one row that lies on the leg
-    top, the centre of mass ``seat_offset`` metres off the leg centre along
-    x."""
+    top, the centre of mass ``seat_offset`` metres off the leg centre along x.
+
+    The blocks follow ``order`` (names) along +x, or their name order.
+    """
     state = init.copy()
     spans = _spans(state)
+    if order is not None:
+        spans = [next(b for b in spans if b.name == name) for name in order]
     leg = next(o for o in state if o.type.name == "leg")
     ratio = CFG.balance2_density_ratio
     weights = np.array([
@@ -85,10 +91,13 @@ def _beam_state(env: PyBulletBalance2Env, init: State,
     return state
 
 
-def _com_offset_of_middle(state: State) -> float:
+def _com_offset_of_middle(state: State,
+                          order: Optional[Sequence[str]] = None) -> float:
     """How far the centre of mass of the butted row is from the row's middle,
     in metres."""
     spans = _spans(state)
+    if order is not None:
+        spans = [next(b for b in spans if b.name == name) for name in order]
     ratio = CFG.balance2_density_ratio
     weights = np.array([
         state.get(b, "half_x") *
@@ -285,6 +294,190 @@ def test_leg_width_sets_the_seat_tolerance(env, split):
             fell = any(fallen_blocks(s) for s in states)
             assert fell != rests, (split, sign, offset)
             assert env._Balanced_holds(states[-1], [env._fixed_leg]) == rests
+
+
+def _single_name(state: State) -> str:
+    """The name of the block whose material no other block has."""
+    spans = _spans(state)
+    materials = [state.get(b, "material") for b in spans]
+    (single, ) = [
+        b.name for b, m in zip(spans, materials) if materials.count(m) == 1
+    ]
+    return single
+
+
+def _ordered_env(seed: int) -> PyBulletBalance2Env:
+    _configure(seed=seed, balance2_test_fixed_order=True)
+    return PyBulletBalance2Env(use_gui=False)
+
+
+def test_fixed_order_goal_names_a_row_with_the_single_block_at_an_end():
+    """With the setting on, the test goal fixes the order of the blocks, the
+    single-material block is at an end of it, and the level is otherwise the
+    level of the free-order setting.
+
+    The training goal is unchanged.
+    """
+    cases, ends = set(), set()
+    for seed in range(8):
+        _configure(seed=seed)
+        free = PyBulletBalance2Env(use_gui=False)
+        free_train = free.get_train_tasks()[0]
+        free_test = free.get_test_tasks()[0]
+        free.dispose()
+        env = _ordered_env(seed)
+        again = _ordered_env(seed)
+        try:
+            train, test = env.get_train_tasks()[0], env.get_test_tasks()[0]
+            evaluator = test.evaluator
+            assert isinstance(evaluator, Balance2Evaluator)
+            order = list(evaluator.required_order)
+            assert sorted(order) == [b.name for b in _spans(test.init)]
+            # The same seed gives the same order.
+            assert again.get_test_tasks()[0].evaluator.required_order == \
+                evaluator.required_order
+            single = _single_name(test.init)
+            assert single in (order[0], order[-1])
+            ends.add(order.index(single))
+            cases.add(
+                next(
+                    test.init.get(b, "material") for b in _spans(test.init)
+                    if b.name == single))
+            # The goal states the order as neighbour atoms and in text.
+            pairs = {
+                frozenset(o.name for o in atom.objects)
+                for atom in test.goal if atom.predicate.name == "EndToEnd"
+            }
+            assert pairs == {frozenset(p) for p in zip(order, order[1:])}
+            assert {a.predicate.name
+                    for a in test.goal} == {"Balanced", "EndToEnd"}
+            assert ", ".join(order) in test.goal_nl
+            assert ", ".join(order) in evaluator.objective_description()
+            for text in (test.goal_nl, evaluator.objective_description()):
+                assert "densit" not in text and "mass" not in text
+                assert "heav" not in text and "light" not in text
+            # The first block of the order starts on the assembly row.
+            first = next(b for b in _spans(test.init) if b.name == order[0])
+            assert test.init.get(first,
+                                 "y") == pytest.approx(env.assembly_row_y)
+            # The blocks and the leg are those of the free-order level.
+            for blk in _spans(test.init):
+                other = next(o for o in free_test.init if o.name == blk.name)
+                for feat in ("half_x", "material"):
+                    assert test.init.get(blk, feat) == \
+                        free_test.init.get(other, feat)
+            leg = next(o for o in free_test.init if o.type.name == "leg")
+            assert test.init.get(env._fixed_leg,
+                                 "x") == free_test.init.get(leg, "x")
+            # Training: the free-order goal and the same level.
+            assert train.evaluator.required_order == ()
+            assert {a.predicate.name for a in train.goal} == {"Balanced"}
+            assert train.goal_nl == free_train.goal_nl
+            for obj in train.init:
+                other = next(o for o in free_train.init if o.name == obj.name)
+                assert np.allclose(train.init[obj], free_train.init[other])
+        finally:
+            env.dispose()
+            again.dispose()
+            _configure()
+    assert cases == {0.0, 1.0}
+    assert ends == {0, 3}
+
+
+def test_setting_off_leaves_the_order_free(env):
+    """By default no order is asked for, and a row in any order wins."""
+    _configure()
+    task = env.get_test_tasks()[0]
+    assert task.evaluator.required_order == ()
+    assert {a.predicate.name for a in task.goal} == {"Balanced"}
+    assert "order" not in task.goal_nl
+    names = [b.name for b in _spans(task.init)]
+    shuffled = names[1:] + names[:1]
+    state = _beam_state(env, task.init, 0.0, order=shuffled)
+    assert task.evaluator.wrong_order(state) is None
+    assert task.evaluator.verdict_note([state], None) == ""
+
+
+@pytest.mark.parametrize("seed", [0, 4])
+def test_fixed_order_decides_which_beam_wins(seed):
+    """The required row and its mirror image win at the balance point.
+
+    A beam in another order balances too, but it cannot win, and the
+    evaluator says why.
+    """
+    env = _ordered_env(seed)
+    try:
+        task = env.get_test_tasks()[0]
+        evaluator = task.evaluator
+        order = list(evaluator.required_order)
+        leg = env._fixed_leg
+        dwell = CFG.balance2_goal_dwell_steps
+        for row in (order, order[::-1]):
+            env.reset("test", 0)
+            env._set_state(_beam_state(env, task.init, 0.0, order=row))
+            states = [env._get_state()] + list(_run(env, dwell + 6))
+            assert all(atom.holds(states[-1]) for atom in task.goal)
+            assert evaluator.wrong_order(states[-1]) is None
+            assert evaluator.verdict_note(states, None) == ""
+            assert evaluator.terminated_trajectory(states)
+            assert env.episode_terminated(states)
+            ok, reason = env.check_episode_trajectory(states, [])
+            assert ok, reason
+        # The single block moved from its end to the second place.
+        wrong = [order[1], order[0]] + order[2:]
+        if _single_name(task.init) == order[-1]:
+            wrong = order[:2] + [order[3], order[2]]
+        env.reset("test", 0)
+        env._set_state(_beam_state(env, task.init, 0.0, order=wrong))
+        states = [env._get_state()] + list(_run(env, dwell + 6))
+        assert not any(fallen_blocks(s) for s in states)
+        assert env._Balanced_holds(states[-1], [leg])
+        assert not all(atom.holds(states[-1]) for atom in task.goal)
+        assert not evaluator.terminated_trajectory(states)
+        assert not env.episode_terminated(states)
+        assert not evaluator.solved(states, None)
+        ok, reason = evaluator._certify(states, None)
+        assert not ok
+        note = evaluator.verdict_note(states, None)
+        assert reason == note
+        assert ", ".join(wrong) in note and ", ".join(order) in note
+        # Blocks that are not yet one row get no such note.
+        assert evaluator.verdict_note([task.init], None) == ""
+    finally:
+        env.dispose()
+        _configure()
+
+
+def test_fixed_order_moves_the_balance_point_off_the_middle():
+    """With the single block at an end, the balance point of the required row
+    is farther from the row's middle than the leg is wide, for either
+    material."""
+    for seed in range(8):
+        env = _ordered_env(seed)
+        try:
+            task = env.get_test_tasks()[0]
+            offset = _com_offset_of_middle(task.init,
+                                           task.evaluator.required_order)
+            assert abs(offset) > CFG.balance2_leg_width / 2 + 0.005, seed
+        finally:
+            env.dispose()
+            _configure()
+
+
+def test_only_the_finger_pads_have_rolling_friction(env):
+    """The pads hold a block against rolling in the grasp; the blocks and the
+    leg have no rolling friction, so a beam on the leg is free to tip."""
+    client = env._physics_client_id
+    robot = env._pybullet_robot
+    for finger in (robot.left_finger_id, robot.right_finger_id):
+        info = p.getDynamicsInfo(robot.robot_id,
+                                 finger,
+                                 physicsClientId=client)
+        assert info[6] == pytest.approx(CFG.balance2_finger_rolling_friction)
+        assert info[6] > 0
+    env.reset("test", 0)
+    for body in [b.id for b in env._task_blocks()] + [env._fixed_leg.id]:
+        assert p.getDynamicsInfo(body, -1, physicsClientId=client)[6] == 0.0
 
 
 def test_fall_in_training_breaks_the_joints(env):

@@ -2236,6 +2236,14 @@ class GlobalSettings:
     # the robot clear. A beam that tips within the dwell falls while the
     # episode still runs, so the level's fall rule applies to it.
     balance2_goal_dwell_steps = 24
+    # Rolling friction of the gripper's finger pads. The span blocks have
+    # none, so that a beam on the leg is free to tip; the pads carry it so
+    # that a block does not roll in the grasp.
+    balance2_finger_rolling_friction = 0.01
+    # Whether the test goal fixes the order of the span blocks along the
+    # beam, with the block of the single material at one end of the row.
+    # Off: any order wins.
+    balance2_test_fixed_order = False
 
     # bridge policy parameters
     bridge_policy = "learned_ldl"  # default bridge policy

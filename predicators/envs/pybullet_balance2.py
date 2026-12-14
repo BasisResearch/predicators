@@ -35,8 +35,8 @@ The observable simulation core lives in
 """
 import json
 import logging
-from typing import Any, ClassVar, Dict, FrozenSet, List, Optional, Sequence, \
-    Set, Tuple
+from typing import Any, Callable, ClassVar, Dict, FrozenSet, List, Optional, \
+    Sequence, Set, Tuple
 
 import numpy as np
 import pybullet as p
@@ -94,13 +94,40 @@ class Balance2Evaluator(TaskEvaluator):
     """The balance goal, and on a test level the fall rule: a span block that
     tips over ends the level as a loss."""
 
-    def __init__(self,
-                 goal: Set[GroundAtom],
-                 lose_on_fall: bool,
-                 dwell_steps: int = 1) -> None:
+    def __init__(
+        self,
+        goal: Set[GroundAtom],
+        lose_on_fall: bool,
+        dwell_steps: int = 1,
+        required_order: Optional[Sequence[str]] = None,
+        row_order_fn: Optional[Callable[[State], Optional[List[str]]]] = None
+    ) -> None:
         super().__init__(goal)
         self.lose_on_fall = lose_on_fall
         self.dwell_steps = max(1, int(dwell_steps))
+        # The block names along the beam that the goal asks for; empty
+        # when any order wins. The reverse list is the same beam.
+        self.required_order: Tuple[str, ...] = tuple(required_order or ())
+        # Reads the block names along a complete row from a state, or
+        # None while the blocks do not form one row.
+        self._row_order_fn = row_order_fn
+
+    def wrong_order(self, state: State) -> Optional[List[str]]:
+        """The order of the blocks in ``state`` when they form one complete row
+        that is not the row the goal asks for, else None."""
+        if not self.required_order or self._row_order_fn is None:
+            return None
+        row = self._row_order_fn(state)
+        if row is None or tuple(row) in (self.required_order,
+                                         self.required_order[::-1]):
+            return None
+        return row
+
+    def _wrong_order_text(self, row: Sequence[str]) -> str:
+        return ("The span blocks are in a row in the order " + ", ".join(row) +
+                ". The goal needs the order " +
+                ", ".join(self.required_order) +
+                " (or its reverse), so this row does not count.")
 
     def lost(self, state: State) -> bool:
         """Whether ``state`` shows a fall that ends the level."""
@@ -135,13 +162,30 @@ class Balance2Evaluator(TaskEvaluator):
         del step_options, sim_env
         if any(self.lost(s) for s in states):
             return False, "A span block fell."
+        row = self.wrong_order(states[-1]) if states else None
+        if row is not None:
+            return False, self._wrong_order_text(row)
         return True, ""
+
+    def verdict_note(self,
+                     states: Sequence[State],
+                     step_options: Optional[Sequence[StepOption]],
+                     sim_env: Optional[Any] = None) -> str:
+        """Says so when the blocks form a complete row in an order other than
+        the goal's: such a beam can never win, however well it balances."""
+        del step_options, sim_env
+        row = self.wrong_order(states[-1]) if states else None
+        return self._wrong_order_text(row) if row is not None else ""
 
     def objective_description(self) -> str:
         text = ("Win by leaving every span block joined into one beam that "
                 "rests level on top of the leg and touches nothing else, "
                 "with the robot clear of the blocks. The beam must stay "
                 f"there, left alone, for {self.dwell_steps} steps in a row.")
+        if self.required_order:
+            text += (" Along the beam the blocks must be in this order: " +
+                     ", ".join(self.required_order) +
+                     ". The reverse order is the same beam.")
         if self.lose_on_fall:
             text += (" If the beam tips off the leg while the robot holds no "
                      "block, the level is lost.")
@@ -179,6 +223,10 @@ class PyBulletBalance2Env(PyBulletBalance2BaseEnv, PyBulletBridgeEnv):
         super().__init__(use_gui, **kwargs)
         self._Balanced = Predicate("Balanced", [self._leg_type],
                                    self._Balanced_holds)
+        # Two blocks that butt end to end, on either side of each other.
+        self._EndToEnd = Predicate("EndToEnd",
+                                   [self._block_type, self._block_type],
+                                   self._EndToEnd_holds)
 
     @classmethod
     def get_name(cls) -> str:
@@ -188,12 +236,13 @@ class PyBulletBalance2Env(PyBulletBalance2BaseEnv, PyBulletBridgeEnv):
     def predicates(self) -> Set[Predicate]:
         return {
             self._HandEmpty, self._Holding, self._HoldingBottle,
-            self._GlueEndB, self._NextToEnd, self._Attached, self._Balanced
+            self._GlueEndB, self._NextToEnd, self._Attached, self._Balanced,
+            self._EndToEnd
         }
 
     @property
     def goal_predicates(self) -> Set[Predicate]:
-        return {self._Balanced}
+        return {self._Balanced, self._EndToEnd}
 
     # -------------------------------------------------------------------------
     # Hidden material law
@@ -413,19 +462,9 @@ class PyBulletBalance2Env(PyBulletBalance2BaseEnv, PyBulletBridgeEnv):
             rest_z = leg_top + state.get(blk, "half_z")
             if abs(state.get(blk, "z") - rest_z) > self.balance_z_tol:
                 return False
-        # One row: order the blocks along the first block's long axis;
-        # each neighbouring pair must butt at an end face.
-        axis = self._block_rotation(state, blocks[0])[:2, 0]
-        row = sorted(
-            blocks,
-            key=lambda b:
-            (state.get(b, "x") * axis[0] + state.get(b, "y") * axis[1]))
-        for left, right in zip(row, row[1:]):
-            if not any(
-                    self._end_adjacent(state, a, face, b)
-                    for a, b in ((left, right), (right, left))
-                    for face in ("end_a", "end_b")):
-                return False
+        row = self._row(state)
+        if row is None:
+            return False
         # The leg centre is under one of the blocks.
         leg_xy = np.array([state.get(leg, "x"), state.get(leg, "y")])
         for blk in row:
@@ -440,6 +479,39 @@ class PyBulletBalance2Env(PyBulletBalance2BaseEnv, PyBulletBridgeEnv):
                     self.balance_under_tol:
                 return True
         return False
+
+    def _EndToEnd_holds(self, state: State, objects: Sequence[Object]) -> bool:
+        """The two blocks butt at an end face of each, in either direction."""
+        first, second = objects
+        if first == second:
+            return False
+        return any(
+            self._end_adjacent(state, a, face, b)
+            for a, b in ((first, second), (second, first))
+            for face in ("end_a", "end_b"))
+
+    def _row(self, state: State) -> Optional[List[Object]]:
+        """The span blocks of the state in their order along one row, when
+        every neighbouring pair butts end to end, else None.
+
+        The blocks are ordered along the first block's long axis.
+        """
+        blocks = state.get_objects(self._block_type)
+        if not blocks:
+            return None
+        axis = self._block_rotation(state, blocks[0])[:2, 0]
+        row = sorted(
+            blocks,
+            key=lambda b:
+            (state.get(b, "x") * axis[0] + state.get(b, "y") * axis[1]))
+        for left, right in zip(row, row[1:]):
+            if not self._EndToEnd_holds(state, [left, right]):
+                return None
+        return row
+
+    def _row_names(self, state: State) -> Optional[List[str]]:
+        row = self._row(state)
+        return None if row is None else [blk.name for blk in row]
 
     def _evaluator(self) -> Optional[Balance2Evaluator]:
         evaluator = self._current_task.evaluator
@@ -540,6 +612,22 @@ class PyBulletBalance2Env(PyBulletBalance2BaseEnv, PyBulletBridgeEnv):
         materials = [0, 1] + [int(rng.integers(2)) for _ in range(n_spans - 2)]
         return [materials[int(i)] for i in rng.permutation(n_spans)]
 
+    @staticmethod
+    def _draw_order(rng: np.random.Generator, spans: Sequence[Object],
+                    materials: Sequence[int]) -> List[Object]:
+        """A row order with the single-material block at one end.
+
+        That block is the first or the last of the list by an even draw,
+        and the other blocks are in a random order. The reverse list
+        names the same beam.
+        """
+        counts = [list(materials).count(m) for m in (0, 1)]
+        single = [b for b, m in zip(spans, materials) if counts[m] == 1]
+        ends = single[:1] or [spans[int(rng.integers(len(spans)))]]
+        rest = [b for b in spans if b != ends[0]]
+        order = ends + [rest[int(i)] for i in rng.permutation(len(rest))]
+        return order[::-1] if rng.integers(2) else order
+
     def _make_balance_tasks(self, num_tasks: int, rng: np.random.Generator,
                             n_spans: int, test: bool) -> List[EnvironmentTask]:
         length_lo, length_hi = CFG.balance2_span_length_range
@@ -588,10 +676,22 @@ class PyBulletBalance2Env(PyBulletBalance2BaseEnv, PyBulletBridgeEnv):
             start = float(
                 np.clip(start, self.workspace_x_lo + self.row_x_margin,
                         self.workspace_x_hi - self.row_x_margin - row_len))
+            # With a fixed order, the block that starts on the row is the
+            # first block of that order, so the row can still grow to
+            # the right. The draws of the order come after every other
+            # draw of the task's layout up to here, and nothing is drawn
+            # for them when the order is free.
+            order: Optional[List[Object]] = None
+            first = spans[0]
+            if test and CFG.balance2_test_fixed_order:
+                order = self._draw_order(rng, spans, materials)
+                first = order[0]
             stage_xy: Dict[Object, Tuple[float, float]] = {
-                spans[0]: (start + half_xs[0], self.assembly_row_y)
+                first:
+                (start + half_xs[spans.index(first)], self.assembly_row_y)
             }
-            staged: List[Object] = spans[1:] + [self._bottle]
+            staged: List[Object] = [b for b in spans if b != first
+                                    ] + [self._bottle]
             slot_order = rng.permutation(len(self.stage_slots))
             for obj, slot_index in zip(staged, slot_order):
                 slot_x, slot_y = self.stage_slots[int(slot_index)]
@@ -649,6 +749,11 @@ class PyBulletBalance2Env(PyBulletBalance2BaseEnv, PyBulletBridgeEnv):
                 }
 
             goal_atoms = {GroundAtom(self._Balanced, [self._fixed_leg])}
+            if order is not None:
+                goal_atoms |= {
+                    GroundAtom(self._EndToEnd, [left, right])
+                    for left, right in zip(order, order[1:])
+                }
             # Outcome only: the text does not say how to join the blocks
             # or where the beam balances.
             goal_nl = (
@@ -657,6 +762,12 @@ class PyBulletBalance2Env(PyBulletBalance2BaseEnv, PyBulletBridgeEnv):
                 "touching nothing else, so that it stays balanced there "
                 f"for {CFG.balance2_goal_dwell_steps} steps in a row when "
                 "left alone. The leg is fixed to the table.")
+            if order is not None:
+                goal_nl += (" Along the beam the blocks must be in this "
+                            "order: " + ", ".join(b.name for b in order) +
+                            ". The reverse order is the same beam. Glue "
+                            "does not come apart, so a beam joined in "
+                            "another order cannot win.")
             if CFG.balance2_goal_robot_clearance > 0:
                 goal_nl += (" Finish with the robot at least "
                             f"{CFG.balance2_goal_robot_clearance:g} m away "
@@ -665,14 +776,17 @@ class PyBulletBalance2Env(PyBulletBalance2BaseEnv, PyBulletBridgeEnv):
                 goal_nl += (" If the beam tips off the leg while the robot "
                             "holds no block, the level is lost.")
             tasks.append(
-                EnvironmentTask(
-                    init_state,
-                    goal_atoms,
-                    goal_nl=goal_nl,
-                    evaluator=Balance2Evaluator(
-                        goal_atoms,
-                        lose_on_fall=test,
-                        dwell_steps=CFG.balance2_goal_dwell_steps)))
+                EnvironmentTask(init_state,
+                                goal_atoms,
+                                goal_nl=goal_nl,
+                                evaluator=Balance2Evaluator(
+                                    goal_atoms,
+                                    lose_on_fall=test,
+                                    dwell_steps=CFG.balance2_goal_dwell_steps,
+                                    required_order=([b.name
+                                                     for b in order] if order
+                                                    is not None else None),
+                                    row_order_fn=self._row_names)))
 
         return self._add_pybullet_state_to_tasks(tasks)
 

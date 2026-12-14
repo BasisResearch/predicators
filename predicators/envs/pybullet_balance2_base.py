@@ -199,6 +199,20 @@ class PyBulletBalance2BaseEnv(PyBulletBridgeBaseEnv):
         physics_client_id, pybullet_robot, bodies = super(
             PyBulletBridgeBaseEnv, cls).initialize_pybullet(using_gui)
 
+        # The span blocks have no rolling friction (see
+        # span_rolling_friction), so nothing but sliding friction resists
+        # a block that turns between the finger pads. Without rolling
+        # friction at the pads, a block rolled as the fingers closed on
+        # it, and the grasp held it askew. The pads carry it here, so
+        # the contact of a beam with the leg stays free of it.
+        for finger_id in (pybullet_robot.left_finger_id,
+                          pybullet_robot.right_finger_id):
+            p.changeDynamics(
+                pybullet_robot.robot_id,
+                finger_id,
+                rollingFriction=CFG.balance2_finger_rolling_friction,
+                physicsClientId=physics_client_id)
+
         bodies["table_id"] = create_object(asset_path="urdf/table.urdf",
                                            position=cls.table_pos,
                                            orientation=cls.table_orn,
