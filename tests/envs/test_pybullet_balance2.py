@@ -16,8 +16,10 @@ from predicators import utils
 from predicators.code_sim_learning.scene_loader import SceneLayout, load_scene
 from predicators.code_sim_learning.scene_manifest import GeneratedAsset, \
     build_scene_manifest
+from predicators.envs import create_new_env
 from predicators.envs.pybullet_balance2 import FALL_TILT, Balance2Evaluator, \
     PyBulletBalance2Env, block_tilt, fallen_blocks
+from predicators.ground_truth_models import get_gt_nsrts, get_gt_options
 from predicators.settings import CFG
 from predicators.structs import Action, Object, State
 
@@ -572,8 +574,15 @@ def test_scene_manifest_builds_the_level(split, tmp_path):
 
 def test_skills_are_the_bridge_skills():
     """The option factory builds the five skills for this env."""
-    from predicators.ground_truth_models import \
-        get_gt_options  # pylint: disable=import-outside-toplevel
     _configure()
     names = sorted(o.name for o in get_gt_options("pybullet_balance2"))
     assert names == ["MoveTo", "PickBlock", "PickBottle", "Place", "Wait"]
+
+
+def test_no_symbolic_planner_model():
+    """The run pipeline builds its demonstrator without a planner model."""
+    utils.reset_config({"env": "pybullet_balance2"})
+    env_options = get_gt_options("pybullet_balance2")
+    balance_env = create_new_env("pybullet_balance2", use_gui=False)
+    assert get_gt_nsrts("pybullet_balance2", balance_env.predicates,
+                        env_options) == set()
