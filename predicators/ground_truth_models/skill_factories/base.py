@@ -1249,8 +1249,16 @@ class PhaseSkill:
                 else:
                     detail = ""
                     if self._last_plan_diagnostics:
-                        detail = (" Blocking contacts: " +
-                                  "; ".join(self._last_plan_diagnostics) + ".")
+                        clearance = max(CFG.pybullet_birrt_contact_margin,
+                                        CFG.pybullet_birrt_bystander_clearance)
+                        detail = (
+                            " Blocking contacts: " +
+                            "; ".join(self._last_plan_diagnostics) +
+                            ". Each distance is the gap to the named body, "
+                            "negative when the pose is inside it; the "
+                            f"planner asks for {clearance:.4f} m, so the "
+                            "pose must move away from each named body by "
+                            "that much less its distance.")
                     # A GOAL-config contact means the pose commanded by the
                     # option's parameters is itself infeasible - no path
                     # could ever reach it, so say that instead of blaming

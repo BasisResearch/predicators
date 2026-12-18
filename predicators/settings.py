@@ -159,6 +159,51 @@ class GlobalSettings:
     # refusal, for a scene that never rests.
     continual_rehearsal_still_start = False
     continual_rehearsal_still_wait = 120
+    # Whether the rehearsal gate on a test level also refuses, charging
+    # nothing, a request whose rehearsal stopped at a failed skill in more
+    # than half of its draws: the model could not run the plan, so its
+    # P-hat says nothing about what the plan does. Round bal2's Balance
+    # seed 1 placed a beam after rehearsals in which every draw stopped at
+    # the Place line, and the real beam fell. A rehearsal's report then
+    # also says that the model cannot run the plan, apart from a plan that
+    # runs and no draw wins.
+    continual_rehearsal_runnable_plan = False
+    # Whether, while the rehearsal gate applies, the harness rehearses a
+    # request of Wait lines alone on the joint belief itself when the
+    # agent did not, so the predictive check also scores what the model
+    # says a waiting scene does. Needs continual_predictive_check. Round
+    # bal2's Balance seed 1 waited 115 steps with a glued beam in the
+    # gripper while its model held two loose blocks, and nothing compared
+    # the two. Waits shorter than continual_wait_check_min_steps are not
+    # rehearsed.
+    continual_wait_check = False
+    continual_wait_check_min_steps = 10
+    # Whether, while the rehearsal gate applies, a motion request waits,
+    # charging nothing, for a change of simulator.py after a real step
+    # showed that the model's form is wrong: a predictive check whose
+    # outcome no parameter value the belief allows comes near, or a
+    # condition of the plan that held in every draw and failed in the real
+    # step.
+    continual_model_doubt_gate = False
+    # Whether, while the rehearsal gate applies, a motion request waits,
+    # charging nothing, for conditions on its own plan lines that its
+    # rehearsal keeps: an expected outcome on its last motion line when no
+    # draw of the rehearsal wins (the plan is a part of a longer one, so
+    # nothing else scores its result), and a during-condition on a motion
+    # line once a rehearsal of the session has shown a draw that ends the
+    # episode in GAME_OVER. Round fc1's Fan seed 2 ran 13 switch calls on
+    # rehearsals at P-hat 0, and nothing compared a call's result with
+    # its rehearsal.
+    continual_plan_conditions_required = False
+    # How many other draws of the observation noise a rehearsal from the
+    # current observation replays the model's memory update on, over the
+    # current episode's frames; 0 for none. A rehearsal's notes then name
+    # each memory entry that ends different, in its discrete part, in a
+    # re-draw: the rule that writes it turns on the noise. In round bal2's
+    # Balance seed 1 the model took the nearest block as a weld's partner,
+    # two blocks were 1.3 mm apart in distance under 5 mm of noise, and
+    # the memory held half of the beam.
+    continual_memory_noise_redraws = 0
     # Whether a joint rehearsal's report also scores its rollout from the
     # belief mean, at the fit's point estimate (the values the planning
     # model runs at), with the task's evaluator as it scores a draw, and
@@ -636,6 +681,15 @@ class GlobalSettings:
     pybullet_camera_width = 335  # for high quality, use 1674
     pybullet_camera_height = 180  # for high quality, use 900
     pybullet_sim_steps_per_action = 20
+    # Whether each state of a PyBullet env carries the reading of a force
+    # and torque sensor at the robot's hand joint, as
+    # simulator_state["wrist_wrench"]: the force (N) and torque (N m) the
+    # arm applied to the hand, in the world frame, averaged over the
+    # physics steps of the action that led to the state, and zero for a
+    # state no action led to. The reading carries no observation noise.
+    # A model of the scene computes it with the same function, so a
+    # predicate that reads it holds a meaning in a rehearsal too.
+    pybullet_wrist_wrench = False
     pybullet_max_ik_iters = 100
     pybullet_ik_tol = 1e-3
     pybullet_robot = "fetch"
@@ -1823,6 +1877,18 @@ class GlobalSettings:
 
     # option model parameters
     option_model_terminate_on_repeat = True
+    # Whether that stuck check also asks that the robot's joints did not
+    # move, for states that carry them. The observed features compare to
+    # three decimals, and an arm that carries a load moved its hand by
+    # less than a millimetre a step at the end of a Move phase while its
+    # joints still turned by 2 to 3 milliradians (round bal2, Balance
+    # seed 1: MoveTo "got stuck" after 9 actions and finishes in 16).
+    option_model_stuck_check_joints = True
+    # Whether the option model gives a skill a start state that carries
+    # the rigid attachments its simulator holds there. Without them the
+    # first plan after every reset took the welded partners of a held
+    # body for loose obstacles.
+    option_model_carry_attachments = True
     option_model_use_gui = False
 
     # parameters for abstract GNN approach

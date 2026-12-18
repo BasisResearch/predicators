@@ -67,6 +67,26 @@ A rehearsed request is refused too, charging nothing, when any draw of its rehea
 
 Start a new plan only from rest: while the belief sees a body moving, a request that starts a new plan is refused, charging nothing, because its rehearsal would start from a speed estimated from noisy frames. Send `Wait` lines until the scene rests, rehearse the whole plan from rest, then send its lines in order with nothing in between; they need no new rehearsal while the scene moves. If waiting itself is the danger, a plan that loses fewer draws than `Wait` lines alone from the current observation passes. After 120 steps from the first refusal any plan passes.
 
+A rehearsed request is refused too, charging nothing, when a failed skill stopped more than half of its rehearsal's draws: the model could not run the plan, so its P-hat is no prediction. The report then says `THE MODEL CANNOT RUN THIS PLAN` and names what the model had moved before the stop. This result differs from a plan that runs to its end and wins in no draw. Find out why the skill fails in the model, and repair the model if the real skill would run. A request of the lines the model can run, rehearsed on their own, passes.
+
+Take every margin, timing and clearance a test-level plan relies on from a rehearsal of the whole plan with `sim.run(plan)`. A separate calculation, or a model of your own, does not run the skills' controllers or the belief, and the gate does not read it.
+
+### Conditions on a plan line
+
+A plan line can say what holds when its skill starts, on every step while it runs, and after it:
+
+```text
+Skill(obj:type)[p1] start {Atom(obj:type)} during {NOT Other(obj:type)} -> {Atom(obj:type)}
+```
+
+Write the conditions with the predicates of `./predicates.py`. Define a predicate for each quantity a step depends on (a body stays held, a body stays on its support, a part stays attached), then call `sim.predicates()`. A rehearsal reads every condition on each draw and reports in how many draws it held. In a real request, a start condition that does not hold leaves the skill unstarted and charges no step. A during-condition that fails on two steps in a row stops the skill where it is, so you can replan before a failure completes. A start or during condition that a draw of the plan's own rehearsal broke is not enforced, and the result says so. A condition that every draw kept and the real step broke means the model did not predict the step. Write conditions when you plan, from what the rehearsal shows each step does, and revise them after each real step.
+
+On a test level a motion request is refused, charging nothing, without conditions that its rehearsal kept in every draw. When no draw of the rehearsal wins, the request's last motion line needs an expected outcome `-> {...}`: the plan is a part of a longer one, and nothing else scores its result. Once a rehearsal of this session has shown a draw that ends in GAME_OVER, a motion line of the request needs a `during {...}` condition.
+
+### Wrist force and torque
+
+Each state carries the reading of a force and torque sensor at the hand: `state.simulator_state["wrist_wrench"]`, six numbers `[Fx, Fy, Fz, Mx, My, Mz]` in newtons and newton metres, in the world frame. It is the force the arm applied to the hand, averaged over the last action, and it is zero for a state that no action led to. With the hand at rest in the air, `Fz` is the weight of the hand and of what it holds, and a contact that pushes the hand up lowers it. The reading carries no noise. Observations show it in `[control]`, recordings carry it, and every rollout of your model computes it with no code of yours. Read it in a predicate with `(state.simulator_state or {}).get("wrist_wrench")`, and return False when it is absent. A held body's weight says what the hand carries; a force outside its rehearsed range during a skill says that a contact came early, late or not at all.
+
 ### A reset training level asks for a rehearsal
 
 Your first attempt at a training level is free. After a reset of a level you have not won, `skills_invoke` and `skills_execute_plan` wait as on a test level: for a loaded `./simulator.py`, and for a rehearsal on the joint draws from the current observation of a plan that begins with the request. Raw control waits for the model too. No P-hat is required, so an experiment runs once you have rehearsed it.
@@ -78,6 +98,12 @@ At set points a skill request is refused, charging nothing, until you call `clai
 ### Each rehearsed step is checked against its rehearsal
 
 When a rehearsed request runs in full, its result compares the real outcome with that rehearsal's draws on the features `RESIDUAL_FEATURES` scores. An outcome farther from the draws than chance allows is reported with the feature, its value and the draws' spread. Such a miss means the draws understate the model's error there: a mechanism the model lacks or gets wrong, a regime the recordings never reached, or declared ranges narrower than the recordings allow. The draws follow your declarations: widen a range or repair the model before you rely on the next rehearsal.
+
+On a test level the harness rehearses a `Wait` request of 10 steps or more on your model when you did not, and checks the real outcome against that rehearsal in the same way. The model must also predict a scene that the robot only watches.
+
+When a check reports that the model's form misses a real outcome, or a condition that every draw kept fails in the real step, a test-level motion request is refused, charging nothing, until `simulator.py` has changed. `Wait` requests pass.
+
+A rehearsal from the current observation also runs your `update_model_state` over the episode's frames under other draws of the observation noise, and its notes name each `model_state` entry that ends different. A memory rule must hold under the declared noise: decide on a margin several times the noise, or on a feature the noise does not reach. Never decide on which of two noisy values is larger when the two can be closer than the noise.
 
 ### When the model disagrees with evidence
 

@@ -46,6 +46,21 @@ class LiveRehearsal:
     moving_lines: List[List[int]] = field(default_factory=list)
     # The notes its report ended with, without their "NOTE: " lead.
     notes: List[str] = field(default_factory=list)
+    # Per draw, the plan line at which a skill failed and stopped the draw
+    # before the task's evaluator counted it solved, or None; and why.
+    failed_lines: List[Optional[int]] = field(default_factory=list)
+    failures: List[Optional[str]] = field(default_factory=list)
+    # Per condition of the plan's lines, (line, kind, text) -> in how many
+    # draws it held and in how many it was read. A real request enforces a
+    # start or during condition unless a draw broke it here.
+    conditions: Dict[Tuple[int, str, str],
+                     Tuple[int, int]] = field(default_factory=dict)
+
+
+def unrunnable_share(stopped: int, draws: int) -> bool:
+    """Whether ``stopped`` draws out of ``draws`` are enough to say the model
+    could not run the plan: more than half."""
+    return 0 < draws < 2 * stopped
 
 
 def mark_notes_shown(rehearsals: List[LiveRehearsal], shown: Set[str],
@@ -140,6 +155,14 @@ class ToolContext:
     # The rehearsal notes an output given to the agent has shown in full
     # this session (see continual_rehearsal_notes_gate).
     shown_notes: Set[str] = field(default_factory=set)
+    # Under continual_model_doubt_gate: the fitted program a real step
+    # showed to be wrong in form, with what the step showed, or None. A
+    # test-level motion waits while the model is still that program.
+    model_doubt: Optional[Tuple[str, str]] = None
+    # Whether a rehearsal of this session showed a draw that ends the
+    # episode in GAME_OVER: the level can be lost, so a test-level motion
+    # carries a during-condition (continual_plan_conditions_required).
+    loss_seen: bool = False
     # Installed by the model arm under continual_predictive_check: the
     # features the current model scores (type name -> feature names), or
     # None when no model is loaded; the predictive check compares those.
@@ -171,6 +194,10 @@ class ToolContext:
     # or None when the fit found none or ran on another version of the
     # model.
     bound_note_provider: Optional[Callable[[], Optional[str]]] = None
+    # Under continual_memory_noise_redraws: the note on the entries of the
+    # model's memory that another draw of the observation noise over the
+    # current episode would have changed, or None when none would.
+    memory_noise_note_provider: Optional[Callable[[], Optional[str]]] = None
     # Installed with it: the fitted program the joint draws come from
     # (the digest of its simulator.py) and the temperature they are drawn
     # at, or None while they come from the prior.

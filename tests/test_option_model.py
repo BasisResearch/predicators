@@ -243,3 +243,33 @@ def test_oracle_option_model_returns_partial_state_on_failure():
     post, n = model.get_next_state_and_num_actions(init, opt.ground([], []))
     assert n == 0 and post.get(obj, "x") == 0.0
     assert model.last_partial_trajectory is None
+
+
+def test_the_stuck_check_reads_the_arms_joints():
+    """Two states with the same observed features are not a stuck option when
+    the robot's joints moved between them; without joint data, or under
+    option_model_stuck_check_joints off, the check stays as it was."""
+    # pylint: disable=import-outside-toplevel
+    from predicators.option_model import _joints_moved
+    utils.reset_config({"env": "cover", "approach": "nsrt_learning"})
+    block = Type("block", ["x"])
+    obj = Object("b", block)
+
+    def state(joints):
+        sim = None if joints is None else {"joint_positions": list(joints)}
+        return utils.PyBulletState({obj: np.array([0.5])}, sim)
+
+    still = state([0.1, 0.2, 0.3])
+    assert not _joints_moved(still, state([0.1, 0.2, 0.3]))
+    assert not _joints_moved(still, state([0.1, 0.2, 0.30005]))
+    assert _joints_moved(still, state([0.1, 0.2, 0.3025]))
+    assert not _joints_moved(still, state(None))
+    assert not _joints_moved(still, state([0.1, 0.2]))
+    plain = State({obj: np.array([0.5])})
+    assert not _joints_moved(plain, plain)
+    utils.reset_config({
+        "env": "cover",
+        "approach": "nsrt_learning",
+        "option_model_stuck_check_joints": False
+    })
+    assert not _joints_moved(still, state([0.1, 0.2, 0.3025]))

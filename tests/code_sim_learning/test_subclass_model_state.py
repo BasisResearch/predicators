@@ -296,3 +296,25 @@ def test_rollouts_record_the_memory_their_steps_write():
         assert not memory_written_in_rollouts()
     finally:
         env.dispose()
+
+
+def test_discrete_memory_keeps_names_and_counts_and_drops_noisy_numbers():
+    """Two memories compare equal when they differ only in numbers that read a
+    noisy quantity; a different partner, flag or count makes them differ."""
+    # pylint: disable-next=import-outside-toplevel
+    from predicators.code_sim_learning.model_state import discrete_memory, \
+        memory_noise_note
+    block = Type("block", ["x"])
+    first, second = Object("a", block), Object("b", block)
+    left = {"welds": [(first, second, 0.1031)], "on": True, "count": 2.0}
+    same = {"welds": [(first, second, 0.0977)], "on": True, "count": 2}
+    other = {"welds": [(second, first, 0.1031)], "on": True, "count": 2.0}
+    assert discrete_memory(left) == discrete_memory(same)
+    assert discrete_memory(left) != discrete_memory(other)
+    assert discrete_memory({"s": {"b",
+                                  "a"}}) == discrete_memory({"s": {"a", "b"}})
+    assert discrete_memory(np.array([1.0, 0.25])) == (1, "~")
+    assert memory_noise_note(left, [same, same], 5) is None
+    note = memory_noise_note(left, [same, other, other], 5)
+    assert note is not None and "welds in 2 of 3" in note
+    assert "this episode's 5 frames" in note and "count in" not in note

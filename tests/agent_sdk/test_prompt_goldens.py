@@ -284,6 +284,46 @@ def test_rehearsal_gate_section_follows_the_flag(gate):
     utils.reset_config({})
 
 
+def test_model_check_sections_follow_their_flags():
+    """Each model check has a section in the system prompt exactly when its
+    setting is on; the plan line syntax shows conditions only then."""
+    base = {
+        "continual_rehearsal_gate": True,
+        "belief_joint_draws": 16,
+        "continual_uncertainty_decisions": True,
+        "continual_predictive_check": True,
+        "continual_obs_noise_position": 0.005,
+    }
+    heads = {
+        "continual_rehearsal_runnable_plan":
+        ("`THE MODEL CANNOT RUN THIS PLAN`",
+         "Take every margin, timing and clearance"),
+        "continual_plan_conditions_required":
+        ("### Conditions on a plan line",
+         "without conditions that its rehearsal kept in every draw"),
+        "continual_wait_check":
+        ("rehearses a `Wait` request of 10 steps or more", ),
+        "continual_model_doubt_gate": ("until `simulator.py` has changed", ),
+        "continual_memory_noise_redraws":
+        ("under other draws of the observation noise", ),
+        "pybullet_wrist_wrench": ("### Wrist force and torque", ),
+    }
+    tools = ["run_python"] + list(CONTINUAL_TOOL_NAMES)
+    utils.reset_config(base)
+    plain = play_prompts.build_play_system_prompt(tools)
+    for names in heads.values():
+        for name in names:
+            assert name not in plain
+    for flag, names in heads.items():
+        value = 8 if flag == "continual_memory_noise_redraws" else True
+        utils.reset_config({**base, flag: value})
+        text = play_prompts.build_play_system_prompt(tools)
+        for name in names:
+            assert text.count(name) == 1, name
+        assert not re.search(r"__[A-Z]+__", text)
+    utils.reset_config({})
+
+
 def test_game_over_gate_section_follows_the_flag():
     """The rehearsal gate's section names the GAME_OVER share a test-level step
     may risk exactly when that gate is on."""

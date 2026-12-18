@@ -321,3 +321,31 @@ def test_a_motion_failure_says_how_few_frames_its_start_rests_on():
     assert ("planned on positions with the observation noise (0.01 m, "
             "0.02 rad)") in res.text
     utils.reset_config({})
+
+
+def test_moved_before_names_the_bodies_the_model_moved():
+    """A failure says which bodies other than the robot lie away from where the
+    rollout started, farthest first."""
+    # pylint: disable=import-outside-toplevel
+    from predicators.agent_sdk.rollout_probe import moved_before
+    block = Type("block", ["x", "y", "z"])
+    robot = Type("robot", ["x", "y", "z"])
+    arm, low, far, rest = (Object("robot", robot), Object("span0", block),
+                           Object("span2", block), Object("span1", block))
+    start = State({
+        arm: np.array([0., 0., 1.]),
+        low: np.array([.5, 1., .53]),
+        far: np.array([.6, 1., .53]),
+        rest: np.array([.7, 1., .53]),
+    })
+    end = start.copy()
+    end.set(arm, "z", .4)
+    end.set(low, "z", .32)
+    end.set(far, "x", .65)
+    end.set(rest, "z", .535)
+    assert moved_before(start, start) == ""
+    text = moved_before(start, end)
+    assert text == ("span0 by 0.210 m (z 0.530 -> 0.320), "
+                    "span2 by 0.050 m (x 0.600 -> 0.650)")
+    assert moved_before(start, end, limit=1).startswith("span0")
+    assert "span2" not in moved_before(start, end, limit=1)

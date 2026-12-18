@@ -5,6 +5,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from predicators.agent_sdk.config import SessionConfig
 from predicators.agent_sdk.tools.context import ToolContext
+from predicators.run.conditions import DURING, END, START, condition_text
 from predicators.structs import State, Task, TaskEvaluator, VLMPredicate
 
 # A body moving more than this (metres a step, averaged over up to
@@ -146,6 +147,78 @@ class _EvalStateCollector:
             if count <= end:
                 return line
         return None
+
+
+ConditionKey = Tuple[int, str, str]
+
+
+def step_conditions(step: Any) -> List[Tuple[str, Any, bool]]:
+    """The conditions one sketch step carries, as ``(kind, atom, absent)``:
+
+    its start and during conditions and, as its end condition, the
+    outcome it expects.
+    """
+    found: List[Tuple[str, Any, bool]] = []
+    for kind, required, absent in (
+        (START, step.start_atoms, step.start_neg_atoms),
+        (DURING, step.during_atoms, step.during_neg_atoms),
+        (END, step.subgoal_atoms, step.subgoal_neg_atoms),
+    ):
+        found.extend(
+            (kind, atom, False) for atom in sorted(required or (), key=str))
+        found.extend(
+            (kind, atom, True) for atom in sorted(absent or (), key=str))
+    return found
+
+
+def score_conditions(sketch: Sequence[Any], collector: _EvalStateCollector,
+                     failed_line: Optional[int]) -> Dict[ConditionKey, bool]:
+    """Whether each condition of the plan lines that ran in one rollout held
+    there, keyed by ``(line, kind, text)``.
+
+    A start condition is read on the state its line starts from, a
+    during-condition on every state the line reached, and an end
+    condition on the state the line left, unless the line's skill failed
+    (``failed_line``): it then left no outcome. A condition whose
+    predicate raises on the model's state is left out.
+    """
+    held: Dict[ConditionKey, bool] = {}
+    begin = 1
+    for line, end in collector.line_ends:
+        if line >= len(sketch):
+            break
+        first = collector.states[begin - 1]
+        ran = collector.states[begin:end]
+        for kind, atom, absent in step_conditions(sketch[line]):
+            if kind == START:
+                states = [first]
+            elif kind == DURING:
+                states = ran
+            else:
+                states = [] if line == failed_line else ran[-1:]
+            if not states:
+                continue
+            try:
+                ok = all(atom.holds(state) != absent for state in states)
+            except Exception as e:  # pylint: disable=broad-except
+                logging.info("Condition %s could not be read: %r", atom, e)
+                continue
+            held[(line, kind, condition_text(atom, absent))] = ok
+        begin = end
+    return held
+
+
+def condition_table(
+    draws: Sequence[Dict[ConditionKey, bool]]
+) -> Dict[ConditionKey, Tuple[int, int]]:
+    """Per condition, in how many of ``draws`` it held and in how many it was
+    read (the line ran there)."""
+    table: Dict[ConditionKey, Tuple[int, int]] = {}
+    for held in draws:
+        for key, ok in held.items():
+            yes, ran = table.get(key, (0, 0))
+            table[key] = (yes + int(ok), ran + 1)
+    return table
 
 
 def evaluate_states_with(evaluator: Any,

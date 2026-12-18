@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Callable, List, Optional, Set, Tuple, Union
 
+from predicators.run.conditions import Conditions
 from predicators.run.episode import EpisodeState, StepOutcome
 from predicators.structs import Action, GroundAtom, State, _Option
 
@@ -38,6 +39,9 @@ class ExecuteSkill:
     expected: Set[GroundAtom] = field(default_factory=set)
     note: str = ""
     expected_absent: Set[GroundAtom] = field(default_factory=set)
+    # What the plan line says holds when the skill starts and while it
+    # runs; the protocol stops the skill when one fails.
+    conditions: Conditions = Conditions()
 
 
 @dataclass(frozen=True)
@@ -181,7 +185,8 @@ class InteractionExecutor:
             observer.before_skill(before)
         observer.attempted(progress)
         result = self._session.invoke(request.option, request.expected,
-                                      request.note, request.expected_absent)
+                                      request.note, request.expected_absent,
+                                      request.conditions)
         after = self._session.observe().frame
         execution = SkillExecution(before, after, result)
         progress.skills.append(execution)

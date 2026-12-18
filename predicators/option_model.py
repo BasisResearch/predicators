@@ -109,6 +109,36 @@ class _OptionModelBase(abc.ABC):
         raise NotImplementedError("Override me!")
 
 
+# The arm moved between two states when a joint changed by more than this
+# (radians, or metres for a finger).
+_JOINT_MOTION_TOL = 1e-4
+
+
+def _joints_moved(before: State, after: State) -> bool:
+    """Whether the robot's joints differ between two states that carry them.
+
+    The stuck check compares the observed features to three decimals. An
+    arm that carries a load, or closes on a contact, can move its hand
+    by less than a millimetre a step for several steps and still make
+    progress: its joints then change by a few milliradians. States
+    without joint data count as not moved, so the check stays as it was
+    for them.
+    """
+    if not CFG.option_model_stuck_check_joints:
+        return False
+    pairs = []
+    for state in (before, after):
+        sim_state = getattr(state, "simulator_state", None)
+        joints = (sim_state.get("joint_positions") if isinstance(
+            sim_state, dict) else None)
+        if joints is None:
+            return False
+        pairs.append(np.asarray(joints, dtype=float))
+    if pairs[0].shape != pairs[1].shape:
+        return False
+    return bool(np.max(np.abs(pairs[0] - pairs[1])) > _JOINT_MOTION_TOL)
+
+
 class _OracleOptionModel(_OptionModelBase):
     """An oracle option model that uses the ground truth simulator.
 
@@ -165,6 +195,12 @@ class _OracleOptionModel(_OptionModelBase):
             if key in option.memory:
                 option_copy.memory[key] = option.memory[key]
         del option  # unused after this
+        # A skill plans from the state it is given; the simulator behind
+        # this model may hold rigid attachments at that state which only
+        # its own states record.
+        carry = getattr(self.sim_env, "with_restored_attachments", None)
+        if carry is not None and CFG.option_model_carry_attachments:
+            state = carry(state)
         assert option_copy.initiable(state)
 
         # Detect if the option gets stuck in a state and terminate immediately
@@ -183,7 +219,8 @@ class _OracleOptionModel(_OptionModelBase):
             if (CFG.option_model_terminate_on_repeat
                     and not option_copy.memory.get("wait_num_steps", 0)
                     and last_state is not DefaultState
-                    and last_state.allclose(s)):
+                    and last_state.allclose(s)
+                    and not _joints_moved(last_state, s)):
                 logging.debug("Option got stuck.")
                 raise utils.OptionExecutionFailure(
                     f"Option '{option_copy.name}' got stuck: the "

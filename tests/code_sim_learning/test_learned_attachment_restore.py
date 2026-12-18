@@ -97,3 +97,72 @@ def test_learned_attachments_restore_before_first_action(
     finally:
         model.dispose()
         real.dispose()
+
+
+def test_a_start_state_carries_the_attachments_the_model_holds() -> None:
+    """An observation carries no weld record, so a skill that plans from it saw
+    a held beam's partners as loose obstacles.
+
+    The option model passes the start state through
+    with_restored_attachments, which adds the records the model holds
+    there and leaves the features and memory as they are.
+    """
+    utils.reset_config({
+        "env": "pybullet_bridge",
+        "num_train_tasks": 1,
+        "num_test_tasks": 1,
+        "bridge_test_span_blocks": 4,
+        "partially_observable": True
+    })
+    base: Any = base_simulator_class("pybullet_bridge")
+
+    class LearnedLinks(base):
+        """A candidate that keeps its links in memory."""
+        AGENT_PARAM_SPECS: Any = []
+        MODEL_STATE_INIT: Any = {"links": []}
+
+        def restore_model_state(self) -> None:
+            """Re-attach the links this candidate recorded."""
+            self.restore_model_attachments(self.model_state["links"])
+
+    real: Any = create_new_env("pybullet_bridge", do_cache=False)
+    model = LearnedLinks(use_gui=False)
+    try:
+        state = sanitize_state(real.get_test_tasks()[0].init)
+        # A state without links comes back as it is.
+        assert model.with_restored_attachments(state) is state
+        spans = sorted(o for o in state if o.name.startswith("span"))
+        for i, block in enumerate(spans):
+            state.set(block, "x", .4 + .10 * i)
+            state.set(block, "y", 1.1)
+            state.set(block, "z", .6 + .02 * i)
+        state.set(spans[0], "is_held", 1.)
+        state.latent = {
+            "links": [[a.name, b.name] for a, b in zip(spans, spans[1:])]
+        }
+        assert state.simulator_state is not None
+        assert "command_welds" not in state.simulator_state
+        carried = model.with_restored_attachments(state)
+        assert carried is not state and carried.allclose(state)
+        assert carried.latent == state.latent
+        assert "command_welds" not in state.simulator_state
+        welds = carried.simulator_state["command_welds"]
+        assert {frozenset(pair)
+                for pair in welds} == {
+                    frozenset((a.name, b.name))
+                    for a, b in zip(spans, spans[1:])
+                }
+        assert len(carried.simulator_state["command_weld_frames"]) == 3
+        # A state that carries records already is left alone, and the
+        # simulation that follows runs from the restored world.
+        assert model.with_restored_attachments(carried) is carried
+        after = model.simulate(
+            carried,
+            Action(
+                np.array(model._pybullet_robot.get_joints(),
+                         dtype=np.float32)))
+        assert len(model._cmd_weld_constraints) == 3
+        assert after.simulator_state["command_welds"]
+    finally:
+        model.dispose()
+        real.dispose()

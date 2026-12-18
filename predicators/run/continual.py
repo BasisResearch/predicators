@@ -28,6 +28,7 @@ from gym.spaces import Box
 from predicators import utils
 from predicators.approaches import ApproachFailure, ApproachTimeout, \
     BaseApproach
+from predicators.code_sim_learning.model_state import memory_noise_note
 from predicators.envs import BaseEnv
 from predicators.observation_belief import BeliefFrame, atom_fractions, \
     belief_draw, change_point_belief, initial_frame_belief, likely_atoms, \
@@ -35,6 +36,7 @@ from predicators.observation_belief import BeliefFrame, atom_fractions, \
 from predicators.observation_noise import ObservationNoise, noise_or_none, \
     step_rng
 from predicators.run import paths
+from predicators.run.conditions import DURING_PATIENCE, Conditions
 from predicators.run.episode import EpisodeOver, EpisodeRunner, EpisodeState, \
     InvocationOutcome, StepOutcome, public_skill_failure
 from predicators.run.interaction import InteractionExecutor
@@ -332,6 +334,14 @@ class ProtocolSession:
             (3, ))
         return self._run.joint_atom_fractions(num, rng)
 
+    def memory_noise_note(self, redraws: int) -> Optional[str]:
+        """Which entries of the model's memory another draw of the observation
+        noise changes (see :meth:`ContinualRun.memory_noise_note`).
+
+        Charges nothing.
+        """
+        return self._run.memory_noise_note(redraws)
+
     def episode_prefix(self,
                        smoothed: bool = False
                        ) -> Tuple[List[State], List[Any]]:
@@ -391,18 +401,22 @@ class ProtocolSession:
         """The skill library."""
         return self._run.skills
 
-    def invoke(
-            self,
-            option: _Option,
-            expected: Optional[Set[GroundAtom]] = None,
-            note: str = "",
-            expected_absent: Optional[Set[GroundAtom]] = None
-    ) -> InvocationResult:
-        """One skill invocation."""
+    def invoke(self,
+               option: _Option,
+               expected: Optional[Set[GroundAtom]] = None,
+               note: str = "",
+               expected_absent: Optional[Set[GroundAtom]] = None,
+               conditions: Optional[Conditions] = None) -> InvocationResult:
+        """One skill invocation.
+
+        ``conditions`` are the plan line's own: a start condition that
+        does not hold leaves the skill unstarted, charging no step, and
+        a during-condition that fails stops it.
+        """
         before = self._charged()
         try:
             return self._run.invoke(option, expected or set(), note,
-                                    expected_absent or set())
+                                    expected_absent or set(), conditions)
         finally:
             self._notify_if_changed(before)
 
@@ -598,6 +612,11 @@ class ContinualRun:
         self._draw_trackers: List[Optional[Any]] = []
         self._draw_tracker_key: Optional[Any] = None
         self._draw_tracker_count = 0
+        # The memory under other draws of the observation noise
+        # (memory_noise_note): one tracker per re-draw.
+        self._redraw_trackers: List[Optional[Any]] = []
+        self._redraw_tracker_key: Optional[Any] = None
+        self._redraw_tracker_count = 0
         # The state factor's mean per (level, episode) and step, for the
         # smoothed episode prefix a rehearsal is scored on.
         self._prefix_cache: Dict[Tuple[int, int], Dict[int, State]] = {}
@@ -960,6 +979,63 @@ class ContinualRun:
         self._draw_tracker_count = len(states)
         return self._draw_trackers
 
+    def memory_noise_note(self, redraws: int) -> Optional[str]:
+        """Which entries of the model's memory end different when its update
+        runs over the current episode under ``redraws`` other draws of the
+        observation noise (see :func:`model_state.memory_noise_note`); None
+        when none does, the observations are exact or the model keeps no
+        memory.
+
+        Each re-draw perturbs the episode's true states with its own
+        generator, as the channel draws the agent's frames, so it shows
+        what the agent's rule would have inferred from frames it could
+        as well have seen. The text names memory entries alone.
+        """
+        revision = self._approach.model_state_revision()
+        if (self._noise is None or redraws <= 0 or revision is None
+                or not self._level_episodes):
+            return None
+        runner, lv = self._require_level()
+        episode = self._level_episodes[-1]
+        key = (lv.index, episode["episode"], revision, int(redraws))
+        if key != self._redraw_tracker_key:
+            self._redraw_tracker_key = key
+            self._redraw_trackers = [
+                self._approach.make_latent_tracker()
+                for _ in range(int(redraws))
+            ]
+            self._redraw_tracker_count = 0
+        states, actions = episode["states"], episode["actions"]
+        for index in range(self._redraw_tracker_count, len(states)):
+            action = None if index == 0 else actions[index - 1]
+            for k, tracker in enumerate(self._redraw_trackers):
+                if tracker is None or tracker.failed:
+                    continue
+                view = self._noise.perturb(
+                    states[index],
+                    step_rng(CFG.seed, lv.index, episode["episode"], index,
+                             (7, k)))
+                if CFG.continual_belief_velocities:
+                    sim_state = getattr(view, "simulator_state", None)
+                    if isinstance(sim_state, dict):
+                        sim_state.pop("body_velocities", None)
+                tracker.attach(view, action)
+        self._redraw_tracker_count = len(states)
+        # The memory the agent's own frames gave.
+        current = self._execution_frame(
+            self._observed(runner.observation(), lv.index,
+                           self._episode_index(), runner.num_steps))
+        if current.latent is None:
+            return None
+        others = [
+            tracker.latent for tracker in self._redraw_trackers
+            if tracker is not None and not tracker.failed
+            and tracker.latent is not None
+        ]
+        if not others:
+            return None
+        return memory_noise_note(current.latent, others, len(states))
+
     def episode_prefix(self,
                        smoothed: bool = False
                        ) -> Tuple[List[State], List[Any]]:
@@ -1026,6 +1102,19 @@ class ContinualRun:
             for atom in atoms:
                 counts[atom] = counts.get(atom, 0) + 1
         return {atom: n / len(draws) for atom, n in counts.items()}
+
+    def _condition_atoms(self, runner: EpisodeRunner,
+                         lv: LevelCard) -> Set[GroundAtom]:
+        """The atoms a plan line's own conditions are read on, at the current
+        step: the agent's predicates on the state belief's frame when there is
+        one (its estimate over the last frames, so one frame's noise does not
+        break a condition), else on the agent's view; either with the memory
+        the model infers."""
+        view = self._observed(runner.observation(), lv.index,
+                              self._episode_index(), runner.num_steps)
+        belief = self.belief()
+        frame = belief.frame if belief is not None else view
+        return runner.abstract(self._execution_frame(frame))
 
     def _execution_frame(self, state: State) -> State:
         """Attach inferred memory without altering recorded or true frames.
@@ -1199,14 +1288,14 @@ class ContinualRun:
             self._observed_views[key] = view
         return view
 
-    def invoke(
-            self,
-            option: _Option,
-            expected: Set[GroundAtom],
-            note: str,
-            expected_absent: Optional[Set[GroundAtom]] = None
-    ) -> InvocationResult:
-        """One charged skill invocation with an optional expected outcome."""
+    def invoke(self,
+               option: _Option,
+               expected: Set[GroundAtom],
+               note: str,
+               expected_absent: Optional[Set[GroundAtom]] = None,
+               conditions: Optional[Conditions] = None) -> InvocationResult:
+        """One charged skill invocation with an optional expected outcome and
+        the plan line's conditions on the skill itself."""
         runner, lv = self._require_open_level()
         # Execution starts from a fresh grounding. The caller's
         # applicability check ran on its observed frame and may have left
@@ -1225,9 +1314,31 @@ class ContinualRun:
                 targets = option.memory.get(key, atoms)
                 if targets:
                     fresh.memory[key] = set(targets)
+        conditions = conditions or Conditions()
+        broken = (conditions.broken_start(self._condition_atoms(runner, lv)) if
+                  (conditions.start or conditions.start_absent) else [])
+        failing = 0
+
+        def monitor() -> Optional[str]:
+            # A during-condition stops the skill once it has failed on
+            # DURING_PATIENCE steps in a row.
+            nonlocal failing
+            now = conditions.broken_during(self._condition_atoms(runner, lv))
+            failing = failing + 1 if now else 0
+            if failing < DURING_PATIENCE:
+                return None
+            return "during-condition failed: " + "; ".join(now)
+
         self._in_invocation = True
         try:
-            outcome = runner.run_option(fresh)
+            if broken:
+                outcome = runner.unstarted_option(
+                    fresh,
+                    "start condition did not hold: " + "; ".join(broken))
+            else:
+                outcome = runner.run_option(
+                    fresh, monitor if
+                    (conditions.during or conditions.during_absent) else None)
         finally:
             self._in_invocation = False
         lv.skill_invocations += 1
@@ -1301,6 +1412,10 @@ class ContinualRun:
             sorted(str(a) for a in expected),
             "expected_absent":
             sorted(str(a) for a in expected_absent or ()),
+            "start_conditions":
+            conditions.texts("start"),
+            "during_conditions":
+            conditions.texts("during"),
             "missing":
             sorted(str(a) for a in missing),
             "present":

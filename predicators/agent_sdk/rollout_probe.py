@@ -21,6 +21,8 @@ import time
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, \
     Sequence, Tuple, TypeVar, Union
 
+import numpy as np
+
 from predicators import utils
 from predicators.agent_sdk.config import ToolSurfaceConfig
 from predicators.agent_sdk.probe_results import ProbeGatherResult, \
@@ -156,9 +158,6 @@ def _attach_step_contacts(events: List[Dict[str, Any]],
 def _grounded_steps(sketch_steps: Any) -> List[Any]:
     """Each step of a parsed sketch grounded at its own parameters."""
     # pylint: disable-next=import-outside-toplevel
-    import numpy as np
-
-    # pylint: disable-next=import-outside-toplevel
     from predicators.agent_sdk import bilevel_sketch
     grounded: List[Any] = []
     for st in sketch_steps:
@@ -228,6 +227,43 @@ def _flag_changes(pre: State, post: State) -> List[str]:
 
 # A skill phase's controller failure names its skill and phase first.
 _PHASE_FAILURE = re.compile(r"\[([A-Za-z_]\w*)/[^\]]+\]")
+
+# A body the model moved farther than this (metres) before a skill failed is
+# named in the failure.
+_MOVED_BEFORE_FAILURE = 0.01
+
+
+def moved_before(start: State, end: State, limit: int = 3) -> str:
+    """The bodies other than the robot that lie farther than
+    ``_MOVED_BEFORE_FAILURE`` from where they started, farthest first, at most
+    ``limit`` of them, as text; "" when none moved.
+
+    A skill that fails in the model often fails because the model put a
+    body somewhere else before the skill reached it (a part it did not
+    hold attached fell), so a failure says what had moved.
+    """
+    names = {obj.name: obj for obj in start}
+    moved: List[Tuple[float, str]] = []
+    for obj in end:
+        first = names.get(obj.name)
+        if first is None or obj.type.name == "robot":
+            continue
+        axes = [f for f in ("x", "y", "z") if f in obj.type.feature_names]
+        if not axes:
+            continue
+        deltas = {
+            f: float(end.get(obj, f)) - float(start.get(first, f))
+            for f in axes
+        }
+        distance = float(np.sqrt(sum(d * d for d in deltas.values())))
+        if distance <= _MOVED_BEFORE_FAILURE:
+            continue
+        axis = max((abs(delta), f) for f, delta in deltas.items())[1]
+        moved.append((distance, f"{obj.name} by {distance:.3f} m ({axis} "
+                      f"{float(start.get(first, axis)):.3f} -> "
+                      f"{float(end.get(obj, axis)):.3f})"))
+    moved.sort(key=lambda item: -item[0])
+    return ", ".join(text for _, text in moved[:limit])
 
 
 def _motion_failures(failures: Sequence[Optional[str]]) -> int:

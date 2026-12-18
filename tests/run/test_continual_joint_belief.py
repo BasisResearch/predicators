@@ -213,3 +213,67 @@ def test_a_rolling_body_keeps_its_estimated_velocity(tmp_path):
             ContinualRun(env, approach, Controller()).run()
     finally:
         p.disconnect(env._physics_client_id)
+
+
+class _TieModel(_MemoryModel):
+    """Remembers on which side of a value a noisy reading fell, and the reading
+    itself."""
+
+    MODEL_STATE_INIT = {"side": None, "reading": 0.0, "steps": 0}
+    TRUE_POSE = 0.0
+
+    @classmethod
+    def update_model_state(cls, observation, model_state, params, action):
+        target = min((o for o in observation if o.type.name == "target"),
+                     key=lambda o: o.name)
+        reading = float(observation.get(target, "pose"))
+        model_state["side"] = "above" if reading > cls.TRUE_POSE else "below"
+        model_state["reading"] = reading
+        model_state["steps"] += 1
+
+
+def test_memory_noise_note_names_the_entry_the_noise_decides(
+        tmp_path, monkeypatch):
+    """A memory entry that turns on the noise is named with how many re-draws
+    changed it; entries that hold a noisy number or a count are not."""
+    monkeypatch.setattr(observation_noise, "POSITION_FEATURES",
+                        frozenset({"pose"}))
+    _config(tmp_path,
+            "oracle",
+            continual_obs_noise_position=.01,
+            continual_belief_frame=True,
+            belief_joint_draws=3,
+            num_test_tasks=1)
+    env, approach = _make("oracle")
+    monkeypatch.setattr(approach,
+                        "model_state_revision",
+                        lambda: "tie",
+                        raising=False)
+    monkeypatch.setattr(
+        approach,
+        "make_latent_tracker",
+        lambda params=None: make_subclass_latent_tracker(_TieModel, dict))
+
+    class Controller:
+        """Read the note through the protocol session."""
+
+        def play_level(self, session):
+            """One step, then the note."""
+            truth = session.observe_truth().frame
+            target = min((o for o in truth if o.type.name == "target"),
+                         key=lambda o: o.name)
+            _TieModel.TRUE_POSE = float(truth.get(target, "pose"))
+            assert session.memory_noise_note(8) is None
+            action = Action(np.zeros(env.action_space.shape, dtype=np.float32))
+            session.step(action)
+            assert session.memory_noise_note(0) is None
+            note = session.memory_noise_note(8)
+            assert note is not None and note.startswith("Memory under noise")
+            assert "side in " in note and " of 8 (now " in note
+            assert "reading in" not in note and "steps in" not in note
+            # The same decision point gives the same note.
+            assert session.memory_noise_note(8) == note
+            raise _Preempted()
+
+    with pytest.raises(_Preempted):
+        ContinualRun(env, approach, Controller()).run()

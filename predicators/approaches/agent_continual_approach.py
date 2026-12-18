@@ -365,6 +365,8 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
                                                 trajectories)
                           if CFG.continual_require_model_on_test else None)
         ctx.live_rehearsals.clear()
+        ctx.model_doubt = None
+        ctx.loss_seen = False
         ctx.practise_gate = (self._make_practise_gate(session)
                              if CFG.continual_practise_after_reset else None)
         ctx.claim_check = (ClaimCheck(
@@ -393,6 +395,10 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
                                    if CFG.continual_fit_reach_check else None)
         ctx.bound_note_provider = (self._bound_note
                                    if CFG.continual_fit_bound_note else None)
+        redraws = int(CFG.continual_memory_noise_redraws)
+        ctx.memory_noise_note_provider = ((
+            lambda: session.memory_noise_note(redraws))
+                                          if redraws > 0 else None)
         probe_ns = build_probe_namespace(ctx)
         # The name the arm's agent knows its probe class by.
         probe_name = probe_class_name()
@@ -539,6 +545,7 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
         ctx.prediction_basis_provider = None
         ctx.reach_note_provider = None
         ctx.bound_note_provider = None
+        ctx.memory_noise_note_provider = None
         ctx.probe_param_status = None
         ctx.probe_artifact_loaders.clear()
         ctx.learn_cycle_index = None

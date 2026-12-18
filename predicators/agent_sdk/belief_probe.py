@@ -42,11 +42,13 @@ from predicators.agent_sdk.probe_results import ProbeRefineResult, \
 from predicators.agent_sdk.rollout_probe import _RUN_MEMORY_LEAD, \
     ProbeBudgetExceeded, _check_time_budget, _count_rollout, _failed_skills, \
     _fmt_option, _fmt_params, _grounded_steps, _line_states, _memory_written, \
-    _motion_failure_note, _motion_failures, _RolloutCore, _skill_record
+    _motion_failure_note, _motion_failures, _RolloutCore, _skill_record, \
+    moved_before
 from predicators.agent_sdk.tools.context import LiveRehearsal, \
-    absolute_rollout_seed, decorrelated_rollout_seed
-from predicators.agent_sdk.tools.verdicts import _EvalStateCollector, \
-    evaluate_states_with, make_solved_check, task_evaluator
+    absolute_rollout_seed, decorrelated_rollout_seed, unrunnable_share
+from predicators.agent_sdk.tools.verdicts import ConditionKey, \
+    _EvalStateCollector, condition_table, evaluate_states_with, \
+    make_solved_check, score_conditions, step_conditions, task_evaluator
 from predicators.code_sim_learning.model_state import memory_written_note
 from predicators.structs import State, Task, excluded_object_type_names
 
@@ -149,7 +151,8 @@ def _log_rehearsal(ctx: "ToolContext", plan_text: str,
     """
     if not ctx.log_dir:
         return
-    keys = ("params", "success", "solved", "goal_reached", "lost", "lost_line")
+    keys = ("params", "success", "solved", "goal_reached", "lost", "lost_line",
+            "failure", "failed_line", "moved_before_failure")
     draws = [{k: d.get(k) for k in keys} for d in result.draws]
     record = {
         "time": time.time(),
@@ -160,6 +163,11 @@ def _log_rehearsal(ctx: "ToolContext", plan_text: str,
         "from_observation": result.from_observation,
         "draws": draws,
         "mean": result.mean_verdict,
+        # Per condition of the plan's lines: draws it held in, draws read.
+        "conditions": {
+            f"{line + 1}|{kind}|{text}": list(counts)
+            for (line, kind, text), counts in result.conditions.items()
+        },
     }
     try:
         with open(os.path.join(ctx.log_dir, "rehearsals.jsonl"),
@@ -465,6 +473,13 @@ def _outcome_leads(draws: List[Dict[str, Any]],
     return lines
 
 
+def _failure_with_motion(draw: Dict[str, Any]) -> str:
+    """A stopped draw's failure, with what the model had moved before it."""
+    moved = draw.get("moved_before_failure")
+    return (f"{draw['failure']}; before it the model had moved {moved}"
+            if moved else str(draw["failure"]))
+
+
 @dataclasses.dataclass(repr=False)
 class ProbeJointResult(_StrLikeResult):
     """Outcome of ``BeliefProbe.run(plan)`` under the joint belief.
@@ -538,6 +553,68 @@ class ProbeJointResult(_StrLikeResult):
             return "; no draw stopped at a failed skill"
         return f"; {failed} draw(s) stopped at a failed skill"
 
+    @property
+    def stopped(self) -> int:
+        """How many draws a failed skill stopped before the task's evaluator
+        counted them solved."""
+        return sum(1 for d in self.draws if d["failure"] and not d["success"])
+
+    @property
+    def conditions(self) -> Dict[ConditionKey, Tuple[int, int]]:
+        """Per condition of the plan's lines, ``(line, kind, text)`` -> in how
+        many draws it held and in how many it was read."""
+        return condition_table([d.get("conditions") or {} for d in self.draws])
+
+    def _condition_lines(self) -> List[str]:
+        """The report's lines on the plan's own conditions: in how many draws
+        each held, and which ones a real request does not enforce."""
+        table = self.conditions
+        if not table:
+            return []
+        lines = [
+            "  Plan conditions on the draws (a real request enforces a "
+            "start or during condition that no draw broke, and compares "
+            "the real step with every condition all draws kept):"
+        ]
+        for (line, kind, text), (held, ran) in sorted(table.items()):
+            head = (f"    line {line + 1} "
+                    f"{'-> ' if kind == 'end' else kind + ' '}{{{text}}}: "
+                    f"held in {held} of {ran} draws")
+            if held == ran:
+                lines.append(head)
+            elif kind == "end":
+                lines.append(head +
+                             " - the model does not expect this outcome in "
+                             "every draw")
+            else:
+                lines.append(head +
+                             " - NOT ENFORCED in the real step: it fails on "
+                             "this plan's own rehearsal")
+        return lines
+
+    def _unrunnable_note(self) -> str:
+        """Under ``continual_rehearsal_runnable_plan``, the line that says the
+        model could not run the plan, when a failed skill stopped more than
+        half of the draws."""
+        # pylint: disable-next=import-outside-toplevel
+        from predicators.settings import CFG
+        n = len(self.draws)
+        if not CFG.continual_rehearsal_runnable_plan or \
+                not unrunnable_share(self.stopped, n):
+            return ""
+        moved = next((d["moved_before_failure"]
+                      for d in self.draws if d["failure"] and not d["success"]
+                      and d.get("moved_before_failure")), "")
+        motion = (f" Before the stop, the model had moved {moved} (first "
+                  "stopped draw): check each against what the real scene "
+                  "would do." if moved else "")
+        return (f"  THE MODEL CANNOT RUN THIS PLAN: a failed skill stopped "
+                f"{self.stopped} of the {n} draws before the plan ended, so "
+                "this P-hat says nothing about what the plan does. A plan "
+                "that runs to its end and wins in no draw is a different "
+                f"result.{motion} Find out why the skill fails in the model "
+                "before you change the plan or act on it.")
+
     def __repr__(self) -> str:
         n = len(self.draws)
         scored = sum(1 for d in self.draws if d["solved"] is not None)
@@ -565,6 +642,10 @@ class ProbeJointResult(_StrLikeResult):
             lines.append(
                 f"  {n - scored} draw(s) could not be scored by the task "
                 "evaluator and count by whether the goal atoms held.")
+        unrunnable = self._unrunnable_note()
+        if unrunnable:
+            lines.append(unrunnable)
+        lines.extend(self._condition_lines())
         for k, d in enumerate(self.draws):
             head = f"  draw {k} [{_fmt_draw_params(d['params'])}]"
             ended = (", GAME_OVER"
@@ -1342,6 +1423,9 @@ class _ProbeCore(_RolloutCore):
         base_seed = seed if seed is not None else CFG.seed
         draw_scope = ctx.joint_draw_scope
 
+        has_conditions = any(
+            step_conditions(step) for step in sketch_steps or ())
+
         def _one_draw(k: int) -> Dict[str, Any]:
             theta, start = draws[k]
             seed_index = k if points is None else 0
@@ -1354,6 +1438,7 @@ class _ProbeCore(_RolloutCore):
             moving_lines: List[int] = []
             unreconstructed: List[str] = []
             memory_written: Dict[str, str] = {}
+            conditions: Dict[ConditionKey, bool] = {}
             with (draw_scope(rule) if (rule and draw_scope is not None)
                   else contextlib.nullcontext()), \
                     (fresh_scope(physical_overrides=phys)
@@ -1364,8 +1449,9 @@ class _ProbeCore(_RolloutCore):
                 if settle:
                     start = _settled(getattr(model, "sim_env", None), start)
                 task_k = dataclasses.replace(probe_task, init=start)
-                collector = (_EvalStateCollector(model, start)
-                             if evaluator is not None else None)
+                collector = (_EvalStateCollector(model, start) if
+                             (evaluator is not None
+                              or has_conditions) else None)
 
                 def _on_step(i: int, outcome: Any) -> None:
                     # The first step resets the fresh world to the draw's
@@ -1387,7 +1473,12 @@ class _ProbeCore(_RolloutCore):
                     stop_on_failure=True)
                 memory_written = _memory_written(
                     getattr(model, "sim_env", None))
-                if (collector is not None and not collector.coarse
+                if collector is not None and has_conditions:
+                    # Read here, under the draw's own parameters.
+                    conditions = score_conditions(sketch_steps, collector,
+                                                  r.first_failure_idx)
+                if (collector is not None and evaluator is not None
+                        and not collector.coarse
                         and len(collector.states) > 1):
                     try:
                         # A real episode stops at its first terminal step,
@@ -1425,11 +1516,17 @@ class _ProbeCore(_RolloutCore):
                         solved = lost = None
                         lost_line = None
             failure: Optional[str] = None
+            moved = ""
             if r.first_failure_idx is not None:
                 fs = r.steps[r.first_failure_idx]
                 failure = (f"step {r.first_failure_idx} "
                            f"({_fmt_option(fs.option)}): "
                            f"{fs.failure_reason or 'not initiable'}")
+                reached = start
+                for st in r.steps:
+                    if st.post_state is not None:
+                        reached = st.post_state
+                moved = moved_before(start, reached)
             final: Optional[State] = None
             if return_final:
                 last = start
@@ -1444,21 +1541,46 @@ class _ProbeCore(_RolloutCore):
             success = (bool(solved) if solved is not None else
                        bool(r.goal_reached) and failure is None)
             return {
-                "final": final,
-                "line_states": line_states,
-                "params": dict(theta),
-                "goal_reached": bool(r.goal_reached),
-                "solved": solved,
-                "lost": lost,
-                "lost_line": lost_line,
-                "lines_run": lines_run,
-                "moving_lines": moving_lines,
-                "success": success,
-                "num_actions": sum(st.num_actions for st in r.steps),
-                "failure": failure,
-                "planner_seed": base_seed + seed_index,
-                "unreconstructed": sorted(set(unreconstructed)),
-                "memory_written": memory_written,
+                "final":
+                final,
+                "line_states":
+                line_states,
+                "params":
+                dict(theta),
+                "goal_reached":
+                bool(r.goal_reached),
+                "solved":
+                solved,
+                "lost":
+                lost,
+                "lost_line":
+                lost_line,
+                "lines_run":
+                lines_run,
+                "moving_lines":
+                moving_lines,
+                "success":
+                success,
+                "num_actions":
+                sum(st.num_actions for st in r.steps),
+                "failure":
+                failure,
+                # Where a failed skill stopped the draw, unless the
+                # evaluator had counted the episode solved by then.
+                "failed_line":
+                (None if success or failure is None else r.first_failure_idx),
+                # What the model had moved by then, other than the robot.
+                "moved_before_failure":
+                moved,
+                # Whether each condition of the plan's lines held here.
+                "conditions":
+                conditions,
+                "planner_seed":
+                base_seed + seed_index,
+                "unreconstructed":
+                sorted(set(unreconstructed)),
+                "memory_written":
+                memory_written,
             }
 
         prefetched = prefetch_parallel(
@@ -1688,7 +1810,20 @@ class _ProbeCore(_RolloutCore):
             bound = ctx.bound_note_provider()
             if bound:
                 result.notes.append(bound)
+        if result.from_observation and \
+                ctx.memory_noise_note_provider is not None:
+            try:
+                unstable = ctx.memory_noise_note_provider()
+            except Exception as e:  # pylint: disable=broad-except
+                # A memory rule that raises under another noise draw is
+                # the tracker's to report; the rehearsal stands.
+                logging.warning("Memory noise check failed: %r", e)
+                unstable = None
+            if unstable:
+                result.notes.append(unstable)
         _log_rehearsal(ctx, plan_text, result)
+        if any(d.get("lost") for d in result.draws):
+            ctx.loss_seen = True
         if result.from_observation and ctx.current_observation is not None:
             # What the rehearsal gate lets through: this plan, from this
             # observation (the bound keeps a long session's list small).
@@ -1711,7 +1846,14 @@ class _ProbeCore(_RolloutCore):
                     moving_lines=[
                         list(d.get("moving_lines") or []) for d in result.draws
                     ],
-                    notes=list(result.notes)))
+                    notes=list(result.notes),
+                    failed_lines=[d.get("failed_line") for d in result.draws],
+                    failures=[
+                        _failure_with_motion(d)
+                        if d.get("failed_line") is not None else None
+                        for d in result.draws
+                    ],
+                    conditions=result.conditions))
             del ctx.live_rehearsals[:-_LIVE_REHEARSALS_KEPT]
         return result
 

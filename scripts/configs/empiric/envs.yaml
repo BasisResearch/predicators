@@ -207,6 +207,7 @@ ENVS:
   # sits in the window where 2 blues cross it (1 and 3 do not).
   domino_turn_v2:
     NAME: pybullet_domino
+    SKIP: true
     FLAGS:
       max_initial_demos: 0
       excluded_objects_in_state_str: loc,rot,angle,direction
@@ -248,6 +249,7 @@ ENVS:
   # and below the boil-over heat.
   boil_v2:
     NAME: pybullet_boil
+    SKIP: true
     FLAGS:
       max_initial_demos: 0
       excluded_objects_in_state_str: switch
@@ -275,6 +277,7 @@ ENVS:
   # can see it.
   fan_v2:
     NAME: pybullet_fan
+    SKIP: true
     FLAGS:
       max_initial_demos: 0
       excluded_objects_in_state_str: switch

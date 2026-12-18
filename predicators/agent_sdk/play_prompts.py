@@ -320,6 +320,16 @@ def build_play_system_prompt(
                     render("play_system",
                            "rehearsal_still_start",
                            wait=str(CFG.continual_rehearsal_still_wait)))
+            if CFG.continual_rehearsal_runnable_plan:
+                sections.append(
+                    render("play_system", "rehearsal_runnable_plan"))
+                sections.append(render("play_system", "rehearsal_margins"))
+            if CFG.continual_plan_conditions_required:
+                sections.append(render("play_system", "plan_conditions"))
+                sections.append(
+                    render("play_system", "plan_conditions_required"))
+        if CFG.pybullet_wrist_wrench:
+            sections.append(render("play_system", "wrist_wrench"))
         if CFG.continual_practise_after_reset and joint:
             sections.append(
                 render(
@@ -337,6 +347,17 @@ def build_play_system_prompt(
                 render(
                     "play_system", "predictive_check_declared"
                     if declared_text else "predictive_check"))
+            if CFG.continual_wait_check and CFG.continual_rehearsal_gate:
+                sections.append(
+                    render("play_system",
+                           "wait_check",
+                           steps=str(CFG.continual_wait_check_min_steps)))
+            if CFG.continual_model_doubt_gate and \
+                    CFG.continual_rehearsal_gate:
+                sections.append(render("play_system", "model_doubt_gate"))
+            if int(CFG.continual_memory_noise_redraws) > 0 and \
+                    ObservationNoise.from_cfg().enabled:
+                sections.append(render("play_system", "memory_noise"))
         if CFG.agent_model_repair and not frozen:
             if point_estimate:
                 sections.append(

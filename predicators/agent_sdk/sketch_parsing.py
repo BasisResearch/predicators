@@ -9,7 +9,7 @@ sides cannot drift apart.
 """
 import logging
 import re
-from typing import List, Optional, Sequence, Set, Tuple, Union
+from typing import Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import numpy as np
 
@@ -245,6 +245,54 @@ def strip_subgoal_annotations(text: str) -> str:
     return _SUBGOAL_ANNOTATION_RE.sub('', text)
 
 
+# A `start {atoms}` or `during {atoms}` condition on a sketch step line: what
+# holds when the step starts and on every state while it runs. Stripped with
+# the subgoal annotation before the option-plan parser reads the line.
+_CONDITION_ANNOTATION_RE = re.compile(r'\s*\b(start|during)\s*\{([^}]*)\}')
+
+
+def strip_condition_annotations(text: str) -> str:
+    """Remove ``start {atoms}`` and ``during {atoms}`` annotations from every
+    line."""
+    return _CONDITION_ANNOTATION_RE.sub('', text)
+
+
+def parse_condition_annotations(
+    text: str,
+    predicates: Set[Predicate],
+    objects: Sequence[Object],
+    option_names: Set[str],
+    strict: bool = False,
+) -> List[Dict[str, Tuple[Set[GroundAtom], Set[GroundAtom]]]]:
+    """Extract the ``start {atoms}`` and ``during {atoms}`` conditions from
+    plan text.
+
+    Returns a list parallel to the option lines in ``text`` (the line
+    filter of ``parse_subgoal_annotations``). Each entry maps
+    ``"start"`` and ``"during"`` to ``(positive_atoms, negative_atoms)``
+    for the conditions the line carries. ``strict`` makes a malformed
+    atom raise.
+    """
+    results: List[Dict[str, Tuple[Set[GroundAtom], Set[GroundAtom]]]] = []
+    for line in text.split('\n'):
+        stripped = utils.strip_enumeration_prefix(line.strip())
+        if not stripped:
+            continue
+        first_token = stripped.split('(')[0]
+        if first_token not in option_names:
+            continue
+        found: Dict[str, Tuple[Set[GroundAtom], Set[GroundAtom]]] = {}
+        for match in _CONDITION_ANNOTATION_RE.finditer(stripped):
+            pos, neg = parse_atoms(match.group(2),
+                                   predicates,
+                                   objects,
+                                   strict=strict)
+            before = found.get(match.group(1), (set(), set()))
+            found[match.group(1)] = (before[0] | pos, before[1] | neg)
+        results.append(found)
+    return results
+
+
 # A region annotation appended after a step's `[params]` block: a
 # window `~ [w1, w2]` or a name `~ my_sampler`. A sketch may carry one
 # (agents write them), but it has no effect: the step's params seed the
@@ -367,7 +415,7 @@ def parse_sketch_from_text(
     # `{...}` brace or a second `[...]` block. (With params off the parser
     # never reads past the `)`, so the annotations are inert there.)
     parse_text = (strip_region_annotations(
-        strip_subgoal_annotations(cleaned_text))
+        strip_condition_annotations(strip_subgoal_annotations(cleaned_text)))
                   if parse_continuous_params else cleaned_text)
     parsed = utils.parse_model_output_into_option_plan(
         parse_text,
@@ -387,6 +435,11 @@ def parse_sketch_from_text(
                                          strict=strict)
     regions = (parse_region_annotations(cleaned_text, option_names)
                if parse_continuous_params else [])
+    conditions = parse_condition_annotations(cleaned_text,
+                                             predicates,
+                                             objects,
+                                             option_names,
+                                             strict=strict)
 
     sketch: List[SketchStep] = []
     for i, (option, objs, params) in enumerate(parsed):
@@ -415,6 +468,11 @@ def parse_sketch_from_text(
                            objects=objs,
                            subgoal_atoms=None,
                            initial_params=ip))
+    for step, found in zip(sketch, conditions):
+        if "start" in found:
+            step.start_atoms, step.start_neg_atoms = found["start"]
+        if "during" in found:
+            step.during_atoms, step.during_neg_atoms = found["during"]
     # Coverage diagnostic: unannotated steps are invisible to per-step
     # refinement validation, execution monitoring, and suffix replanning.
     unannotated = [

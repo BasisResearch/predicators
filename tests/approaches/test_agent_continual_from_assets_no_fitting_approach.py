@@ -184,7 +184,7 @@ def _golden_flags() -> Dict[str, Any]:
         k: v
         for k, v in _arm_flags(ARM).items()
         if k.startswith(("continual_", "belief_", "agent_", "scene_",
-                         "code_sim_"))
+                         "code_sim_", "pybullet_wrist_"))
     }
     flags.pop("continual_render")
     flags.pop("continual_make_video")

@@ -14,6 +14,10 @@ REHEARSAL = ("continual_rehearsal_gate", "continual_rehearsal_notes_gate",
              "continual_claim_check", "continual_predictive_check",
              "continual_rehearsal_game_over", "continual_belief_window",
              "continual_pooled_level_init")
+MODEL_CHECKS = ("continual_rehearsal_runnable_plan", "continual_wait_check",
+                "continual_model_doubt_gate",
+                "continual_plan_conditions_required",
+                "continual_memory_noise_redraws", "pybullet_wrist_wrench")
 FIT = ("code_sim_learning_prior_spans_bounds", "belief_material_lines",
        "continual_fit_reach_check", "continual_fit_bound_note",
        "belief_segment_temperature")
@@ -69,6 +73,12 @@ def test_empiric_is_the_joint_belief_with_its_workflow() -> None:
         "continual_pooled_level_init": True,
         "belief_keep_undeclared_materials": True,
         "scene_manifest_loader": True,
+        "continual_rehearsal_runnable_plan": True,
+        "continual_wait_check": True,
+        "continual_model_doubt_gate": True,
+        "continual_plan_conditions_required": True,
+        "continual_memory_noise_redraws": 8,
+        "pybullet_wrist_wrench": True,
     }
     assert arms.JOINT_BELIEF["belief_joint_draws"] == 16
     assert arms.ORACLE_DYNAMICS == arms.JOINT_BELIEF
@@ -87,7 +97,7 @@ def test_no_harness_fitting_drops_what_acts_on_a_fit() -> None:
 def test_no_learning_drops_what_acts_on_a_model_file() -> None:
     """No learning: EMPIRIC less the settings that act on a model file, a fit
     or a parameter, with the simulator's source listed for reference."""
-    dropped = FIT + (
+    dropped = FIT + MODEL_CHECKS + (
         "continual_require_model_on_test", "continual_rehearsal_support_note",
         "continual_rehearsal_speed_note", "belief_keep_undeclared_materials")
     assert arms.NO_LEARNING == {
@@ -102,12 +112,13 @@ def test_no_explicit_uncertainty_keeps_the_fit_and_no_rehearsal() -> None:
     """No explicit uncertainty: the settings of EMPIRIC that act on the fit and
     the scene, and none that reads a belief or a rehearsal."""
     table = arms.NO_EXPLICIT_UNCERTAINTY
-    assert set(arms.EMPIRIC) - set(table) == set(REHEARSAL) | {
-        "belief_material_lines", "continual_rehearsal_support_note",
-        "continual_rehearsal_speed_note", "continual_fit_reach_check",
-        "continual_fit_bound_note", "belief_segment_temperature",
-        "belief_keep_undeclared_materials"
-    }
+    assert set(
+        arms.EMPIRIC) - set(table) == set(REHEARSAL) | set(MODEL_CHECKS) | {
+            "belief_material_lines", "continual_rehearsal_support_note",
+            "continual_rehearsal_speed_note", "continual_fit_reach_check",
+            "continual_fit_bound_note", "belief_segment_temperature",
+            "belief_keep_undeclared_materials"
+        }
     for name in ("continual_obs_noise_declared",
                  "continual_uncertainty_decisions",
                  "agent_sim_learn_param_uncertainty",
