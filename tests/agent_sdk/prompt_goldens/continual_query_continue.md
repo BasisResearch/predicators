@@ -17,4 +17,4 @@ No fit yet; 1 recorded episode.
 
 ## Next action
 
-Choose the next action from this state and carry it out with the tools, following the decision workflow.
+Choose the next action from this state and carry it out with the tools.

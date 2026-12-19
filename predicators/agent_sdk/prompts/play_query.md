@@ -92,7 +92,7 @@ The conversation and recorded environment state have been restored.
 Check the observation, ledger, and recorded actions before retrying an interrupted call; do not assume that it made no progress.
 
 <!-- section: instructions -->
-Choose the next action from this state and carry it out with the tools, following the decision workflow.
+Choose the next action from this state and carry it out with the tools.
 
 <!-- section: no_journal -->
 (empty: no journal yet)

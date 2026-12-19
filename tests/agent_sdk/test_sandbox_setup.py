@@ -485,6 +485,22 @@ def _init_sandbox(tmp_path) -> str:
     return sandbox
 
 
+def test_exported_recordings_list_the_hand_sensor_readings(tmp_path) -> None:
+    """States that carry the hand's sensor reading export it as a list beside
+    them, and the states still keep no bookkeeping; without the sensor the
+    record has no such key."""
+    sandbox = _init_sandbox(tmp_path)
+    plain, sensed = _traj(2), _traj(2)
+    for i, state in enumerate(sensed.states):
+        state.simulator_state = {"wrist_wrench": (float(i), ) * 6}
+    assert export_trajectories(sandbox, [plain, sensed])
+    with open(trajectories_path(sandbox), "rb") as f:
+        loaded = pickle.load(f)
+    assert "wrist_wrench" not in loaded[0]
+    assert loaded[1]["wrist_wrench"] == [[float(i)] * 6 for i in range(3)]
+    assert all(s.simulator_state is None for s in loaded[1]["states"])
+
+
 def test_export_trajectories_writes_once_per_change(tmp_path) -> None:
     """The pickle is rewritten only when the trajectories changed and is
     loadable with the public structs."""

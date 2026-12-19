@@ -460,13 +460,15 @@ def build_continual_tools(
     *,
     save_render: Callable[[str], Optional[str]],
     tool_names: Optional[Sequence[str]] = None,
+    advice: bool = True,
 ) -> List[Any]:
     """The ``SdkMcpTool`` instances of a play session.
 
     ``save_render(tag)`` saves a render of the current state into the
     sandbox and returns its sandbox-relative path, or ``None``. The
     model tools (``run_python`` with the ``sim`` probe) are attached by
-    the arm, not built here.
+    the arm, not built here. ``advice`` False leaves the advice on when
+    to call a tool out of the descriptions, for the direct agents.
     """
     # pylint: disable=import-outside-toplevel
     from claude_agent_sdk import tool
@@ -1455,9 +1457,10 @@ def build_continual_tools(
 
     @tool(
         "env_reset",
-        "Restart the current level from its initial state. Counts one "
-        "step and one reset; a last resort, not a retry button (see the "
-        "rules). The only valid action after GAME_OVER on a level with "
+        "Restart the current level from its initial state. Counts one " +
+        ("step and one reset; a last resort, not a retry button (see the "
+         "rules)." if advice else "step and one reset.") +
+        " The only valid action after GAME_OVER on a level with "
         "resets; on a level the observation marks 'no resets' (test "
         "levels by default) it is refused and GAME_OVER ends the level.", {
             "type": "object",
@@ -1488,8 +1491,8 @@ def build_continual_tools(
     @tool(
         "give_up",
         "Give up: end the run for this environment and forfeit every "
-        "remaining level. Takes effect when you stop. A last resort." +
-        give_up_refused, {
+        "remaining level. Takes effect when you stop." +
+        (" A last resort." if advice else "") + give_up_refused, {
             "type": "object",
             "properties": {
                 "note": {

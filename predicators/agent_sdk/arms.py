@@ -264,6 +264,9 @@ DIRECT: Settings = {
     **NO_HARNESS_MODEL,
     **RAW_OBSERVATION,
     **BASELINE_FILES,
+    # The hand's force and torque reading, the sensor EMPIRIC reads.
+    "pybullet_wrist_wrench":
+    True,
 }
 
 # Direct + base simulator: Direct + scene with the base simulator as a

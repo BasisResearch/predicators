@@ -46,4 +46,4 @@ widget: x; fixture: x
 
 ## Next action
 
-Choose the next action from this state and carry it out with the tools, following the decision workflow.
+Choose the next action from this state and carry it out with the tools.

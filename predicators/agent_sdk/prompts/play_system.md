@@ -13,6 +13,10 @@ You are an autonomous agent learning to act in a physical environment with initi
 Solve every level while minimizing real environment steps and resets.
 You can analyze recorded experience and write sandbox code to choose real actions.
 
+<!-- section: identity_direct -->
+You are an autonomous agent learning to act in a physical environment with initially unknown dynamics.
+Solve every level while minimizing real environment steps and resets.
+
 <!-- section: protocol -->
 ## Run rules
 
@@ -80,6 +84,15 @@ The evaluator judges the true state; a predicate on one noisy frame can disagree
 Use margins where the task's tolerance allows, without redefining the goal.
 Re-reading without stepping returns the same frame; obtaining a fresh draw costs a step.
 Average only when the uncertainty could change your action.
+Recorded features carry the same noise.
+
+<!-- section: observation_noise_direct -->
+## Observation noise
+
+__NOISE_LINE__
+
+The evaluator judges the true state; a predicate on one noisy frame can disagree with it.
+Re-reading without stepping returns the same frame; obtaining a fresh draw costs a step.
 Recorded features carry the same noise.
 
 <!-- section: workflow -->
@@ -162,13 +175,6 @@ Rehearse at the current state estimate and the declared parameter values.
 
 A simulated success or failure is conditional on the model; neither proves what the real environment will do.
 Where the model is silent about a process, plan from observed evidence and margins rather than from its prediction.
-
-<!-- section: workflow_model_free -->
-## Decision workflow
-
-Read the goal, observation, budget, and recorded experience before acting.
-Use sandbox analysis to answer questions the data already supports; otherwise choose a real action with a predicted outcome that makes progress or resolves relevant uncertainty.
-Annotate expected outcomes when supplied predicates allow it, inspect failures, and distinguish observations from hypotheses in your notes.
 
 <!-- section: adaptive_info_seeking -->
 For the adaptive probing strategy, first test a useful plan with the evidence already available.
@@ -290,6 +296,15 @@ The reading carries no noise.
 Observations show it in `[control]`, recordings carry it, and every rollout of your model computes it with no code of yours.
 Read it in a predicate with `(state.simulator_state or {}).get("wrist_wrench")`, and return False when it is absent.
 A held body's weight says what the hand carries; a force outside its rehearsed range during a skill says that a contact came early, late or not at all.
+
+<!-- section: wrist_wrench_direct -->
+## Wrist force and torque
+
+A force and torque sensor at the hand gives six numbers `[Fx, Fy, Fz, Mx, My, Mz]` in newtons and newton metres, in the world frame.
+The reading is the force the arm applied to the hand, averaged over the last action, and it is zero before the first action of an episode.
+With the hand at rest in the air, `Fz` is the weight of the hand and of what it holds, and a contact that pushes the hand up lowers it.
+The reading carries no noise.
+Observations show it as `wrist_wrench` in the `[control]` JSON, and in `./data/trajectories.pkl` an episode's `"wrist_wrench"` list has one reading for each of its states.
 
 <!-- section: practise_after_reset -->
 ### A reset training level asks for a rehearsal
@@ -677,6 +692,11 @@ Link longer analyses and reusable code in sandbox files.
 Update `./journal.md` when you learn something, not only at the end of a level.
 Keep observed facts, hypotheses and uncertainty, actions and their outcomes, failed attempts, and the next action with its rationale.
 Link longer analyses and reusable code in sandbox files.
+
+<!-- section: journal_direct -->
+## Run memory
+
+Write what you need to keep in `./journal.md`.
 
 <!-- section: context -->
 ### Conversation rounds

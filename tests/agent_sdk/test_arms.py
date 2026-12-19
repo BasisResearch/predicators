@@ -149,6 +149,9 @@ def test_baselines() -> None:
     assert direct["continual_provide_reward_model"]
     assert not direct["continual_provide_skills_reference"]
     assert "continual_provide_scene_package" not in direct
+    # It reads the hand's sensor, as EMPIRIC does.
+    assert direct["pybullet_wrist_wrench"]
+    assert arms.EMPIRIC["pybullet_wrist_wrench"]
     assert arms.DIRECT_BASE_SIMULATOR == {
         **direct,
         "continual_provide_scene_package": True,

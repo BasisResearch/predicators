@@ -1051,6 +1051,9 @@ class AgentContinualDirectApproach(ContinualPlayMixin, ScenePackageMixin,
             names += REWARD_MODEL_TOOL_NAMES
         return names
 
+    def _tool_advice(self) -> bool:
+        return False
+
     def _get_all_predicates(self) -> Set[Predicate]:
         """The arm's fixed vocabulary: the env predicates the allowlist keeps,
         none by default; it invents nothing."""

@@ -205,7 +205,7 @@ def test_prompt_is_the_direct_prompt_with_the_simulator_tool(
     # The sections that only ask it to solve the levels are the direct
     # agent's, word for word.
     for same in ("", "Run rules", "Reading observations", "Observation noise",
-                 "Decision workflow", "Run memory", "Scene files"):
+                 "Run memory", "Scene files"):
         assert mine[same] == direct[same], same
     tools = [
         line for line in mine["Tools"].splitlines()

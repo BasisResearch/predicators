@@ -14,7 +14,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence, Union
+from typing import Any, Dict, List, Optional, Sequence, Union
 
 from predicators.agent_sdk.tools.sandbox_guard import \
     SANDBOX_ALLOWED_MODULES_PATTERN, SANDBOX_HIDDEN_MODULES_PATTERN, \
@@ -783,6 +783,14 @@ def _option_label(action: Any) -> Optional[str]:
     return f"{option.name}({objects})[{params}]"
 
 
+def _wrist_reading(state: Any) -> Optional[List[float]]:
+    """The hand's force and torque reading ``state`` carries, if any."""
+    carried = state.simulator_state
+    reading = (carried.get("wrist_wrench")
+               if isinstance(carried, dict) else None)
+    return None if reading is None else [float(v) for v in reading]
+
+
 def sanitize_trajectory(trajectory: Any) -> Dict[str, Any]:
     """A plain record of ``trajectory`` that is safe to hand to the agent.
 
@@ -790,13 +798,18 @@ def sanitize_trajectory(trajectory: Any) -> Dict[str, Any]:
     truth, no simulator bookkeeping). Actions become ``{"arr", "option"}``
     dicts: the array and the grounded option as a text label, since the
     live ``Action``/``_Option`` objects close over the harness and do not
-    pickle.
+    pickle. Under ``pybullet_wrist_wrench``, ``"wrist_wrench"`` lists each
+    state's reading of the hand's force and torque sensor.
     """
     # pylint: disable-next=import-outside-toplevel
     from predicators.structs import State
 
     # pylint: disable-next=protected-access
     task_idx = trajectory._train_task_idx
+    readings = [_wrist_reading(s) for s in trajectory.states]
+    sensed = ({
+        "wrist_wrench": readings
+    } if any(r is not None for r in readings) else {})
     return {
         "states": [State(dict(s.data)) for s in trajectory.states],
         "actions": [{
@@ -807,6 +820,7 @@ def sanitize_trajectory(trajectory: Any) -> Dict[str, Any]:
         trajectory.is_demo,
         "train_task_idx":
         task_idx,
+        **sensed,
     }
 
 

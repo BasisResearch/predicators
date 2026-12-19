@@ -324,6 +324,21 @@ def test_model_check_sections_follow_their_flags():
     utils.reset_config({})
 
 
+def test_direct_wrist_section_follows_its_flag() -> None:
+    """The direct agent's prompt explains the hand's sensor exactly when the
+    setting is on, and names no model and no predicate."""
+    utils.reset_config({})
+    plain = play_prompts.build_play_system_prompt(CONTINUAL_TOOL_NAMES)
+    assert "wrist" not in plain.lower()
+    utils.reset_config({"pybullet_wrist_wrench": True})
+    text = play_prompts.build_play_system_prompt(CONTINUAL_TOOL_NAMES)
+    utils.reset_config({})
+    section = text.split("## Wrist force and torque")[1].split("\n## ")[0]
+    assert "`wrist_wrench`" in section and "trajectories.pkl" in section
+    for absent in ("simulat", "model", "predicate"):
+        assert absent not in section, absent
+
+
 def test_game_over_gate_section_follows_the_flag():
     """The rehearsal gate's section names the GAME_OVER share a test-level step
     may risk exactly when that gate is on."""

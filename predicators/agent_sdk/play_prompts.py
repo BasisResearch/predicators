@@ -86,15 +86,35 @@ def _loaded(built: str, loaded: str) -> str:
     return loaded if CFG.scene_manifest_loader else built
 
 
+# The advice in the tool blurbs that the direct agents do not get.
+_TOOL_BLURB_ADVICE = {
+    "env_reset":
+    ("One step and one reset, and a last resort.", "One step and one reset."),
+    "give_up": ("(takes effect when you stop). A last resort.",
+                "(takes effect when you stop)."),
+}
+# The advice in the run rules that the direct agents do not get.
+_PROTOCOL_ADVICE = (" Recover in place when possible; inspect why an "
+                    "attempt failed before resetting.")
+
+
+def _without(text: str, passage: str, replacement: str = "") -> str:
+    """``text`` with ``passage`` replaced; a missing passage is an error."""
+    assert text.count(passage) == 1, passage
+    return text.replace(passage, replacement)
+
+
 def render_tool_list(tool_names: Iterable[str],
                      fit_available: bool = True,
-                     base_simulator: bool = False) -> str:
+                     base_simulator: bool = False,
+                     advice: bool = True) -> str:
     """One bullet per tool the session exposes.
 
     ``fit_available`` False drops ``sim.fit`` from the ``run_python``
     blurb, for the arms whose probe refuses to fit. ``base_simulator``
     gives ``run_python`` the blurb of the direct agent with the supplied
-    base simulator.
+    base simulator. ``advice`` False leaves out the advice on when to
+    call a tool, for the direct agents.
     """
     names = list(tool_names)
     lines = []
@@ -106,6 +126,8 @@ def render_tool_list(tool_names: Iterable[str],
             blurb = _RUN_PYTHON_BASE_SIMULATOR_BLURB
         elif name == "run_python" and not fit_available:
             blurb = _RUN_PYTHON_NO_FIT_BLURB
+        if not advice and name in _TOOL_BLURB_ADVICE:
+            blurb = _without(blurb, *_TOOL_BLURB_ADVICE[name])
         lines.append(f"- `{name}`: {blurb}")
     return "\n".join(lines)
 
@@ -192,21 +214,24 @@ def build_play_system_prompt(
                      and not CFG.agent_sim_learn_declared_params_only)
     # The arm that is told only what its model runs at.
     declared_text = bool(CFG.agent_sim_learn_fit_invisible)
-    identity = ("identity_frozen" if supplied else
-                "identity_real_to_sim" if scene_built else "identity" +
-                variant)
+    identity = ("identity_frozen" if supplied else "identity_real_to_sim"
+                if scene_built else "identity" if model else "identity_direct")
     sections = [
         render("play_system", identity),
-        render("play_system", "protocol"),
+        render("play_system", "protocol") if model else _without(
+            render("play_system", "protocol"), _PROTOCOL_ADVICE),
         render("play_system", "observations" + variant),
     ]
     noise = ObservationNoise.from_cfg()
     if noise.enabled and noise.declared:
         sections.append(
-            render("play_system",
-                   "observation_noise_raw"
-                   if raw_point_estimate else "observation_noise" + variant,
-                   noise_line=noise.describe() + "."))
+            render(
+                "play_system",
+                "observation_noise_raw" if raw_point_estimate else
+                "observation_noise" if model else "observation_noise_direct",
+                noise_line=noise.describe() + "."))
+    if not model and CFG.pybullet_wrist_wrench:
+        sections.append(render("play_system", "wrist_wrench_direct"))
     if frozen:
         sections.append(frozen_section)
     if scene_built and not frozen_scene:
@@ -376,8 +401,6 @@ def build_play_system_prompt(
                            repair_reference=
                            "your reconstructed scene and the engine"
                            if scene_built else "the visible base"))
-    else:
-        sections.append(render("play_system", "workflow_model_free"))
     files = ("sandbox_frozen_files" if supplied else
              "sandbox_base_simulator_files" if base_simulator else "sandbox" +
              variant + "_files")
@@ -386,7 +409,8 @@ def build_play_system_prompt(
                "tools",
                tool_list=render_tool_list(tool_names,
                                           fit_available=fit_available,
-                                          base_simulator=base_simulator)),
+                                          base_simulator=base_simulator,
+                                          advice=model)),
         render("play_system", "grammar"),
         render("play_system",
                "sandbox",
@@ -407,7 +431,7 @@ def build_play_system_prompt(
         # The direct agent under continual_provide_reward_model.
         sections.append(render("play_system", "reward_model_model_free"))
     sections += [
-        render("play_system", "journal" + variant),
+        render("play_system", "journal" if model else "journal_direct"),
         render("play_system", "context"),
     ]
     if not model and scene_package and base_sim_refs:

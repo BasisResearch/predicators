@@ -156,6 +156,11 @@ class ContinualPlayMixin:
         """The MCP tools of a play session, in prompt order."""
         raise NotImplementedError
 
+    def _tool_advice(self) -> bool:
+        """Whether the tool descriptions carry the advice on when to call a
+        tool; the direct agents get the tools' effects only."""
+        return True
+
     def _round_extra_tools(self, session: ProtocolSession) -> List[Any]:
         """Dynamic ``SdkMcpTool`` instances a round carries beyond the protocol
         tools, built before the CLI opens on the conversation (the model-based
@@ -303,7 +308,8 @@ class ContinualPlayMixin:
             tool_names=[
                 n for n in self._continual_tool_names()
                 if n in ALL_CONTINUAL_TOOL_NAMES
-            ]) + list(extra_tools)
+            ],
+            advice=self._tool_advice()) + list(extra_tools)
         ctx.extra_session_hooks = self._round_hooks(session)
         # A checkpoint taken mid-round means a preemption: the round's
         # message is re-issued as a resume (section 6.6).
