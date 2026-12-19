@@ -107,6 +107,43 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
     # float] = 0.093 * water_height_to_level_ratio # the value it get if it
     # wait then TurnOff
     max_water_spill_width: ClassVar[float] = 0.3
+
+    @classmethod
+    def _jug_inner_depth(cls, state: State, jug: Object) -> float:
+        """From a jug's inner bottom to the top of its walls, in metres."""
+        height = cls.jug_height
+        if "height" in jug.type.feature_names:
+            height = state.get(jug, "height")
+        return height - cls.jug_floor_thickness
+
+    @classmethod
+    def jug_water_capacity(cls, state: State, jug: Object) -> float:
+        """The water_volume at which ``jug`` is full and starts to overflow.
+
+        With ``boil_jug_capacity_at_rim``, or with jugs of varied
+        height, this is the jug's own inner depth, so the water never
+        stands above the rim.
+        """
+        if CFG.boil_jug_capacity_at_rim or CFG.boil_vary_jug_height:
+            return (cls._jug_inner_depth(state, jug) *
+                    cls.water_height_to_level_ratio)
+        return cls.max_jug_water_capacity
+
+    @classmethod
+    def jug_filled_volume(cls, state: State, jug: Object) -> float:
+        """The water_volume from which ``jug`` counts as filled.
+
+        With jugs of varied height it is the fraction of the jug's own
+        capacity that ``water_filled_height`` is of a standard jug
+        filled to its rim.
+        """
+        if not CFG.boil_vary_jug_height:
+            return cls.water_filled_height
+        standard = ((cls.jug_height - cls.jug_floor_thickness) *
+                    cls.water_height_to_level_ratio)
+        return (cls.water_filled_height / standard *
+                cls.jug_water_capacity(state, jug))
+
     heating_speed: ClassVar[
         float] = 0.03  # how fast the jug's "heat_level" goes up per step
     happy_speed: ClassVar[float] = 0.05
@@ -482,9 +519,8 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
         """If faucet is on, fill any jug that is properly aligned; otherwise,
         grow the spill block on the table.
 
-        Additionally, if a jug is already full (water_volume >=
-        self.max_jug_water_capacity) but stays under the faucet, water
-        spills.
+        Additionally, if a jug is already full (water_volume >= its
+        capacity) but stays under the faucet, water spills.
         """
         faucet_on = self._is_switch_on(self._faucet_switch.id)
         faucet_prev_on = self._faucet.prev_on > 0.5
@@ -512,7 +548,7 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
         else:
             for jug_obj in jugs_under:
                 old_level = state.get(jug_obj, "water_volume")
-                if old_level < self.max_jug_water_capacity:
+                if old_level < self.jug_water_capacity(state, jug_obj):
                     # If jug is NOT yet full => fill
                     self._fill_jug_water(jug_obj, old_level, state)
                 else:
@@ -548,8 +584,7 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
         """Increment the jug’s water level (up to max) and recreate the liquid
         block."""
         new_level = old_level + self.water_fill_speed
-        if new_level > self.max_jug_water_capacity:
-            new_level = self.max_jug_water_capacity
+        new_level = min(new_level, self.jug_water_capacity(state, jug_obj))
 
         state.set(jug_obj, "water_volume", new_level)
 
@@ -599,7 +634,7 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
                     # FO mode the array merely mirrors this record.
                     old_heat = self._heat_of(jug_obj)
                     if CFG.boil_require_jug_full_to_heatup:
-                        required_vol = self.water_filled_height
+                        required_vol = self.jug_filled_volume(state, jug_obj)
                     else:
                         required_vol = 0.0
 
@@ -813,7 +848,8 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
     @classmethod
     def _JugFilled_holds(cls, state: State, objects: Sequence[Object]) -> bool:
         (jug, ) = objects
-        return state.get(jug, "water_volume") >= cls.water_filled_height
+        return state.get(jug, "water_volume") >= cls.jug_filled_volume(
+            state, jug)
 
     @classmethod
     def _JugAtCapacity_holds(cls, state: State,
@@ -821,7 +857,8 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
         """Jug is at capacity if it has water_volume >=
         max_jug_water_capacity."""
         (jug, ) = objects
-        return state.get(jug, "water_volume") >= cls.max_jug_water_capacity
+        return state.get(jug, "water_volume") >= cls.jug_water_capacity(
+            state, jug)
 
     def _WaterSpilled_holds(self, state: State,
                             _objects: Sequence[Object]) -> bool:
@@ -1041,20 +1078,29 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
     # Task Generation
     # -------------------------------------------------------------------------
     def _generate_train_tasks(self) -> List[EnvironmentTask]:
-        return self._make_tasks(num_tasks=CFG.num_train_tasks,
-                                possible_num_jugs=CFG.boil_num_jugs_train,
-                                possible_num_burners=CFG.boil_num_burner_train,
-                                rng=self._train_rng)
+        return self._make_tasks(
+            num_tasks=CFG.num_train_tasks,
+            possible_num_jugs=CFG.boil_num_jugs_train,
+            possible_num_burners=CFG.boil_num_burner_train,
+            rng=self._train_rng,
+            jug_height_range=CFG.boil_jug_height_range_train)
 
     def _generate_test_tasks(self) -> List[EnvironmentTask]:
-        return self._make_tasks(num_tasks=CFG.num_test_tasks,
-                                possible_num_jugs=CFG.boil_num_jugs_test,
-                                possible_num_burners=CFG.boil_num_burner_test,
-                                rng=self._test_rng)
+        return self._make_tasks(
+            num_tasks=CFG.num_test_tasks,
+            possible_num_jugs=CFG.boil_num_jugs_test,
+            possible_num_burners=CFG.boil_num_burner_test,
+            rng=self._test_rng,
+            jug_height_range=CFG.boil_jug_height_range_test)
 
-    def _make_tasks(self, num_tasks: int, possible_num_jugs: List[int],
-                    possible_num_burners: List[int],
-                    rng: np.random.Generator) -> List[EnvironmentTask]:
+    def _make_tasks(
+        self,
+        num_tasks: int,
+        possible_num_jugs: List[int],
+        possible_num_burners: List[int],
+        rng: np.random.Generator,
+        jug_height_range: Optional[Sequence[float]] = None
+    ) -> List[EnvironmentTask]:
         """Randomly place jugs, burners, faucet, etc.
 
         for each task.
@@ -1106,6 +1152,13 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
                     "g": g_col,
                     "b": b_col,
                 }
+                if CFG.boil_vary_jug_height:
+                    low, high = (jug_height_range
+                                 if jug_height_range is not None else
+                                 (self.jug_height, self.jug_height))
+                    # Whole millimetres: one model file per height.
+                    init_dict[j_obj]["height"] = round(
+                        float(rng.uniform(low, high)), 3)
                 used_xy.add((x, y))
 
             # Burners (only place the number needed for this task)

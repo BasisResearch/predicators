@@ -1448,6 +1448,16 @@ class GlobalSettings:
     # A second downhill ramp of this length, in metres, in front of the
     # target deck (and of the slot, when there is one).
     fan_test_second_ramp_length = 0.0
+    # Mirror the test course left to right: its first ramp then descends
+    # toward -x, the opposite of the training level's ramp.
+    fan_test_mirror_x = False
+    # Give the target pad the rolling friction of the decks, so the pad
+    # does not brake a rolling ball harder than the deck around it.
+    fan_target_pad_rolls_as_deck = False
+    # Stand the far fan row this many metres farther back on the ramp
+    # course. At 0 a fan housing of that row stops a ball that overshoots
+    # the last deck; from about 0.06 the ball rolls off the deck and falls.
+    fan_far_row_setback = 0.0
     fan_train_num_pos_x = 3
     fan_train_num_pos_y = 3
     # The historical arena's test split was 6 x 6. The loc bounds in
@@ -1523,6 +1533,18 @@ class GlobalSettings:
     boil_num_burner_train = [1]
     boil_num_burner_test = [1]
     boil_water_fill_speed = 0.002
+    # A jug is full when its water reaches the rim, so the overflow count
+    # starts there. When False, a jug holds water to a fixed level that is
+    # 3 cm above its rim.
+    boil_jug_capacity_at_rim = False
+    # Each jug's wall height is drawn uniformly from a range, per jug and
+    # per task, and every jug carries it as its "height" feature. A jug is
+    # then full at its own rim, and counts as filled at the same fraction
+    # of its own capacity as the standard jug. Ranges are [low, high] in
+    # metres; the standard jug is 0.12.
+    boil_vary_jug_height = False
+    boil_jug_height_range_train = [0.10, 0.12]
+    boil_jug_height_range_test = [0.08, 0.12]
     # JugAtFaucet: max distance (m) between the jug centre and the faucet
     # outlet for water to enter the jug. The burner uses 0.05. At 0.1 a
     # jug visibly beside the spout still filled, and an agent that found

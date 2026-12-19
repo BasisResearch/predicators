@@ -670,3 +670,69 @@ def test_ramp_fan_banks_have_separate_evenly_spaced_supports():
                     assert not (overlap_x and overlap_y)
     finally:
         p.disconnect(env._physics_client_id)
+
+
+def test_mirrored_test_course_descends_the_other_way():
+    """With fan_test_mirror_x the test course is the plain one reflected in
+    x: the ball starts on the other side and the first ramp descends toward
+    -x. The training level and the fans do not move."""
+    utils.reset_config(_course_config(0.02, 0.14))
+    plain = PyBulletFanEnv(use_gui=False)
+    plain_train = plain.reset("train", 0).copy()
+    plain_test = plain.reset("test", 0).copy()
+    p.disconnect(plain._physics_client_id)
+    utils.reset_config(_course_config(0.02, 0.14, fan_test_mirror_x=True))
+    env = PyBulletFanEnv(use_gui=False)
+    train = env.reset("train", 0).copy()
+    test = env.reset("test", 0).copy()
+    by_name = {o.name: o for o in plain_test}
+    assert train.allclose(plain_train)
+    course = ("platform", "ramp", "boundary", "ball", "target")
+    sums = set()
+    for obj in test:
+        old = by_name[obj.name]
+        if obj.type.name not in course:
+            if obj.type.name == "fan":
+                assert test.get(obj, "x") == plain_test.get(old, "x")
+            continue
+        sums.add(round(test.get(obj, "x") + plain_test.get(old, "x"), 6))
+        assert test.get(obj, "y") == pytest.approx(plain_test.get(old, "y"))
+    # One mirror line for every object of the course.
+    assert len(sums) == 1
+    objs = {o.name: o for o in test}
+    assert test.get(objs["ball"], "x") > test.get(objs["target"], "x")
+    assert plain_test.get(by_name["ball"], "x") < plain_test.get(
+        by_name["target"], "x")
+    assert plain_test.get(by_name["ramp_0"], "rot") == pytest.approx(0.0)
+    assert abs(test.get(objs["ramp_0"], "rot")) == pytest.approx(np.pi)
+    # The ramp is high on the ball's side and low on the target's side.
+    ramp = objs["ramp_0"]
+    rx, ry = test.get(ramp, "x"), test.get(ramp, "y")
+    assert _surface_z(env, rx + 0.15, ry) > _surface_z(env, rx - 0.15, ry)
+    p.disconnect(env._physics_client_id)
+
+
+@pytest.mark.parametrize("setback,falls", [(0.0, False), (0.10, True)])
+def test_overshoot_falls_only_with_the_far_row_set_back(setback, falls):
+    """A ball that rolls past the target stops against a fan housing of the far
+    row.
+
+    With the row set back, it rolls off the last deck and falls.
+    """
+    utils.reset_config(_course_config(0.02, 0.14, fan_far_row_setback=setback))
+    env = PyBulletFanEnv(use_gui=False)
+    state = env.reset("test", 0).copy()
+    objs = {o.name: o for o in state}
+    ball, target = objs["ball"], objs["target"]
+    state.set(ball, "x", state.get(target, "x"))
+    state.set(ball, "y", state.get(target, "y") - 0.05)
+    state.set(ball, "z", state.get(target, "z") + env.ball_radius)
+    env._set_state(state)
+    cid = env._physics_client_id
+    p.resetBaseVelocity(env._ball.id, [0.0, 0.3, 0.0], physicsClientId=cid)
+    for _ in range(2000):
+        p.stepSimulation(physicsClientId=cid)
+    z = p.getBasePositionAndOrientation(env._ball.id,
+                                        physicsClientId=cid)[0][2]
+    assert (z < 0.30) == falls
+    p.disconnect(cid)

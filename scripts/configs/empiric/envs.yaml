@@ -272,6 +272,64 @@ ENVS:
       continual_obs_noise_scalar: 0.07
       continual_steps_per_level: 5000
       num_train_tasks: 1
+  # Boil with a jug that is full at its rim: the boil settings, plus an
+  # overflow count that starts when the water reaches the top of the jug
+  # walls. In boil the water rises 3 cm above the rim before that.
+  boil_v3:
+    NAME: pybullet_boil
+    SKIP: true
+    FLAGS:
+      max_initial_demos: 0
+      excluded_objects_in_state_str: switch
+      max_num_steps_option_rollout: 100
+      horizon: 500
+      boil_goal: simple
+      boil_require_jug_full_to_heatup: true
+      script_option_file_name: boil.txt
+      boil_water_fill_speed: 0.0015
+      pybullet_birrt_path_subsample_ratio: 2
+      boil_num_jugs_train: [1]
+      boil_num_jugs_test: [2]
+      boil_num_burner_train: [1]
+      boil_num_burner_test: [1]
+      boil_faucet_align_threshold: 0.05
+      continual_obs_noise_position: 0.0125
+      continual_obs_noise_orientation: 0.05
+      continual_obs_noise_scalar: 0.07
+      continual_steps_per_level: 5000
+      num_train_tasks: 1
+      boil_jug_capacity_at_rim: true
+  # Boil with jugs of varied height: the boil_v3 settings, plus a wall
+  # height drawn per jug and shown as the jug's height feature. A jug
+  # is full at its own rim and counts as filled at 80 percent of that.
+  # The test range reaches jugs much shorter than any training jug.
+  boil_v4:
+    NAME: pybullet_boil
+    SKIP: true
+    FLAGS:
+      max_initial_demos: 0
+      excluded_objects_in_state_str: switch
+      max_num_steps_option_rollout: 100
+      horizon: 500
+      boil_goal: simple
+      boil_require_jug_full_to_heatup: true
+      script_option_file_name: boil.txt
+      boil_water_fill_speed: 0.0015
+      pybullet_birrt_path_subsample_ratio: 2
+      boil_num_jugs_train: [1]
+      boil_num_jugs_test: [2]
+      boil_num_burner_train: [1]
+      boil_num_burner_test: [1]
+      boil_faucet_align_threshold: 0.05
+      continual_obs_noise_position: 0.0125
+      continual_obs_noise_orientation: 0.05
+      continual_obs_noise_scalar: 0.07
+      continual_steps_per_level: 5000
+      num_train_tasks: 1
+      boil_jug_capacity_at_rim: true
+      boil_vary_jug_height: true
+      boil_jug_height_range_train: [0.10, 0.12]
+      boil_jug_height_range_test: [0.08, 0.12]
   # A longer Fan test course: a second ramp on the last leg, then a slot
   # in front of the target deck. The key is neutral on purpose: agents
   # can see it.
@@ -306,3 +364,40 @@ ENVS:
       num_train_tasks: 1
       fan_test_second_ramp_length: 0.14
       fan_test_slot_width: 0.02
+  # The fan_v2 course, mirrored left to right on the test level, so its
+  # first ramp descends the other way than the training ramp, and with
+  # the far fan row set back, so a ball that overshoots the last deck
+  # rolls off and falls.
+  fan_v3:
+    NAME: pybullet_fan
+    SKIP: true
+    FLAGS:
+      max_initial_demos: 0
+      excluded_objects_in_state_str: switch
+      terminate_on_goal_reached: true
+      process_planning_heuristic_weight: 10.0
+      horizon: 500
+      pybullet_birrt_path_subsample_ratio: 2
+      process_planning_max_execution_replans: 3
+      fan_train_num_pos_x: 3
+      fan_train_num_pos_y: 3
+      fan_exposed_transfer: true
+      fan_inertial_transfer: true
+      fan_ramp_transfer: true
+      fan_ramp_rise: 0.003
+      fan_ramp_landing_extension: 0.10
+      fan_train_num_walls_per_task: [0]
+      fan_test_num_walls_per_task: [0]
+      fan_test_num_pos_x: 3
+      fan_test_num_pos_y: 3
+      fan_train_task_generation: uniform
+      fan_test_task_generation: uniform
+      continual_obs_noise_position: 0.005
+      continual_obs_noise_orientation: 0.02
+      continual_obs_noise_scalar: 0.0
+      continual_steps_per_level: 5000
+      num_train_tasks: 1
+      fan_test_second_ramp_length: 0.14
+      fan_test_slot_width: 0.02
+      fan_test_mirror_x: true
+      fan_far_row_setback: 0.10

@@ -1123,6 +1123,24 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
                                                rise=rise)
             initial[self._ball]["z"] += rise * (2 if ramp2 > 0 else 1)
             initial[self._target]["x"] = turn_x
+            if transfer and CFG.fan_test_mirror_x:
+                # Mirror the course about the midline of the left and right
+                # fan banks, so each bank stands as far from the mirrored
+                # decks as the other bank stood from the decks before. A
+                # ramp along x then descends the other way; a ramp along y
+                # keeps its direction.
+                axis = (self.left_fan_x + self.right_fan_x +
+                        self.ramp_right_fan_offset) / 2
+                course = (self._platform_type, self._ramp_type,
+                          self._boundary_type, self._ball_type,
+                          self._target_type)
+                for obj, features in initial.items():
+                    if obj.type not in course:
+                        continue
+                    features["x"] = 2 * axis - features["x"]
+                    if obj.type == self._ramp_type:
+                        features["rot"] = float(
+                            (np.pi - features["rot"]) % (2 * np.pi))
             # Keep the wider ramp scene centered on the robot. Fans are
             # translated by _fan_bank_poses(), so translate every other
             # non-robot scene object here exactly once.

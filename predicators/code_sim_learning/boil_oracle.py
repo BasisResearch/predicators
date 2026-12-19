@@ -62,13 +62,13 @@ class BoilOracle(PyBulletBoilEnv):
         faucets = [o for o in observation if o.type.name == "faucet"]
         previous = model_state["previous_on"]
         heat = model_state["heat"]
-        required = (cls.water_filled_height
-                    if CFG.boil_require_jug_full_to_heatup else 0.0)
         for burner in burners:
             if (observation.get(burner, "is_on") <= 0.5
                     or not previous.get(burner.name, False)):
                 continue
             for jug in jugs:
+                required = (cls.jug_filled_volume(observation, jug)
+                            if CFG.boil_require_jug_full_to_heatup else 0.0)
                 if (observation.get(jug, "is_held") > 0.5
                         or observation.get(jug, "water_volume") <= required):
                     continue
@@ -105,7 +105,8 @@ class BoilOracle(PyBulletBoilEnv):
             # an overflow, matching the native fill-before-heat cadence.
             overflowing = sum(model_state["water"].get(
                 j.name, observation.get(j, "water_volume")) >=
-                              cls.max_jug_water_capacity for j in under)
+                              cls.jug_water_capacity(observation, j)
+                              for j in under)
             increments = overflowing if under else 1
             model_state["spill"] = min(
                 cls.max_water_spill_width,
