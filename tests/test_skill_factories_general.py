@@ -12,7 +12,7 @@ from predicators.envs import create_new_env
 from predicators.envs.pybullet_boil import PyBulletBoilEnv
 from predicators.ground_truth_models import get_gt_options
 from predicators.ground_truth_models.skill_factories import \
-    GENERAL_SKILL_NAMES, check_skill_library
+    GENERAL_SKILL_NAMES, check_skill_library, general
 from predicators.structs import ParameterizedOption, State
 
 _BOIL_FLAGS: Dict[str, Any] = {
@@ -150,3 +150,49 @@ def test_pick_place_and_push_from_poses(env: PyBulletBoilEnv) -> None:
         state.get(switch, "z") + 0.1, push_yaw, 0.65, 0.07
     ])
     assert state.get(faucet, "is_on") > 0.5
+
+
+def test_push_that_stops_against_the_part_is_complete(
+        env: PyBulletBoilEnv) -> None:
+    """A Push that asks for more distance than the switch can travel moves the
+    switch to its stop and ends without a failure."""
+    options = {o.name: o for o in get_gt_options(env.get_name())}
+    state = env.reset("train", 0)
+    faucet = next(o for o in state if o.type.name == "faucet")
+    switch = env.get_switch(state, faucet)
+    yaw = state.get(switch, "rot") + np.pi / 2
+    # At this height the hand meets the side of the switch, and the switch
+    # stops it about 12 cm into the 25 cm push.
+    state = _run(env, options["Push"], state, [
+        state.get(switch, "x") - np.sin(yaw) * 0.1,
+        state.get(switch, "y") - np.cos(yaw) * 0.1,
+        state.get(switch, "z") + 0.06, yaw, 0.65, 0.25
+    ])
+    assert state.get(faucet, "is_on") > 0.5
+
+
+@pytest.mark.parametrize("moved, distance, done", [
+    (0.0, 0.12, False),
+    (0.015, 0.12, False),
+    (0.025, 0.12, True),
+    (0.09, 0.12, True),
+    (0.004, 0.01, False),
+    (0.006, 0.01, True),
+])
+def test_push_moved_from_start(env: PyBulletBoilEnv, moved: float,
+                               distance: float, done: bool) -> None:
+    """A stopped push is complete when the hand has moved 2 cm, or half of a
+    shorter push, along the push direction."""
+    state = env.reset("train", 0).copy()
+    robot = next(o for o in state if o.type.name == "robot")
+    yaw = 0.7
+    x, y = state.get(robot, "x"), state.get(robot, "y")
+    params = np.array([
+        x - np.sin(yaw) * moved, y - np.cos(yaw) * moved, 0.5, yaw, 0.65,
+        distance
+    ],
+                      dtype=np.float32)
+    # The float32 parameters carry about 1e-7 m of rounding; no case
+    # sits that close to its bound.
+    assert general._push_moved_from_start(  # pylint: disable=protected-access
+        state, [robot], params, None) is done  # type: ignore[arg-type]

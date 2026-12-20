@@ -108,6 +108,8 @@ def create_push_skill(
     pose_param_defs: Sequence[Tuple[str, float, float]] = (),
     above_z_fn: Optional[Callable[[Array, SkillConfig], float]] = None,
     standard_params: bool = True,
+    stroke_verify_fn: Optional[Callable[
+        [State, Sequence[Object], Array, SkillConfig], bool]] = None,
 ) -> ParameterizedOption:
     """Create a multi-phase push skill with a standard 4-waypoint trajectory.
 
@@ -147,6 +149,11 @@ def create_push_skill(
             of the option's params (see ``Phase.step_norm_fn``): a push
             whose speed is a parameter, e.g. ``params[2] * dt`` with an
             extra ``speed`` parameter in m/s.
+        stroke_verify_fn: When the push stroke stops short of its end
+            point with the hand making no more progress, the stroke
+            counts as done if this returns True (see
+            ``Phase.verify_fn``); the skill goes on to its retreat. With
+            None (the default) such a stroke fails the option.
         stroke_overshoot_fn: Carries the push stroke this far PAST the
             target pose along the facing direction, as a function of the
             option's params: a push-through, e.g. a plunger driven back
@@ -343,6 +350,7 @@ def create_push_skill(
                 direct_descend=(i == 1 and planned_approach),
                 allow_approach_detour=(i == 1 and planned_approach),
                 freeze_target=(freeze_stroke and i == 2),
+                verify_fn=(stroke_verify_fn if i == 2 else None),
                 step_norm_fn=(stroke_step_norm_fn if i == 2 else None)))
 
     if not open_hand:

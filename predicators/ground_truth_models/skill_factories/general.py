@@ -23,7 +23,8 @@ supplies the grasp pose, the release pose and the push stroke itself:
   to ``travel_z``.
 - ``Push(robot)[x, y, z, yaw, travel_z, push_distance]`` -- with closed
   fingers, descend to ``(x, y, z)`` and move the hand ``push_distance``
-  along ``yaw``.
+  along ``yaw``. A push that moves at least 2 cm and then stops
+  against what it pushes is complete.
 - ``Wait(robot)[steps]`` -- the shared wait skill.
 
 The parameters of each skill, in order:
@@ -95,6 +96,9 @@ _DESCEND_FINGERS_INDEX = 5
 # Where push_distance is in the Push parameters, and its upper bound.
 _PUSH_DISTANCE_INDEX = 5
 _MAX_PUSH_DISTANCE = 0.3
+# A push that stops before its end point counts as done when the hand
+# has moved at least this far from the start point.
+_MIN_PUSH_PROGRESS = 0.02
 # A push starts behind the thing it pushes, which can stand at the edge
 # of the workspace: the start point may lie this far outside it.
 _PUSH_START_MARGIN = 0.1
@@ -160,6 +164,26 @@ def _descend_fingers_from_params(
 
 def _push_distance_from_params(params: Array) -> float:
     return float(params[_PUSH_DISTANCE_INDEX])
+
+
+def _push_moved_from_start(
+    state: State,
+    objects: Sequence[Object],
+    params: Array,
+    config: SkillConfig,
+) -> bool:
+    """Whether the hand has moved along the push from its start point.
+
+    A push that asks for more distance than the pushed part can travel
+    moves the part to its stop and then makes no more progress. That
+    push did its work, so it counts as done. A hand that something stops
+    at the start point has pushed nothing, and that push fails.
+    """
+    x, y, _, yaw = _pose_from_params(state, objects, params, config)
+    moved = ((state.get(objects[0], "x") - x) * np.sin(yaw) +
+             (state.get(objects[0], "y") - y) * np.cos(yaw))
+    needed = min(_MIN_PUSH_PROGRESS, 0.5 * _push_distance_from_params(params))
+    return bool(moved >= needed)
 
 
 def _travel_z_from_params(params: Array, config: SkillConfig) -> float:
@@ -269,7 +293,8 @@ def create_general_skills(
                           pose_param_defs=push_params,
                           above_z_fn=_travel_z_from_params,
                           standard_params=False,
-                          stroke_overshoot_fn=_push_distance_from_params),
+                          stroke_overshoot_fn=_push_distance_from_params,
+                          stroke_verify_fn=_push_moved_from_start),
         create_wait_option("Wait", config, robot_type),
     }
 
