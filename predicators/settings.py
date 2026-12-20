@@ -984,7 +984,11 @@ class GlobalSettings:
     # MoveTo, MoveLinear, MoveUntilContact, Gripper, Wait - identical in
     # every env that implements GroundTruthOptionFactory.
     # get_primitive_skill_context, with the grasp points, push strokes
-    # and release moments left to the agent.
+    # and release moments left to the agent. "general" is the level
+    # between the two (skill_factories/general.py): the factories' own
+    # MoveTo, Pick, Place, Push and Wait, with the same motion in every
+    # env that supports the primitive library, and with the grasp,
+    # release and push poses given as parameters.
     skill_library = "composite"
     # EE yaw relative to the pushed object's yaw during Push. None (the
     # default) takes it from the robot.
@@ -1545,6 +1549,16 @@ class GlobalSettings:
     boil_vary_jug_height = False
     boil_jug_height_range_train = [0.10, 0.12]
     boil_jug_height_range_test = [0.08, 0.12]
+    # Start every jug on a shelf, a board held above the table, and not on
+    # the table. boil_shelf_height is the height of the board's top face
+    # above the table, in metres.
+    boil_jugs_on_shelf = False
+    boil_shelf_height = 0.15
+    # A jug that is not held and drops by more than
+    # boil_jug_break_drop metres breaks, which loses the level. Each jug
+    # shows a "broken" feature.
+    boil_jug_breaks_on_fall = False
+    boil_jug_break_drop = 0.05
     # JugAtFaucet: max distance (m) between the jug centre and the faucet
     # outlet for water to enter the jug. The burner uses 0.05. At 0.1 a
     # jug visibly beside the spout still filled, and an agent that found

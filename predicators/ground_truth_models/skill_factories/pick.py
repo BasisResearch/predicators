@@ -82,6 +82,8 @@ def create_pick_skill(
     verify_lift: bool = False,
     param_defs: Optional[Sequence[Tuple[str, float, float]]] = None,
     descend_finger_half_gap_fn: Optional[TargetHalfGapFn] = None,
+    pose_param_defs: Optional[Sequence[Tuple[str, float, float]]] = None,
+    above_z_fn: Optional[Callable[[Array, SkillConfig], float]] = None,
 ) -> ParameterizedOption:
     """Create a multi-phase pick skill that grasps and lifts an object.
 
@@ -156,6 +158,15 @@ def create_pick_skill(
             reach edge the fingers close on nothing. Narrow it when the
             env knows its object and its robot -- the dead ends are what
             a sampler spends its budget on.
+        pose_param_defs: When given, these are the skill's continuous
+            parameters, in place of ``grasp_z_offset``, and
+            ``get_target_pose_fn`` receives them as its ``params``: the
+            caller reads the grasp pose from the parameters, not from
+            the state, and the hand closes at the height that function
+            returns. This is how the general skill library
+            (``general.py``) builds a pick that knows no object.
+        above_z_fn: The height of the MoveAbove pose as a function of
+            ``(params, config)``, in place of ``config.transport_z``.
         descend_finger_half_gap_fn: When given, the descent runs with
             the fingers pre-set to the object's half-width across the
             finger axis (this callback, in the State's finger units -
@@ -178,12 +189,22 @@ def create_pick_skill(
     Returns:
         A ``ParameterizedOption`` implementing the pick skill.
     """
-    if param_defs is None:
-        param_defs = _PICK_PARAMS
-    assert len(param_defs) == len(_PICK_PARAMS), \
-        "param_defs must keep the canonical (grasp_z_offset,) order"
+    if pose_param_defs is not None:
+        assert param_defs is None, \
+            "pose_param_defs replaces the canonical parameters"
+        param_defs = pose_param_defs
+    else:
+        if param_defs is None:
+            param_defs = _PICK_PARAMS
+        assert len(param_defs) == len(_PICK_PARAMS), \
+            "param_defs must keep the canonical (grasp_z_offset,) order"
     params_space, params_description = build_params_space(param_defs)
     _empty = np.array([], dtype=np.float32)
+
+    def _pose_params(params: Array) -> Array:
+        """What the target pose function receives as its params."""
+        return params if pose_param_defs is not None else _empty
+
     _shared: dict = {}
 
     def _close_fingers_target(
@@ -205,9 +226,11 @@ def create_pick_skill(
         params: Array,
         cfg: SkillConfig,
     ) -> Tuple[float, float, float, float]:
-        del params
-        x, y, _, yaw = get_target_pose_fn(state, objects, _empty, cfg)
-        return x, y, cfg.transport_z, yaw
+        x, y, _, yaw = get_target_pose_fn(state, objects, _pose_params(params),
+                                          cfg)
+        above_z = (cfg.transport_z if above_z_fn is None else float(
+            above_z_fn(params, cfg)))
+        return x, y, above_z, yaw
 
     def _descend_pose(
         state: State,
@@ -215,8 +238,10 @@ def create_pick_skill(
         params: Array,
         cfg: SkillConfig,
     ) -> Tuple[float, float, float, float]:
-        grasp_z_offset = float(params[0])
-        x, y, z, yaw = get_target_pose_fn(state, objects, _empty, cfg)
+        grasp_z_offset = (0.0
+                          if pose_param_defs is not None else float(params[0]))
+        x, y, z, yaw = get_target_pose_fn(state, objects, _pose_params(params),
+                                          cfg)
         grasp_z = z + grasp_z_offset
         _shared["grasp_z"] = grasp_z
         _shared["grasp_xy_yaw"] = (x, y, yaw)
@@ -242,8 +267,8 @@ def create_pick_skill(
         params: Array,
         cfg: SkillConfig,
     ) -> bool:
-        del params
-        z_now = get_target_pose_fn(state, objects, _empty, cfg)[2]
+        z_now = get_target_pose_fn(state, objects, _pose_params(params),
+                                   cfg)[2]
         # Half of lift_dz separates cleanly: a properly-held object
         # tracks the gripper to within a few mm (constraint sag), while
         # a degenerate grasp's object is dragged out of the constraint

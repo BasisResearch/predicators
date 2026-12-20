@@ -116,6 +116,33 @@ The clips on the project page come from the benchmark settings or from scripted 
 - `"primitive"` is one domain-general library, identical in every environment that supports it: `MoveTo[x, y, z, yaw, tilt]`, `MoveLinear[dx, dy, dz, step]`, `MoveUntilContact[dx, dy, dz, step]`, `Gripper[width, force]` and `Wait[steps]` (see [`skill_factories/primitives.py`](../ground_truth_models/skill_factories/primitives.py)).
   The agent supplies the grasp points, push strokes and release moments itself.
   Balloons, Boil, Bridge, Domino and Fan support it.
+- `"general"` is the level between the two, with the same skills in every environment that supports the primitive library: `MoveTo[x, y, z, yaw, travel_z]`, `Pick[x, y, z, yaw, travel_z, descend_fingers]`, `Place[x, y, z, yaw, travel_z]`, `Push[x, y, z, yaw, travel_z, push_distance]` and `Wait[steps]` (see [`skill_factories/general.py`](../ground_truth_models/skill_factories/general.py)).
+  The motion is that of the composite skills, and the agent supplies the grasp, release and push poses.
+
+Parameters of the general skills, in order.
+Positions are world coordinates in metres, and angles are in radians.
+
+| Skill | Parameter | Meaning |
+|---|---|---|
+| `MoveTo` | `x`, `y`, `z` | Where the centre of the held object goes, or the hand when it holds nothing. |
+| | `yaw` | Turn of the hand about the vertical axis, in the convention of an object's `rot` feature. |
+| | `travel_z` | Travel height before the descent. The hand stays at the target: a `Wait` holds it there, and a second `MoveTo` takes it back up. |
+| `Pick` | `x`, `y`, `z` | Where the hand closes. |
+| | `yaw` | Turn of the hand about the vertical axis. |
+| | `travel_z` | Travel height before the descent. |
+| | `descend_fingers` | Value of the robot's `fingers` feature on the way down. The highest value is fully open. |
+| `Place` | `x`, `y` | Where the centre of the held object goes. |
+| | `z` | Height of the hand, not of the held object, when the fingers open. |
+| | `yaw` | Turn of the hand at the release. |
+| | `travel_z` | Carry height, and the height the hand returns to. |
+| `Push` | `x`, `y`, `z` | Where the hand comes down and the push starts. |
+| | `yaw` | Direction of the push: the hand moves along `(sin(yaw), cos(yaw))`. |
+| | `travel_z` | Travel height before the descent. |
+| | `push_distance` | How far the hand moves along the push direction. |
+| `Wait` | `steps` | Number of steps to hold still. |
+
+The lift after a grasp is fixed at 3 cm.
+Pick does not check that the object rose, and Place does not lower until contact.
 
 ## Per-environment configuration
 

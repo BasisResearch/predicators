@@ -80,6 +80,8 @@ Quick start example::
 from predicators.ground_truth_models.skill_factories.base import Phase, \
     PhaseAction, PhaseSkill, SkillConfig, TargetPoseFn, build_params_space, \
     shared_skill_robot, shared_skill_simulator
+from predicators.ground_truth_models.skill_factories.general import \
+    GENERAL_SKILL_NAMES, create_general_skills, general_skills_for_env
 from predicators.ground_truth_models.skill_factories.move_to import \
     create_move_to_skill, make_move_to_phase
 from predicators.ground_truth_models.skill_factories.pick import \
@@ -112,6 +114,9 @@ __all__ = [
     "create_pour_skill",
     "create_push_skill",
     "create_wait_option",
+    "GENERAL_SKILL_NAMES",
+    "create_general_skills",
+    "general_skills_for_env",
     "PRIMITIVE_SKILL_NAMES",
     "SKILL_LIBRARIES",
     "check_skill_library",

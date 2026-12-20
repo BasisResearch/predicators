@@ -51,6 +51,7 @@ def create_move_to_skill(
     validate_ik: bool = False,
     base_mode: Optional[str] = None,
     dwell_steps: int = 0,
+    above_z_fn: Optional[Callable[[Array, SkillConfig], float]] = None,
 ) -> ParameterizedOption:
     """Create a move-to-pose skill.
 
@@ -85,6 +86,10 @@ def create_move_to_skill(
             "move there and DWELL" semantics, e.g. for sustained-
             proximity glue application.
 
+        above_z_fn: The height of the MoveAbove and Retreat poses as
+            a function of ``(params, config)``, in place of
+            ``config.transport_z``.
+
     Returns:
         A ``ParameterizedOption`` implementing the move-to-pose skill.
     """
@@ -96,7 +101,9 @@ def create_move_to_skill(
         cfg: SkillConfig,
     ) -> Tuple[float, float, float, float]:
         x, y, _, yaw = get_target_pose_fn(state, objects, params, cfg)
-        return x, y, cfg.transport_z, yaw
+        above_z = (cfg.transport_z if above_z_fn is None else float(
+            above_z_fn(params, cfg)))
+        return x, y, above_z, yaw
 
     phases = []
     if use_move_above:

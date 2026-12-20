@@ -105,6 +105,9 @@ def create_push_skill(
                                       float]] = None,
     open_hand: bool = False,
     lift_before_retreat: bool = False,
+    pose_param_defs: Sequence[Tuple[str, float, float]] = (),
+    above_z_fn: Optional[Callable[[Array, SkillConfig], float]] = None,
+    standard_params: bool = True,
 ) -> ParameterizedOption:
     """Create a multi-phase push skill with a standard 4-waypoint trajectory.
 
@@ -170,6 +173,19 @@ def create_push_skill(
             home, so the hand leaves a released body vertically rather
             than sweeping across its path, e.g. a drawn-back pendulum
             that swings forward the moment the hand lets go.
+        pose_param_defs: Further continuous parameters placed BEFORE
+            the two standard ones. ``get_target_pose_fn`` receives them
+            as its ``params``: the caller reads the push pose from the
+            parameters, not from the state. This is how the general
+            skill library (``general.py``) builds a push that knows no
+            object. Callbacks that take the option's params
+            (``stroke_step_norm_fn``, ...) still receive all of them.
+        above_z_fn: The height of the transit waypoints as a function
+            of ``(params, config)``, in place of ``config.transport_z``.
+        standard_params: Whether the option takes the two standard
+            parameters. Without them both are zero: the hand comes
+            down AT the target pose, and ``stroke_overshoot_fn`` gives
+            the length of the stroke from there.
 
     Returns:
         A ``ParameterizedOption`` implementing the push skill.
@@ -179,7 +195,9 @@ def create_push_skill(
             "config.robot_home_pos must be set for create_push_skill.")
 
     params_space, params_description = build_params_space(
-        list(_PUSH_PARAMS) + list(extra_params))
+        list(pose_param_defs) +
+        (list(_PUSH_PARAMS) if standard_params else []) + list(extra_params))
+    n_pose = len(pose_param_defs)
     _empty = np.array([], dtype=np.float32)
 
     # -- Standard 4-waypoint trajectory ----------------------------------
@@ -194,6 +212,7 @@ def create_push_skill(
         s_offset_z: float,
         overshoot: float,
         robot_xy: Tuple[float, float],
+        above_z: float,
     ) -> List[Tuple[float, float, float, float, str]]:
         assert cfg.robot_home_pos is not None
         obj_xy = np.array([ox, oy])
@@ -204,13 +223,13 @@ def create_push_skill(
         home_z = cfg.robot_home_pos[2]
         ee_yaw = oyaw + resolve_ee_yaw_offset(cfg)
         wps = [
-            (*behind_xy, cfg.transport_z, ee_yaw, "closed"),
+            (*behind_xy, above_z, ee_yaw, "closed"),
             (*behind_xy, oz + s_offset_z, ee_yaw, "closed"),
             (*push_xy, oz + s_offset_z, ee_yaw, "closed"),
         ]
         if lift_before_retreat:
             # Straight up from wherever the hand is now.
-            wps.append((*robot_xy, cfg.transport_z, ee_yaw, "closed"))
+            wps.append((*robot_xy, above_z, ee_yaw, "closed"))
         wps.append((*home_xy, home_z, ee_yaw, "closed"))
         return wps
 
@@ -255,15 +274,18 @@ def create_push_skill(
             params: Array,
             cfg: SkillConfig,
         ) -> Tuple[float, float, float, float]:
-            s_ox = float(params[0])
-            s_oz = float(params[1])
+            s_ox = float(params[n_pose]) if standard_params else 0.0
+            s_oz = (float(params[n_pose + 1]) if standard_params else 0.0)
             overshoot = (0.0 if stroke_overshoot_fn is None else float(
                 stroke_overshoot_fn(params)))
-            x, y, z, yaw = get_target_pose_fn(state, objects, _empty, cfg)
+            x, y, z, yaw = get_target_pose_fn(
+                state, objects, params[:n_pose] if n_pose else _empty, cfg)
             robot_xy = (float(state.get(objects[0], "x")),
                         float(state.get(objects[0], "y")))
+            above_z = (cfg.transport_z if above_z_fn is None else float(
+                above_z_fn(params, cfg)))
             wps = _waypoints(x, y, z, yaw, cfg, s_ox, s_oz, overshoot,
-                             robot_xy)
+                             robot_xy, above_z)
             wx, wy, wz, wyaw, _ = wps[waypoint_idx]
             if waypoint_idx == 2 and stroke_rise_fn is not None:
                 wz += float(stroke_rise_fn(state, objects, params))

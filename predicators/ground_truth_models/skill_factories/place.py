@@ -29,7 +29,7 @@ Example::
     )
 """
 
-from typing import Optional, Sequence, Set, Tuple
+from typing import Callable, Optional, Sequence, Set, Tuple
 
 import numpy as np
 import pybullet as p
@@ -140,6 +140,7 @@ def create_place_skill(
     verify_max_retries: int = 2,
     lift_before_move_above: bool = False,
     retreat_from_release_point: bool = False,
+    above_z_fn: Optional[Callable[[Array, SkillConfig], float]] = None,
 ) -> ParameterizedOption:
     """Create a multi-phase place skill that releases a held object.
 
@@ -259,13 +260,38 @@ def create_place_skill(
             at its limit, and each upright lift step then slid the open
             fingers 2-3 cm along the jug's handle into its body.
 
+        above_z_fn: The travel height (MoveAbove, the lift before it
+            and the Retreat) as a function of ``(params, config)``,
+            in place of ``config.transport_z``. ``param_defs`` may
+            then add parameters after the canonical four for it to
+            read. This is how the general skill library
+            (``general.py``) lets the caller choose the height.
+
     Returns:
         A ``ParameterizedOption`` implementing the place skill.
     """
     if param_defs is None:
         param_defs = _PLACE_PARAMS
-    assert len(param_defs) == len(_PLACE_PARAMS), \
-        "param_defs must keep the canonical (x, y, release_z, yaw) order"
+    if above_z_fn is None:
+        assert len(param_defs) == len(_PLACE_PARAMS), \
+            "param_defs must keep the canonical (x, y, release_z, yaw) order"
+    else:
+        assert len(param_defs) >= len(_PLACE_PARAMS), \
+            "param_defs must start with (x, y, release_z, yaw)"
+
+    def _yaw(params: Array) -> float:
+        """The yaw parameter, wrapped to -pi..pi when a caller's wider
+        range (see ``param_defs``) lets it lie outside."""
+        yaw = float(params[3])
+        if abs(yaw) > np.pi:
+            yaw = float(np.arctan2(np.sin(yaw), np.cos(yaw)))
+        return yaw
+
+    def _travel_z(params: Array, cfg: SkillConfig) -> float:
+        if above_z_fn is None:
+            return cfg.transport_z
+        return float(above_z_fn(params, cfg))
+
     params_space, params_description = build_params_space(param_defs)
 
     def _open_fingers_target(
@@ -380,9 +406,9 @@ def create_place_skill(
         params: Array,
         cfg: SkillConfig,
     ) -> Tuple[float, float, float, float]:
-        x, y, yaw = float(params[0]), float(params[1]), float(params[3])
+        x, y, yaw = float(params[0]), float(params[1]), _yaw(params)
         off_x, off_y, _ = _held_offset(state, objects[0], yaw, cfg)
-        return x + off_x, y + off_y, cfg.transport_z, yaw
+        return x + off_x, y + off_y, _travel_z(params, cfg), yaw
 
     def _drop_pose(
         state: State,
@@ -391,7 +417,7 @@ def create_place_skill(
         cfg: SkillConfig,
     ) -> Tuple[float, float, float, float]:
         x, y = float(params[0]), float(params[1])
-        drop_z, yaw = float(params[2]), float(params[3])
+        drop_z, yaw = float(params[2]), _yaw(params)
         off_x, off_y, off_z = _held_offset(state, objects[0], yaw, cfg)
         return x + off_x, y + off_y, drop_z + off_z, yaw
 
@@ -411,8 +437,8 @@ def create_place_skill(
         this target on their first step.
         """
         robot = objects[0]
-        return (state.get(robot, "x"), state.get(robot, "y"), cfg.transport_z,
-                float(params[3]))
+        return (state.get(robot, "x"), state.get(robot, "y"),
+                _travel_z(params, cfg), _yaw(params))
 
     # With release_until_ungrasped, the drop-pose opening is
     # grasp-relative instead of full-span: open gradually until the
@@ -463,10 +489,9 @@ def create_place_skill(
 
         def _lift_pose(state: State, objects: Sequence[Object], params: Array,
                        cfg: SkillConfig) -> Tuple[float, float, float, float]:
-            del params
             robot = objects[0]
             return (state.get(robot, "x"), state.get(robot, "y"),
-                    max(cfg.transport_z,
+                    max(_travel_z(params, cfg),
                         state.get(robot, "z")), state.get(robot, "wrist"))
 
         # Straight up by incremental IK from the pick pose, target frozen
