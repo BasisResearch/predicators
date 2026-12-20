@@ -2067,9 +2067,19 @@ class PyBulletEnv(BaseEnv):
         self._restore_commanded_attachments(state)
         # The wrist reading is of the action that led to the state: a
         # state that carries none (an episode's first) reads zero.
-        carried = getattr(state, "simulator_state", None)
-        reading = (carried.get("wrist_wrench")
-                   if isinstance(carried, dict) else None)
+        # A robot whose features hold the reading carries it there; any
+        # other robot carries it beside the features.
+        reading: Optional[Sequence[float]]
+        if set(utils.WRIST_WRENCH_FEATURES) <= set(
+                self._robot.type.feature_names):
+            reading = [
+                state.get(self._robot, name)
+                for name in utils.WRIST_WRENCH_FEATURES
+            ]
+        else:
+            carried = getattr(state, "simulator_state", None)
+            reading = (carried.get("wrist_wrench") if isinstance(
+                carried, dict) else None)
         self._wrist_wrench = (tuple(
             float(v) for v in reading) if reading is not None else (0.0, ) * 6)
         # 5) Subclass-specific state always runs (idempotent and cheap).
@@ -2817,6 +2827,12 @@ class PyBulletEnv(BaseEnv):
             r_dict["tilt"] = tilt
         if "wrist" in r_features:
             r_dict["wrist"] = wrist
+        # The hand's force and torque reading over the last action, for a
+        # robot type that lists it (zero with the sensor off).
+        for name, value in zip(utils.WRIST_WRENCH_FEATURES,
+                               self._wrist_wrench):
+            if name in r_features:
+                r_dict[name] = value
         return r_dict
 
     def _get_object_state_dict(self, obj: Object) -> Dict[str, float]:

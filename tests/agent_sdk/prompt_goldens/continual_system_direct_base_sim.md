@@ -22,7 +22,7 @@ The evaluator judges the true state; a predicate on one noisy frame can disagree
 
 ## Wrist force and torque
 
-A force and torque sensor at the hand gives six numbers `[Fx, Fy, Fz, Mx, My, Mz]` in newtons and newton metres, in the world frame. The reading is the force the arm applied to the hand, averaged over the last action, and it is zero before the first action of an episode. With the hand at rest in the air, `Fz` is the weight of the hand and of what it holds, and a contact that pushes the hand up lowers it. The reading carries no noise. Observations show it as `wrist_wrench` in the `[control]` JSON, and in `./data/trajectories.pkl` an episode's `"wrist_wrench"` list has one reading for each of its states.
+A force and torque sensor at the hand gives six numbers `[Fx, Fy, Fz, Mx, My, Mz]` in newtons and newton metres, in the world frame. The reading is the force the arm applied to the hand, averaged over the last action, and it is zero before the first action of an episode. With the hand at rest in the air, `Fz` is the weight of the hand and of what it holds, and a contact that pushes the hand up lowers it. The reading carries no noise. A robot whose features include `force_x`, `force_y`, `force_z`, `torque_x`, `torque_y` and `torque_z` holds the six numbers there, in that order, in each observed and each recorded state. Observations also show the reading as `wrist_wrench` in the `[control]` JSON, and in `./data/trajectories.pkl` an episode's `"wrist_wrench"` list has one reading for each of its states.
 
 ## Tools
 

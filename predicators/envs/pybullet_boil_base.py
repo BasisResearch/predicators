@@ -190,8 +190,10 @@ class PyBulletBoilBaseEnv(PyBulletEnv):
     # -------------------------------------------------------------------------
     # Types
     # -------------------------------------------------------------------------
-    _robot_type = Type("robot",
-                       ["x", "y", "z", "fingers", "roll", "tilt", "wrist"])
+    _robot_type = Type("robot", [
+        "x", "y", "z", "fingers", "roll", "tilt", "wrist",
+        *utils.WRIST_WRENCH_FEATURES
+    ])
 
     # Two jug types: the fully-observable `_jug_type` carries
     # `heat_level` as an observable feature, while the partially-

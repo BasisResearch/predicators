@@ -294,7 +294,9 @@ It is the force the arm applied to the hand, averaged over the last action, and 
 With the hand at rest in the air, `Fz` is the weight of the hand and of what it holds, and a contact that pushes the hand up lowers it.
 The reading carries no noise.
 Observations show it in `[control]`, recordings carry it, and every rollout of your model computes it with no code of yours.
-Read it in a predicate with `(state.simulator_state or {}).get("wrist_wrench")`, and return False when it is absent.
+A robot whose features include `force_x`, `force_y`, `force_z`, `torque_x`, `torque_y` and `torque_z` holds the same six numbers there, in that order.
+Read it in a predicate with `state.get(robot, "force_z")` when the robot has these features.
+For any other robot, read `(state.simulator_state or {}).get("wrist_wrench")`, and return False when it is absent.
 A held body's weight says what the hand carries; a force outside its rehearsed range during a skill says that a contact came early, late or not at all.
 
 <!-- section: wrist_wrench_direct -->
@@ -304,7 +306,8 @@ A force and torque sensor at the hand gives six numbers `[Fx, Fy, Fz, Mx, My, Mz
 The reading is the force the arm applied to the hand, averaged over the last action, and it is zero before the first action of an episode.
 With the hand at rest in the air, `Fz` is the weight of the hand and of what it holds, and a contact that pushes the hand up lowers it.
 The reading carries no noise.
-Observations show it as `wrist_wrench` in the `[control]` JSON, and in `./data/trajectories.pkl` an episode's `"wrist_wrench"` list has one reading for each of its states.
+A robot whose features include `force_x`, `force_y`, `force_z`, `torque_x`, `torque_y` and `torque_z` holds the six numbers there, in that order, in each observed and each recorded state.
+Observations also show the reading as `wrist_wrench` in the `[control]` JSON, and in `./data/trajectories.pkl` an episode's `"wrist_wrench"` list has one reading for each of its states.
 
 <!-- section: practise_after_reset -->
 ### A reset training level asks for a rehearsal

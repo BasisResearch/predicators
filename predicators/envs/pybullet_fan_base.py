@@ -22,6 +22,7 @@ from typing import Any, ClassVar, Dict, List, Optional, Set, Tuple
 import numpy as np
 import pybullet as p
 
+from predicators import utils
 from predicators.envs.pybullet_env import BuiltMesh, PyBulletEnv
 from predicators.pybullet_helpers.geometry import Pose3D, Quaternion
 from predicators.pybullet_helpers.objects import cap_switch_joint_travel, \
@@ -280,8 +281,10 @@ class PyBulletFanBaseEnv(PyBulletEnv):
     # -------------------------------------------------------------------------
     # Types
     # -------------------------------------------------------------------------
-    _robot_type = Type("robot",
-                       ["x", "y", "z", "fingers", "roll", "tilt", "wrist"],
+    _robot_type = Type("robot", [
+        "x", "y", "z", "fingers", "roll", "tilt", "wrist",
+        *utils.WRIST_WRENCH_FEATURES
+    ],
                        angular_features=["roll", "tilt", "wrist"])
     _fan_type = Type(
         "fan",

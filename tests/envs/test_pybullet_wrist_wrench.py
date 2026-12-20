@@ -8,7 +8,7 @@ import pybullet as p
 from predicators import utils
 from predicators.envs import create_new_env
 from predicators.run.recording import sanitize_state
-from predicators.structs import Action
+from predicators.structs import Action, Predicate, State
 
 
 def _env(**flags: Any) -> Any:
@@ -80,5 +80,67 @@ def test_no_reading_without_the_setting() -> None:
             Action(np.array(robot.get_joints(), dtype=np.float32)))
         assert "wrist_wrench" not in state.simulator_state
         assert env._wrist_sensor is None
+    finally:
+        env.dispose()
+
+
+def test_the_robot_features_hold_the_reading() -> None:
+    """The robot's force and torque features hold the reading, a restored state
+    reads them back, a state built from a dict without them reads zero, and a
+    predicate can read them."""
+    env = _env(pybullet_wrist_wrench=True)
+    try:
+        task = env.get_test_tasks()[0]
+        env._set_state(task.init)
+        robot_obj = env._robot
+        assert set(utils.WRIST_WRENCH_FEATURES) <= set(
+            robot_obj.type.feature_names)
+        first = env._get_state()
+        assert [first.get(robot_obj, f)
+                for f in utils.WRIST_WRENCH_FEATURES] == [0.0] * 6
+        hold = Action(
+            np.array(env._pybullet_robot.get_joints(), dtype=np.float32))
+        for _ in range(20):
+            state = env._step_once(hold)
+        reading = [
+            state.get(robot_obj, f) for f in utils.WRIST_WRENCH_FEATURES
+        ]
+        assert np.allclose(reading, state.simulator_state["wrist_wrench"])
+        assert reading[2] > 1.0
+        holds_weight = Predicate("HoldsWeight", [robot_obj.type],
+                                 lambda s, o: s.get(o[0], "force_z") > 1.0)
+        assert not holds_weight.holds(first, [robot_obj])
+        assert holds_weight.holds(state, [robot_obj])
+        # The features alone restore the reading.
+        env._set_state(task.init)
+        env._set_state(State(dict(state.data)))
+        assert np.allclose([
+            env._get_state().get(robot_obj, f)
+            for f in utils.WRIST_WRENCH_FEATURES
+        ], reading)
+        # A state built without the features reads zero.
+        built = utils.create_state_from_dict({
+            robot_obj: {
+                f: state.get(robot_obj, f)
+                for f in robot_obj.type.feature_names
+                if f not in utils.WRIST_WRENCH_FEATURES
+            }
+        })
+        assert [built.get(robot_obj, f)
+                for f in utils.WRIST_WRENCH_FEATURES] == [0.0] * 6
+    finally:
+        env.dispose()
+
+
+def test_the_features_read_zero_without_the_setting() -> None:
+    """With the setting off the robot's force and torque features are zero."""
+    env = _env()
+    try:
+        env._set_state(env.get_test_tasks()[0].init)
+        state = env._step_once(
+            Action(np.array(env._pybullet_robot.get_joints(),
+                            dtype=np.float32)))
+        assert [state.get(env._robot, f)
+                for f in utils.WRIST_WRENCH_FEATURES] == [0.0] * 6
     finally:
         env.dispose()

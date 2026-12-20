@@ -25,6 +25,7 @@ from typing import Any, ClassVar, Dict, List, Sequence, Set, Tuple
 import numpy as np
 import pybullet as p
 
+from predicators import utils
 from predicators.envs.pybullet_env import PyBulletEnv
 from predicators.pybullet_helpers.geometry import Pose3D, Quaternion
 from predicators.pybullet_helpers.objects import create_object, \
@@ -152,8 +153,10 @@ class PyBulletBridgeBaseEnv(PyBulletEnv):
     # -------------------------------------------------------------------------
     # Types
     # -------------------------------------------------------------------------
-    _robot_type = Type("robot",
-                       ["x", "y", "z", "fingers", "roll", "tilt", "wrist"],
+    _robot_type = Type("robot", [
+        "x", "y", "z", "fingers", "roll", "tilt", "wrist",
+        *utils.WRIST_WRENCH_FEATURES
+    ],
                        angular_features=["roll", "tilt", "wrist"])
     # `glue_*` (wet-glue flags) are observable in both modes.
     # `attached_*` (partner block index, -1 if none) and `cure_*` are
