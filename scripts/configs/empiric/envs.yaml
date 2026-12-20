@@ -574,3 +574,27 @@ ENVS:
       boil_vary_jug_height: true
       boil_jug_height_range_train: [0.1, 0.12]
       boil_jug_height_range_test: [0.08, 0.12]
+  bridge_general:
+    NAME: pybullet_bridge
+    SKIP: true
+    FLAGS:
+      skill_library: general
+      max_initial_demos: 0
+      horizon: 3000
+      skill_place_settle_preload_force: 3.0
+      process_planning_heuristic_weight: 10.0
+      process_planning_max_execution_replans: 3
+      wait_option_max_steps: 120
+      pybullet_birrt_contact_margin: -0.005
+      pybullet_pin_held_weld_assemblies: true
+      continual_obs_noise_position: 0.005
+      continual_obs_noise_orientation: 0.02
+      continual_obs_noise_scalar: 0.0
+      continual_steps_per_level: 10000
+      num_train_tasks: 1
+      bridge_train_span_blocks: 3
+      bridge_test_span_blocks: 4
+      pybullet_grasp_max_force: 10000.0
+      bridge_lift_before_transit: true
+      bridge_goal_robot_clearance: 0.01
+      bridge_goal_settle_substeps: 240
