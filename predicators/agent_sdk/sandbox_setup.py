@@ -512,6 +512,20 @@ def _guard(event, args):
                     "PYTHONPATH (it carries the sandbox guard)")
 
 
+class _ModuleGate:
+    # First finder on sys.meta_path. Every import spelling asks it,
+    # ``importlib.import_module`` too, before any file lookup. So a
+    # refused module gets the same message if its file exists or not.
+    # The audit hook below stays the boundary: it still holds if a
+    # script removes this finder.
+
+    @staticmethod
+    def find_spec(name, path=None, target=None):
+        del path, target  # unused
+        _check_module(name)
+
+
+sys.meta_path.insert(0, _ModuleGate)
 sys.addaudithook(_guard)
 '''
 
@@ -526,7 +540,11 @@ def pyguard_env(sandbox_dir: str) -> Dict[str, str]:
     starts: the guard directory first on ``PYTHONPATH``."""
     guard = pyguard_dir(sandbox_dir)
     existing = os.environ.get("PYTHONPATH", "")
-    parts = [guard] + [p for p in existing.split(os.pathsep) if p]
+    # The agent's python starts in the sandbox, not in this process's
+    # directory. Make each entry absolute, or a relative one (".") points
+    # at the sandbox there and another predicators install gets imported.
+    entries = [os.path.abspath(p) for p in existing.split(os.pathsep) if p]
+    parts = [guard] + entries
     return {"PYTHONPATH": os.pathsep.join(parts)}
 
 

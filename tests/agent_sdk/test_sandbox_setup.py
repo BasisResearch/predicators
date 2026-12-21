@@ -12,8 +12,8 @@ from typing import Dict, List
 import numpy as np
 
 from predicators.agent_sdk.sandbox_setup import GeneratedReference, \
-    export_trajectories, find_repo_root, git_commit_all, pyguard_env, \
-    setup_sandbox_directory, trajectories_path, write_pyguard
+    export_trajectories, find_repo_root, git_commit_all, pyguard_dir, \
+    pyguard_env, setup_sandbox_directory, trajectories_path, write_pyguard
 from predicators.agent_sdk.tools.sandbox_guard import \
     SANDBOX_ALLOWED_MODULES, SANDBOX_ALLOWED_PACKAGE_TREES, \
     SANDBOX_PUBLIC_MODULES
@@ -207,6 +207,15 @@ def test_pyguard_refuses_predicators_modules_off_the_list(tmp_path) -> None:
         said = _UNAVAILABLE_MESSAGE.match(outcome)
         assert said is not None, (attempt, outcome)
         assert said.group(1) == attempt.split()[0], (attempt, outcome)
+    # A name with no file gets the same refusal: the answer does not
+    # tell which modules exist.
+    absent = _probe_imports(
+        ["predicators.code_sim_learning.no_such_module_here"], sandbox)
+    assert len(absent) == 4
+    for attempt, outcome in absent.items():
+        said = _UNAVAILABLE_MESSAGE.match(outcome)
+        assert said is not None, (attempt, outcome)
+        assert said.group(1) == attempt.split()[0], (attempt, outcome)
     # The hidden modules keep their own message.
     hidden = _probe_imports([
         "predicators.envs", "predicators.ground_truth_models",
@@ -232,6 +241,23 @@ def test_pyguard_refuses_predicators_modules_off_the_list(tmp_path) -> None:
     assert res.returncode != 0
     assert ("sandbox guard: predicators.code_sim_learning.lm is not "
             "available in the sandbox") in res.stderr, res.stderr
+
+
+def test_pyguard_env_makes_pythonpath_entries_absolute(tmp_path,
+                                                       monkeypatch) -> None:
+    """A relative PYTHONPATH entry of the harness becomes absolute.
+
+    The agent's python starts in the sandbox, so "." would point at
+    another directory there.
+    """
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([".", "", "/abs/dir"]))
+    parts = pyguard_env(str(tmp_path / "sandbox"))["PYTHONPATH"].split(
+        os.pathsep)
+    assert parts == [
+        pyguard_dir(str(tmp_path / "sandbox")),
+        os.getcwd(), "/abs/dir"
+    ]
 
 
 def test_pyguard_keeps_what_agents_are_told_to_use(tmp_path) -> None:

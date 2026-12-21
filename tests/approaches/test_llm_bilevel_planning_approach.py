@@ -1,6 +1,4 @@
 """Test cases for the LLM bilevel_planning approach."""
-import shutil
-
 from predicators import utils
 from predicators.approaches.llm_bilevel_planning_approach import \
     LLMBilevelPlanningApproach
@@ -11,10 +9,11 @@ from predicators.ground_truth_models import get_gt_options
 from predicators.pretrained_model_interface import LargeLanguageModel
 
 
-def test_llm_bilevel_planning_approach():
+def test_llm_bilevel_planning_approach(tmp_path):
     """Tests for LLMBilevelPlanningApproach()."""
     env_name = "pddl_easy_delivery_procedural_tasks"
-    cache_dir = "_fake_llm_cache_dir"
+    # A temporary folder, so a failed run leaves nothing in the repo.
+    cache_dir = str(tmp_path / "fake_llm_cache_dir")
     utils.reset_config({
         "env": env_name,
         "pretrained_model_prompt_cache_dir": cache_dir,
@@ -117,8 +116,8 @@ def test_llm_bilevel_planning_approach():
         worst_case_metrics["total_num_nodes_created"]
     approach.reset_metrics()
 
-    # If the LLM response is almost perfect, it should be very helpful for
-    # planning guidance.
+    # If the LLM response is almost perfect, the planner follows it and
+    # then must search for the last step.
     llm.response = "\n".join(ideal_response.split("\n")[:-1])
     policy = approach.solve(task, timeout=500)
     traj, _ = utils.run_policy(policy,
@@ -132,8 +131,12 @@ def test_llm_bilevel_planning_approach():
     worst_case_nodes = worst_case_metrics["total_num_nodes_created"]
     almost_ideal_nodes = almost_ideal_metrics["total_num_nodes_created"]
     ideal_nodes = ideal_metrics["total_num_nodes_created"]
-    assert worst_case_nodes > almost_ideal_nodes
+    # A full plan needs no search: the root and one node for each step.
+    assert ideal_nodes == len(last_plan) + 1
+    # Without the last step, or with no guidance, the planner must search.
+    # Do not compare these two counts with each other. The partial-plan
+    # nodes get no priority in A*, so the order of the two counts changes
+    # with the heuristic and, for lmcut, with PYTHONHASHSEED.
     assert almost_ideal_nodes > ideal_nodes
+    assert worst_case_nodes > ideal_nodes
     approach.reset_metrics()
-
-    shutil.rmtree(cache_dir)
