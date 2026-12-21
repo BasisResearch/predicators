@@ -302,6 +302,37 @@ A request of `Wait` lines alone passes.
 Each refusal names the draws it is about with their parameter values.
 A failed rule points to the plan, the model or the condition: read what differs in the named draws before you choose which to change.
 
+<!-- section: plan_function -->
+### A plan that reacts: rehearse a plan function
+
+A plan of fixed lines cannot say what you will do after a step has landed.
+When the rest of a plan depends on where a body stops, rehearse a plan function, not plan text:
+
+```python
+def plan(s):
+    yield "Push(robot:robot)[0.58, 1.02] during {OnTable(ball:ball)} -> {FanOn(fan_1:fan)}"
+    yield "Wait(robot:robot)[200] -> {Resting(ball:ball)}"
+    if s.holds("StoppedShort(ball:ball)"):
+        yield "Push(robot:robot)[0.65, 1.02] during {OnTable(ball:ball)}"
+    tries = 0
+    while not s.holds("AtTarget(ball:ball, target:target)") and tries < 3:
+        yield "Wait(robot:robot)[20]"
+        tries += 1
+
+print(sim.reset(current=True).run(plan))
+```
+
+Each `yield` gives plan lines in the usual grammar, with their conditions.
+After a `yield`, `s` shows the state those lines left: `s.holds("Atom(obj:type), NOT Other(obj:type)")` reads predicates of `./predicates.py`.
+Choose between lines with predicates; `s.value("ball:ball", "x")` reads one feature when a skill's parameter must be computed from it.
+The rehearsal runs the function once on each draw, so each draw takes its own path, and the report lists the paths and how many draws won on each.
+P-hat counts the draws that win on their own path.
+
+A real request stays plan text, and you make the choices yourself.
+The rehearsal covers a request of the lines that all draws share, the lines before the first choice.
+Request those lines, read the observation, then rehearse again from there and request what comes next.
+Yield at most __LINES__ lines in one rollout, and bound each loop.
+
 <!-- section: training_ready_gate -->
 ### Leave a training level with a model that is ready
 

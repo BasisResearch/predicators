@@ -37,6 +37,8 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, List, \
 
 from predicators.agent_sdk.config import RefinementConfig
 from predicators.agent_sdk.parallel_rollouts import prefetch_parallel
+from predicators.agent_sdk.plan_function import PlanRun, PlanView, \
+    path_lines, shared_lines
 from predicators.agent_sdk.probe_results import ProbeRefineResult, \
     ProbeResult, ProbeTrialsResult, _StrLikeResult
 from predicators.agent_sdk.rollout_probe import _RUN_MEMORY_LEAD, \
@@ -155,6 +157,10 @@ def _log_rehearsal(ctx: "ToolContext", plan_text: str,
     keys = ("params", "success", "solved", "goal_reached", "lost", "lost_line",
             "failure", "failed_line", "moved_before_failure")
     draws = [{k: d.get(k) for k in keys} for d in result.draws]
+    for logged, d in zip(draws, result.draws):
+        if d.get("lines") is not None:
+            # A plan function's draw: the lines it yielded there.
+            logged["lines"] = list(d["lines"])
     record = {
         "time": time.time(),
         "call": int(ctx.test_call_id),
@@ -195,10 +201,9 @@ def _mean_disagreement_note(result: "ProbeJointResult") -> str:
     whose verdict no scored draw shares: it ends the episode in GAME_OVER and
     no draw does, or it solves the task and no draw does; "" otherwise.
 
-    The mean rollout runs at the fit's point estimate, the values the
-    planning model runs at, while the draws spread over the belief; a
-    point estimate at the edge of the belief can predict a loss that
-    every draw misses.
+    The mean rollout runs at the fit's point estimate, the values the planning
+    model runs at, while the draws spread over the belief; a point estimate at
+    the edge of the belief can predict a loss that every draw misses.
     """
     verdict = result.mean_verdict
     scored = [d for d in result.draws if d.get("solved") is not None]
@@ -285,10 +290,9 @@ def _beyond_recordings(ctx: "ToolContext",
     shows, and past where the rollout starts, by more than twice their declared
     observation noise; None when there are none.
 
-    The margin is the data's own: a recorded extreme is one noisy
-    reading, so a value within two of its sigmas is about as well
-    tested. The rollout's start counts as recorded, so a new level's
-    layout is not named for being new.
+    The margin is the data's own: a recorded extreme is one noisy reading, so a
+    value within two of its sigmas is about as well tested. The rollout's start
+    counts as recorded, so a new level's layout is not named for being new.
     """
     # pylint: disable=import-outside-toplevel
     from predicators.observation_noise import ObservationNoise
@@ -342,9 +346,9 @@ def _faster_than_recorded(ctx: "ToolContext",
     from the belief mean moves faster than any recording shows them moving
     under the same switch pattern; None when there are none.
 
-    A pattern no recording shows counts as a top speed of zero. The
-    margin is the data's own: a speed read from two noisy positions is
-    about as well tested within two of its sigmas.
+    A pattern no recording shows counts as a top speed of zero. The margin is
+    the data's own: a speed read from two noisy positions is about as well
+    tested within two of its sigmas.
     """
     # pylint: disable=import-outside-toplevel
     from predicators.agent_sdk.speed_support import SPEED_WINDOW, \
@@ -407,8 +411,8 @@ def _outcome_leads(draws: List[Dict[str, Any]],
     """The parameters the failing draws lean on when none separates them
     outright, and how often shuffled outcomes lean as far.
 
-    Needs at least three failing and three passing draws; returns no
-    lines when no parameter's AUC is ``_LEAD_STRENGTH`` from 0.5.
+    Needs at least three failing and three passing draws; returns no lines when
+    no parameter's AUC is ``_LEAD_STRENGTH`` from 0.5.
     """
     # pylint: disable=import-outside-toplevel
     import numpy as np
@@ -485,19 +489,18 @@ def _failure_with_motion(draw: Dict[str, Any]) -> str:
 class ProbeJointResult(_StrLikeResult):
     """Outcome of ``BeliefProbe.run(plan)`` under the joint belief.
 
-    ``draws`` holds one dict per joint draw ``(theta_i, x_t_i)``:
-    ``params`` (theta_i), ``goal_reached``, ``solved`` (the task
-    evaluator's verdict on the episode so far followed by the draw's
-    rollout, None when it could not score the draw), ``lost`` (whether
-    that evaluator ends the episode there unsolved, as a real episode
-    ends in GAME_OVER; None when unscored), ``success`` (solved when
-    scored, else goal reached), ``num_actions``, ``failure`` and
-    ``planner_seed``. ``p_hat`` is the fraction of successful draws and
-    ``stderr`` its standard error; ``mean`` is the step-by-step rollout
-    from the belief mean at the values the planning model runs at (the
-    point estimate). Only the mean rollout advances the current state,
-    and its fields (``final_state``, ``steps``, ``goal_reached``,
-    ``final_atoms``) read through, as on a single rollout's result.
+    ``draws`` holds one dict per joint draw ``(theta_i, x_t_i)``: ``params``
+    (theta_i), ``goal_reached``, ``solved`` (the task evaluator's verdict on
+    the episode so far followed by the draw's rollout, None when it could not
+    score the draw), ``lost`` (whether that evaluator ends the episode there
+    unsolved, as a real episode ends in GAME_OVER; None when unscored),
+    ``success`` (solved when scored, else goal reached), ``num_actions``,
+    ``failure`` and ``planner_seed``. ``p_hat`` is the fraction of successful
+    draws and ``stderr`` its standard error; ``mean`` is the step-by-step
+    rollout from the belief mean at the values the planning model runs at (the
+    point estimate). Only the mean rollout advances the current state, and its
+    fields (``final_state``, ``steps``, ``goal_reached``, ``final_atoms``) read
+    through, as on a single rollout's result.
     """
     draws: List[Dict[str, Any]]
     p_hat: float
@@ -512,6 +515,8 @@ class ProbeJointResult(_StrLikeResult):
     # verdict on the mean rollout as on a draw (``solved``, ``lost``); None
     # when it was not scored.
     mean_verdict: Optional[Dict[str, bool]] = None
+    # For a plan function: the report's lines on the paths its draws took.
+    paths: List[str] = dataclasses.field(default_factory=list)
 
     @property
     def successes(self) -> int:
@@ -673,6 +678,7 @@ class ProbeJointResult(_StrLikeResult):
         unrunnable = self._unrunnable_note()
         if unrunnable:
             lines.append(unrunnable)
+        lines.extend(self.paths)
         lines.extend(self._condition_lines())
         for k, d in enumerate(self.draws):
             head = f"  draw {k} [{_fmt_draw_params(d['params'])}]"
@@ -723,12 +729,12 @@ class ProbeBeliefState(_StrLikeResult):
     """Outcome of ``BeliefProbe.belief()``: the execution-time belief at the
     probe's current state.
 
-    ``objects`` holds one line per object with noisy features (value and
-    spread per feature, frames averaged); ``fractions`` maps each atom
-    of the session's predicates that holds on any belief draw to the
-    fraction of draws it holds on; ``from_observation`` says whether the
-    belief is the one the last real observation showed (the probe still
-    sits on it) or the current state with the declared sigma.
+    ``objects`` holds one line per object with noisy features (value and spread
+    per feature, frames averaged); ``fractions`` maps each atom of the
+    session's predicates that holds on any belief draw to the fraction of draws
+    it holds on; ``from_observation`` says whether the belief is the one the
+    last real observation showed (the probe still sits on it) or the current
+    state with the declared sigma.
     """
     objects: List[str]
     fractions: Dict[str, float]
@@ -1029,11 +1035,11 @@ class _ProbeCore(_RolloutCore):
     def check_restore(self) -> Dict[str, Any]:
         """Check current candidate memory/poses across fresh worlds, no ticks.
 
-        This checks reconstruction, not whether the inferred state is
-        true. Use after model edits and on held assemblies before
-        trusting lifts. The robot's pose comes back through inverse
-        kinematics, approximately by design, so its deltas are listed
-        apart (``robot_deltas``) and do not reject the check.
+        This checks reconstruction, not whether the inferred state is true. Use
+        after model edits and on held assemblies before trusting lifts. The
+        robot's pose comes back through inverse kinematics, approximately by
+        design, so its deltas are listed apart (``robot_deltas``) and do not
+        reject the check.
         """
         # pylint: disable-next=import-outside-toplevel
         from predicators.agent_sdk.restoration import check_restore
@@ -1044,9 +1050,9 @@ class _ProbeCore(_RolloutCore):
         initial-state details.
 
         ``task_idx`` indexes ``train_tasks``, the levels reached so far;
-        ``None`` describes the current level. Purely informational -
-        does not change the probe's current state. Use
-        ``reset(task_idx)`` + ``render()`` for the scene image.
+        ``None`` describes the current level. Purely informational - does not
+        change the probe's current state. Use ``reset(task_idx)`` +
+        ``render()`` for the scene image.
         """
         # pylint: disable-next=import-outside-toplevel
         from predicators.agent_sdk.tools.digests import render_task_digest
@@ -1079,11 +1085,11 @@ class _ProbeCore(_RolloutCore):
               path: Optional[str] = None) -> str:
         """Score the candidate world model on the recorded trajectories.
 
-        Program-world-model synthesis sessions only. The particle-filter
-        kernel pseudo-likelihood of the current ``world_model.py`` (or
-        ``path``) over the hidden state, with per-feature errors and the
-        worst transitions; ``traj_idxs`` restricts the data,
-        ``num_particles`` overrides the belief size.
+        Program-world-model synthesis sessions only. The particle-filter kernel
+        pseudo-likelihood of the current ``world_model.py`` (or ``path``) over
+        the hidden state, with per-feature errors and the worst transitions;
+        ``traj_idxs`` restricts the data, ``num_particles`` overrides the
+        belief size.
         """
         ctx = self._ctx
         _check_time_budget(ctx)
@@ -1101,14 +1107,13 @@ class _ProbeCore(_RolloutCore):
                  params: Optional[Dict[str, float]] = None) -> str:
         """Replay recorded actions at the current model's deployed parameters.
 
-        It changes no parameter value, drops no recording and takes no
-        real action. Returns errors for every selected full trajectory.
-        ``traj_idxs`` indexes the available recordings, never unseen
-        tasks. ``params`` optionally overrides named rule/physical
-        values for this diagnostic only, e.g. estimates from a subset of
-        the recordings. Keep validation data out of parameter estimation
-        and model design to call it held out. Errors are not a success
-        certificate for a future plan.
+        It changes no parameter value, drops no recording and takes no real
+        action. Returns errors for every selected full trajectory.
+        ``traj_idxs`` indexes the available recordings, never unseen tasks.
+        ``params`` optionally overrides named rule/physical values for this
+        diagnostic only, e.g. estimates from a subset of the recordings. Keep
+        validation data out of parameter estimation and model design to call it
+        held out. Errors are not a success certificate for a future plan.
         """
         ctx = self._ctx
         _check_time_budget(ctx)
@@ -1189,12 +1194,11 @@ class _ProbeCore(_RolloutCore):
         object's smoothed features with their spread, and the fraction of
         belief draws on which each atom of the session's predicates holds.
 
-        The belief is the one the last real observation showed when the
-        probe still sits on that observation, else the current state
-        with the declared sigma on every noisy feature (one frame's
-        worth of uncertainty). ``draws`` defaults to the run's
-        ``continual_belief_draws``. Needs a declared observation-noise
-        channel.
+        The belief is the one the last real observation showed when the probe
+        still sits on that observation, else the current state with the
+        declared sigma on every noisy feature (one frame's worth of
+        uncertainty). ``draws`` defaults to the run's
+        ``continual_belief_draws``. Needs a declared observation-noise channel.
         """
         self._require_available("belief")
         # pylint: disable=import-outside-toplevel
@@ -1354,9 +1358,8 @@ class _ProbeCore(_RolloutCore):
         """The mean of the belief over the current state, when ``state`` is the
         last real observation and the session carries a belief, else None.
 
-        The noisy frame is one draw around the true state; the belief's
-        mean frame is the estimate a rollout under the joint belief
-        starts from.
+        The noisy frame is one draw around the true state; the belief's mean
+        frame is the estimate a rollout under the joint belief starts from.
         """
         if not self._on_current_observation(state):
             return None
@@ -1377,8 +1380,9 @@ class _ProbeCore(_RolloutCore):
         from_observation: Optional[bool] = None,
         return_final: bool = False,
         score: bool = True,
-        points: Optional[Sequence[Dict[str,
-                                       float]]] = None) -> ProbeJointResult:
+        points: Optional[Sequence[Dict[str, float]]] = None,
+        plan_function: Optional[Callable[[PlanView], Any]] = None
+    ) -> ProbeJointResult:
         """Rehearse the plan on ``num_draws`` joint draws of the belief.
 
         Each draw runs on a fresh env at its own physical parameters,
@@ -1399,6 +1403,10 @@ class _ProbeCore(_RolloutCore):
         parameter values (see :meth:`run_points`): each runs from the
         probe's own state at the same planner seed, so two points differ
         in their parameters alone.
+
+        ``plan_function`` replaces the plan's lines with a plan function
+        (see ``plan_function``): it runs once per draw, so each draw
+        follows its own lines, which the draw reports as ``lines``.
         """
         # pylint: disable=import-outside-toplevel
         import contextlib
@@ -1451,7 +1459,8 @@ class _ProbeCore(_RolloutCore):
         base_seed = seed if seed is not None else CFG.seed
         draw_scope = ctx.joint_draw_scope
 
-        has_conditions = any(
+        # A plan function's lines are known only once it has run.
+        has_conditions = plan_function is not None or any(
             step_conditions(step) for step in sketch_steps or ())
 
         def _one_draw(k: int) -> Dict[str, Any]:
@@ -1491,19 +1500,28 @@ class _ProbeCore(_RolloutCore):
                     if collector is not None:
                         collector.on_step(i, outcome)
 
-                r = bilevel_sketch.execute_plan_forward(
-                    task_k,
-                    grounded,
-                    model,
-                    predicates=all_predicates,
-                    sketch=sketch_steps,
-                    on_step=_on_step,
-                    stop_on_failure=True)
+                source = (self._plan_run(plan_function)
+                          if plan_function is not None else None)
+                try:
+                    r = bilevel_sketch.execute_plan_forward(
+                        task_k,
+                        grounded,
+                        model,
+                        predicates=all_predicates,
+                        sketch=sketch_steps,
+                        on_step=_on_step,
+                        stop_on_failure=True,
+                        more=source.more if source is not None else None)
+                finally:
+                    if source is not None:
+                        source.close()
+                ran_steps = (source.steps
+                             if source is not None else sketch_steps)
                 memory_written = _memory_written(
                     getattr(model, "sim_env", None))
                 if collector is not None and has_conditions:
                     # Read here, under the draw's own parameters.
-                    conditions = score_conditions(sketch_steps, collector,
+                    conditions = score_conditions(ran_steps, collector,
                                                   r.first_failure_idx)
                 if (collector is not None and evaluator is not None
                         and not collector.coarse
@@ -1609,6 +1627,9 @@ class _ProbeCore(_RolloutCore):
                 sorted(set(unreconstructed)),
                 "memory_written":
                 memory_written,
+                # The lines a plan function yielded in this draw.
+                "lines":
+                list(source.lines) if source is not None else None,
             }
 
         prefetched = prefetch_parallel(
@@ -1687,11 +1708,10 @@ class _ProbeCore(_RolloutCore):
         can never drift apart.
 
         Returns the rule that judges the task (``task_evaluator``: its
-        evaluator, else its goal atoms). Raises when the current state
-        is not the task's unmodified initial state (the evaluator's
-        rules reference the true init, so any other start would give
-        silently wrong verdicts) or when the task has no goal atoms to
-        judge.
+        evaluator, else its goal atoms). Raises when the current state is not
+        the task's unmodified initial state (the evaluator's rules reference
+        the true init, so any other start would give silently wrong verdicts)
+        or when the task has no goal atoms to judge.
         """
         if not self._ctx.probe_engine_available:
             # The standalone model's session: the refusal names the flag
@@ -1716,9 +1736,9 @@ class _ProbeCore(_RolloutCore):
             self, from_observation: bool) -> Tuple[List[State], List[Any]]:
         """The recorded episode before the probe's start, with its labels.
 
-        A rollout from the current observation is scored after these
-        states; its own start replaces the episode's last one. Empty
-        when the probe is not on the current observation.
+        A rollout from the current observation is scored after these states;
+        its own start replaces the episode's last one. Empty when the probe is
+        not on the current observation.
         """
         provider = self._ctx.episode_prefix_provider
         if not from_observation or provider is None:
@@ -1730,9 +1750,9 @@ class _ProbeCore(_RolloutCore):
                        from_observation: bool) -> Optional[Dict[str, bool]]:
         """Score ``rollout`` as a rehearsal draw is scored.
 
-        The task evaluator judges the episode so far followed by the
-        rollout, up to where the episode first ends. None when it cannot
-        be scored (no engine, no evaluator, per-option states only).
+        The task evaluator judges the episode so far followed by the rollout,
+        up to where the episode first ends. None when it cannot be scored (no
+        engine, no evaluator, per-option states only).
         """
         if (not self._ctx.probe_engine_available or rollout.coarse
                 or len(rollout.states) < 2
@@ -1771,11 +1791,10 @@ class _ProbeCore(_RolloutCore):
         parameter values, each on a fresh env at those values with every other
         value at the planning model's.
 
-        The runs share the start state and the planner seed, so two of
-        them differ in their parameters alone. Returns one record per
-        point, a joint draw's (``params``, ``success``, ``solved``,
-        ``lost``, ``lost_line``, ``failure``); fewer when the time
-        budget ends the runs early.
+        The runs share the start state and the planner seed, so two of them
+        differ in their parameters alone. Returns one record per point, a joint
+        draw's (``params``, ``success``, ``solved``, ``lost``, ``lost_line``,
+        ``failure``); fewer when the time budget ends the runs early.
         """
         _check_time_budget(self._ctx)
         probe_task, sketch_steps, all_predicates, _ = \
@@ -1789,29 +1808,94 @@ class _ProbeCore(_RolloutCore):
                                        points=points)
         return list(result.draws)
 
-    def _run_rehearsal(self, plan_text: str, render: bool,
-                       seed: Optional[int]) -> ProbeJointResult:
+    def _plan_run(self, function: Callable[[PlanView], Any]) -> PlanRun:
+        """One run of a plan function from the probe's state (see
+        ``plan_function``)."""
+        # pylint: disable=import-outside-toplevel
+        from predicators.agent_sdk import bilevel_sketch
+        from predicators.settings import CFG
+
+        # pylint: enable=import-outside-toplevel
+        probe_task, options, predicates, types = self._sketch_scope()
+
+        def _parse(text: str, state: State) -> Any:
+            return bilevel_sketch.parse_sketch_from_text(
+                text,
+                dataclasses.replace(probe_task, init=state),
+                predicates=predicates,
+                options=options,
+                types=types,
+                parse_continuous_params=True,
+                strict=True)
+
+        return PlanRun(function,
+                       _parse, lambda step: _grounded_steps([step])[0],
+                       set(predicates),
+                       int(CFG.continual_plan_function_max_lines))
+
+    def _plan_function_lines(self, function: Callable[[PlanView], Any],
+                             seed: Optional[int]) -> List[str]:
+        """The lines a plan function yields in one rollout from the probe's
+        state at the values the planning model runs at."""
+        probe_task, _, predicates, _ = self._sketch_scope()
+        unrolled = self._run_joint_draws(probe_task, [], [],
+                                         predicates,
+                                         1,
+                                         seed, [],
+                                         score=False,
+                                         points=[{}],
+                                         plan_function=function)
+        return list(unrolled.draws[0].get("lines") or [])
+
+    def _run_rehearsal(self, plan: Union[str, Callable[[PlanView], Any]],
+                       render: bool, seed: Optional[int]) -> ProbeJointResult:
         """``run(plan)`` under the joint belief: the K joint draws, then the
-        rollout from the belief mean (see :meth:`run`)."""
+        rollout from the belief mean (see :meth:`run`).
+
+        A plan function's draws each follow their own lines. The plan the
+        rehearsal is recorded under is the lines all draws share, and the
+        rollout from the belief mean runs the lines the function yields at the
+        planning model's values.
+        """
         # pylint: disable-next=import-outside-toplevel
         from predicators.settings import CFG
         ctx = self._ctx
         _check_time_budget(ctx)
         ctx.test_call_id += 1
-        probe_task, sketch_steps, all_predicates, notices = \
-            self._parse_sketch(plan_text)
-        result = self._run_joint_draws(probe_task,
-                                       _grounded_steps(sketch_steps),
-                                       sketch_steps, all_predicates,
-                                       int(CFG.belief_joint_draws), seed,
-                                       notices)
+        open_ended = False
+        if callable(plan):
+            probe_task, _, all_predicates, _ = self._sketch_scope()
+            notices: List[str] = []
+            result = self._run_joint_draws(probe_task, [], [],
+                                           all_predicates,
+                                           int(CFG.belief_joint_draws),
+                                           seed,
+                                           notices,
+                                           plan_function=plan)
+            paths = [list(d.get("lines") or []) for d in result.draws]
+            shared = shared_lines(paths)
+            plan_text = "\n".join(paths[0][:shared])
+            open_ended = any(len(path) > shared for path in paths)
+            result.paths = path_lines(
+                paths, [bool(d["success"]) for d in result.draws])
+            mean_text = "\n".join(self._plan_function_lines(plan, seed))
+        else:
+            plan_text = mean_text = plan
+            probe_task, sketch_steps, all_predicates, notices = \
+                self._parse_sketch(plan)
+            result = self._run_joint_draws(probe_task,
+                                           _grounded_steps(sketch_steps),
+                                           sketch_steps, all_predicates,
+                                           int(CFG.belief_joint_draws), seed,
+                                           notices)
         # The step-by-step rollout starts from the belief mean when the
         # probe sits on the current observation (run moves it there).
-        result.mean = self.run(plan_text,
-                               render=render,
-                               contacts=bool(ctx.probe_engine_available),
-                               seed=seed,
-                               draws=0)
+        if mean_text:
+            result.mean = self.run(mean_text,
+                                   render=render,
+                                   contacts=bool(ctx.probe_engine_available),
+                                   seed=seed,
+                                   draws=0)
         if isinstance(result.mean, ProbeResult):
             if any(d.get("memory_written") for d in result.draws):
                 result.mean.notes[:] = [
@@ -1852,7 +1936,13 @@ class _ProbeCore(_RolloutCore):
         _log_rehearsal(ctx, plan_text, result)
         if any(d.get("lost") for d in result.draws):
             ctx.loss_seen = True
-        if result.from_observation and ctx.current_observation is not None:
+        if result.from_observation and ctx.current_observation is not None \
+                and not plan_text:
+            result.notes.append(
+                "The draws of this plan function share no first line, so "
+                "this rehearsal covers no request: yield first the lines "
+                "you will request, before any choice.")
+        elif result.from_observation and ctx.current_observation is not None:
             # What the rehearsal gate lets through: this plan, from this
             # observation (the bound keeps a long session's list small).
             basis = (ctx.prediction_basis_provider()
@@ -1886,7 +1976,8 @@ class _ProbeCore(_RolloutCore):
                         dict(d.get("conditions") or {}) for d in result.draws
                     ],
                     wins=[bool(d.get("success")) for d in result.draws],
-                    draw_params=[d.get("params") for d in result.draws]))
+                    draw_params=[d.get("params") for d in result.draws],
+                    open_ended=open_ended))
             del ctx.live_rehearsals[:-_LIVE_REHEARSALS_KEPT]
         return result
 
@@ -1894,7 +1985,7 @@ class _ProbeCore(_RolloutCore):
     # sit among the modes', and each mode returns its own result class.
     def run(  # type: ignore[override]  # pylint: disable=arguments-renamed
         self,
-        plan_text: str,
+        plan_text: Union[str, Callable[[PlanView], Any]],
         render: bool = True,
         trials: int = 1,
         solved: bool = False,
@@ -2051,6 +2142,23 @@ class _ProbeCore(_RolloutCore):
                 "rehearsal on the joint belief: sim.run(plan) reports the "
                 "success estimate over K joint draws (parameters, state and "
                 "memory), scored by the task evaluator.")
+        if callable(plan_text):
+            # A plan function (see ``plan_function``): rehearsed on the
+            # joint draws, or with draws=0 run once as the lines it yields
+            # at the planning model's values.
+            if not CFG.continual_plan_function:
+                raise ValueError("sim.run takes plan text in this session.")
+            if not joint or contacts or fresh or physics_sweep:
+                raise ValueError(
+                    "A plan function is rehearsed on the joint belief, as "
+                    "sim.run(plan), or run once with draws=0; the other "
+                    "modes take plan text.")
+            if draws is None:
+                return self._run_rehearsal(plan_text, render, seed)
+            lines = self._plan_function_lines(plan_text, seed)
+            if not lines:
+                raise ValueError("The plan function yielded no line.")
+            plan_text = "\n".join(lines)
         if joint and draws is None and not (contacts or fresh
                                             or physics_sweep):
             return self._run_rehearsal(plan_text, render, seed)
@@ -2831,10 +2939,10 @@ class _ProbeCore(_RolloutCore):
         """Collect up to ``belief_refine_candidates`` proposals, score them on
         the common joint draws, and re-estimate the best on fresh draws.
 
-        The first proposal is the search's own result; the others come
-        from further searches without the sketch's proposed parameters,
-        sharing the caller's timeout. Returns the chosen plan, a note
-        for the report and the samples the extra searches spent.
+        The first proposal is the search's own result; the others come from
+        further searches without the sketch's proposed parameters, sharing the
+        caller's timeout. Returns the chosen plan, a note for the report and
+        the samples the extra searches spent.
         """
         # pylint: disable=import-outside-toplevel
         import numpy as np

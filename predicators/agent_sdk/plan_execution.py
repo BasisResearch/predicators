@@ -1,11 +1,10 @@
 """Forward execution and validation of grounded option plans.
 
-Split out of ``bilevel_sketch`` (see that module's docstring for the
-full layout); holds the shared forward-execution core
-(``execute_plan_forward`` with its ``StepOutcome`` / ``ForwardResult``
-records) and the continuous re-execution check
-(``validate_plan_forward``) that ``sketch_refinement`` runs after a
-successful refinement.
+Split out of ``bilevel_sketch`` (see that module's docstring for the full
+layout); holds the shared forward-execution core (``execute_plan_forward`` with
+its ``StepOutcome`` / ``ForwardResult`` records) and the continuous re-
+execution check (``validate_plan_forward``) that ``sketch_refinement`` runs
+after a successful refinement.
 """
 import dataclasses
 import logging
@@ -41,12 +40,12 @@ def _fmt_state_features(state: State,
 class StepOutcome:
     """Result of executing one option in ``execute_plan_forward``.
 
-    ``post_state`` is ``None`` when the option was not initiable or
-    raised (no state to continue from). ``failure_reason`` is ``None``
-    on a clean step, else the reason (``"not initiable"`` / ``"0
-    actions"`` / the option model's last failure / ``"env failure:
-    ..."``). ``subgoal_missing`` holds the step's positive subgoal atoms
-    that did NOT hold afterwards (only set when a sketch is supplied).
+    ``post_state`` is ``None`` when the option was not initiable or raised (no
+    state to continue from). ``failure_reason`` is ``None`` on a clean step,
+    else the reason (``"not initiable"`` / ``"0 actions"`` / the option model's
+    last failure / ``"env failure: ..."``). ``subgoal_missing`` holds the
+    step's positive subgoal atoms that did NOT hold afterwards (only set when a
+    sketch is supplied).
     """
     option: _Option
     pre_state: State
@@ -100,13 +99,12 @@ class ForwardResult:
         before the step that first reaches it.
 
         Mirrors the real closed-loop executor, which aborts at the first
-        failing option: a 0-action / not-initiable failure *after* the
-        goal already holds is harmless, but one before it dooms the
-        rollout. ``execute_plan_forward`` itself continues past such
-        failures (the option model returns an unchanged post-state), so
-        this guards against accepting a plan whose goal atoms only hold
-        because forward simulation pressed on through a collision the
-        real env would abort on.
+        failing option: a 0-action / not-initiable failure *after* the goal
+        already holds is harmless, but one before it dooms the rollout.
+        ``execute_plan_forward`` itself continues past such failures (the
+        option model returns an unchanged post-state), so this guards against
+        accepting a plan whose goal atoms only hold because forward simulation
+        pressed on through a collision the real env would abort on.
         """
         if not self.goal_reached or self.goal_step_idx is None:
             return False
@@ -123,6 +121,8 @@ def execute_plan_forward(
     sketch: Optional[List[SketchStep]] = None,
     on_step: Optional[Callable[[int, StepOutcome], None]] = None,
     stop_on_failure: bool = False,
+    more: Optional[Callable[[State], Sequence[Tuple[_Option,
+                                                    SketchStep]]]] = None,
 ) -> ForwardResult:
     """Execute a fully-grounded plan step by step through the option model.
 
@@ -144,7 +144,16 @@ def execute_plan_forward(
     pressing on. When False (the default), a 0-action step is recorded as
     a failure but execution continues from the model's returned state
     (kept for ``validate_plan_forward``'s per-step diagnostics).
+
+    ``more`` extends the plan while it runs: once every line has run, it
+    is called with the state reached and returns the next lines, each an
+    option with its sketch step, or none to end. A plan function is run
+    this way (``plan_function``): what it does next can depend on what
+    the lines before left.
     """
+    plan = list(plan)
+    if more is not None:
+        sketch = list(sketch or [])
     state = task.init
     stopped: Optional[State] = None
     steps: List[StepOutcome] = []
@@ -154,7 +163,18 @@ def execute_plan_forward(
     goal_step_idx: Optional[int] = None
     actions_to_goal: Optional[int] = None
 
-    for i, option in enumerate(plan):
+    i = -1
+    while True:
+        i += 1
+        if i == len(plan) and more is not None:
+            assert sketch is not None
+            for added, added_step in more(state):
+                plan.append(added)
+                # The sketch stays parallel to the plan.
+                sketch.append(added_step)
+        if i >= len(plan):
+            break
+        option = plan[i]
         pre = state
         initiable = option.initiable(pre)
         post: Optional[State] = None

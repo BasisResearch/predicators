@@ -19,14 +19,14 @@ from predicators.structs import CausalProcess, LowLevelTrajectory, \
 class LiveRehearsal:
     """A rehearsal on the joint draws from the live observation.
 
-    ``line_states`` holds, per draw, its state after each plan line, or
-    None where the line did not run cleanly in that draw: what the
-    rehearsal predicted a request that starts the plan would leave
-    behind. ``basis`` is the fitted program the draws came from and
-    their temperature (see ``ToolContext.prediction_basis_provider``),
-    or None when they came from the prior. ``mean_states`` are the line
-    states of the rehearsal's rollout at the belief's mean.
-    ``lost_lines`` says where each draw ended the episode in GAME_OVER.
+    ``line_states`` holds, per draw, its state after each plan line, or None
+    where the line did not run cleanly in that draw: what the rehearsal
+    predicted a request that starts the plan would leave behind. ``basis`` is
+    the fitted program the draws came from and their temperature (see
+    ``ToolContext.prediction_basis_provider``), or None when they came from the
+    prior. ``mean_states`` are the line states of the rehearsal's rollout at
+    the belief's mean. ``lost_lines`` says where each draw ended the episode in
+    GAME_OVER.
     """
     observation: State
     plan_text: str
@@ -63,6 +63,9 @@ class LiveRehearsal:
                                bool]] = field(default_factory=list)
     wins: List[bool] = field(default_factory=list)
     draw_params: List[Optional[Dict[str, float]]] = field(default_factory=list)
+    # Whether a draw ran lines beyond ``plan_text``: a plan function's draws
+    # do, each its own, after the lines they share.
+    open_ended: bool = False
 
 
 def unrunnable_share(stopped: int, draws: int) -> bool:
@@ -389,13 +392,12 @@ class ToolContext:
     def info_seeking_active(self) -> bool:
         """Whether the proactive info-seeking apparatus should run now.
 
-        Off when info-seeking exploration is disabled outright. On
-        whenever it is enabled and the adaptive flag is off (the
-        original always-on behaviour). Under the adaptive flag it turns
-        on only once the probe's physics sweep has found a plan whose
-        success straddles the belief interval this run
-        (``param_sensitive_refusal_pending``), so the agent spends real
-        steps reducing uncertainty only after a fragile plan has
+        Off when info-seeking exploration is disabled outright. On whenever it
+        is enabled and the adaptive flag is off (the original always-on
+        behaviour). Under the adaptive flag it turns on only once the probe's
+        physics sweep has found a plan whose success straddles the belief
+        interval this run (``param_sensitive_refusal_pending``), so the agent
+        spends real steps reducing uncertainty only after a fragile plan has
         actually been found.
         """
         if not CFG.agent_explorer_info_seeking:
@@ -427,10 +429,9 @@ class ToolContext:
     def pause_attempt_clock(self, seconds: float) -> None:
         """Push every armed wall-clock mark ``seconds`` into the future.
 
-        Called by the session manager after it slept out a usage limit,
-        so the wait is charged to neither the round nor the run_python
-        call in flight, and the budget footer's elapsed time stays
-        honest.
+        Called by the session manager after it slept out a usage limit, so the
+        wait is charged to neither the round nor the run_python call in flight,
+        and the budget footer's elapsed time stays honest.
         """
         if seconds <= 0:
             return

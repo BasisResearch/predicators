@@ -1,7 +1,6 @@
 """Contains global, immutable settings.
 
-Anything that varies between runs should be a command-line arg
-(args.py).
+Anything that varies between runs should be a command-line arg (args.py).
 """
 
 import os
@@ -224,6 +223,17 @@ class GlobalSettings:
     continual_training_ready_gate = False
     continual_training_win_share = 0.9
     continual_training_ready_step_share = 0.5
+    # Whether sim.run rehearses a plan function (agent_sdk/plan_function.py):
+    # a Python generator that yields plan lines and reads predicates between
+    # them, run once per draw, so a rehearsal can score a plan whose rest
+    # depends on where a step lands. A real request stays plan text; the
+    # rehearsal covers a request of the lines all draws share. Round es1's
+    # Fan seed 2 could not pass the test gate: its first stage left the ball
+    # within its window in 10 of 16 draws, and no fixed rest won in 12.
+    continual_plan_function = False
+    # The most lines a plan function may yield
+    # in one rollout of a rehearsal, so a loop cannot run away.
+    continual_plan_function_max_lines = 80
     # How many other draws of the observation noise a rehearsal from the
     # current observation replays the model's memory update on, over the
     # current episode's frames; 0 for none. A rehearsal's notes then name
@@ -3284,8 +3294,8 @@ class GlobalSettings:
 def arm_settings(approach: str) -> Dict[str, Any]:
     """The settings that make ``approach`` its benchmark arm, or none.
 
-    The tables live in ``agent_sdk/arms.py``, which the sandbox's python
-    may not import; there the settings keep their defaults.
+    The tables live in ``agent_sdk/arms.py``, which the sandbox's python may
+    not import; there the settings keep their defaults.
     """
     try:
         # pylint: disable-next=import-outside-toplevel

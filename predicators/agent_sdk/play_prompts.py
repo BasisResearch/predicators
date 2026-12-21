@@ -68,10 +68,10 @@ def render(template: str, section: str, **values: str) -> str:
     """Render ``section`` of ``template``, in the wording the running arm has
     for it.
 
-    Under ``continual_point_values_only`` (EMPIRIC from assets at one
-    value per parameter) a section of ``play_point.md`` named
-    ``<template>__<section>`` stands in for the shared section and takes
-    the same placeholders. Every other arm renders the shared section.
+    Under ``continual_point_values_only`` (EMPIRIC from assets at one value per
+    parameter) a section of ``play_point.md`` named ``<template>__<section>``
+    stands in for the shared section and takes the same placeholders. Every
+    other arm renders the shared section.
     """
     own = f"{template}__{section}"
     if CFG.continual_point_values_only and \
@@ -110,11 +110,11 @@ def render_tool_list(tool_names: Iterable[str],
                      advice: bool = True) -> str:
     """One bullet per tool the session exposes.
 
-    ``fit_available`` False drops ``sim.fit`` from the ``run_python``
-    blurb, for the arms whose probe refuses to fit. ``base_simulator``
-    gives ``run_python`` the blurb of the direct agent with the supplied
-    base simulator. ``advice`` False leaves out the advice on when to
-    call a tool, for the direct agents.
+    ``fit_available`` False drops ``sim.fit`` from the ``run_python`` blurb,
+    for the arms whose probe refuses to fit. ``base_simulator`` gives
+    ``run_python`` the blurb of the direct agent with the supplied base
+    simulator. ``advice`` False leaves out the advice on when to call a tool,
+    for the direct agents.
     """
     names = list(tool_names)
     lines = []
@@ -359,6 +359,11 @@ def build_play_system_prompt(
                 sections.append(render("play_system", "plan_conditions"))
                 sections.append(
                     render("play_system", "plan_conditions_required"))
+            if CFG.continual_plan_function:
+                sections.append(
+                    render("play_system",
+                           "plan_function",
+                           lines=str(CFG.continual_plan_function_max_lines)))
             if CFG.continual_training_ready_gate:
                 sections.append(
                     render(
@@ -524,8 +529,8 @@ def render_physical_params_section(
     """The base-physics parameter menu for a revealed parameter menu.
 
     ``info`` maps a parameter name to its ``default``, ``lo``, ``hi``,
-    ``description``, and optional ``scale``; empty input renders
-    nothing, so envs without a menu never see the feature mentioned.
+    ``description``, and optional ``scale``; empty input renders nothing, so
+    envs without a menu never see the feature mentioned.
     """
     if not info:
         return ""
@@ -727,11 +732,11 @@ def build_play_query(*,
                      model_heading: str = "Model and data") -> str:
     """The message that opens one round of the run's conversation.
 
-    ``kind`` is ``first`` (the run's first message), ``level`` (a new
-    level in the same conversation), ``continue`` (the agent stopped
-    before the level was settled) or ``resumed`` (after a preemption). A
-    continuation is short: the conversation already holds the level.
-    ``model_heading`` is the heading of the status block ``model``.
+    ``kind`` is ``first`` (the run's first message), ``level`` (a new level in
+    the same conversation), ``continue`` (the agent stopped before the level
+    was settled) or ``resumed`` (after a preemption). A continuation is short:
+    the conversation already holds the level. ``model_heading`` is the heading
+    of the status block ``model``.
     """
     assert kind in ("first", "level", "continue", "resumed"), kind
     if kind == "first":
