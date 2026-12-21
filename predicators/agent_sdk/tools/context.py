@@ -1,4 +1,5 @@
 """Shared mutable state between the approach and the MCP tools."""
+import math
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -55,12 +56,26 @@ class LiveRehearsal:
     # start or during condition unless a draw broke it here.
     conditions: Dict[Tuple[int, str, str],
                      Tuple[int, int]] = field(default_factory=dict)
+    # Per draw: whether each condition it read held, whether it won the
+    # plan (what P-hat counts), and its parameter values (None at the
+    # reference point). The strict condition rules read these.
+    draw_conditions: List[Dict[Tuple[int, str, str],
+                               bool]] = field(default_factory=list)
+    wins: List[bool] = field(default_factory=list)
+    draw_params: List[Optional[Dict[str, float]]] = field(default_factory=list)
 
 
 def unrunnable_share(stopped: int, draws: int) -> bool:
     """Whether ``stopped`` draws out of ``draws`` are enough to say the model
     could not run the plan: more than half."""
     return 0 < draws < 2 * stopped
+
+
+def kept_draws_needed(draws: int) -> int:
+    """In how many of ``draws`` draws a condition must hold to count as kept
+    under ``continual_plan_conditions_strict``: the share
+    ``continual_condition_kept_share``, rounded up (15 of 16 at 0.9)."""
+    return math.ceil(float(CFG.continual_condition_kept_share) * draws - 1e-9)
 
 
 def mark_notes_shown(rehearsals: List[LiveRehearsal], shown: Set[str],

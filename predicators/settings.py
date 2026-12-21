@@ -195,6 +195,22 @@ class GlobalSettings:
     # rehearsals at P-hat 0, and nothing compared a call's result with
     # its rehearsal.
     continual_plan_conditions_required = False
+    # The stricter form of continual_plan_conditions_required, which it
+    # replaces while both are on. A motion request then waits, charging
+    # nothing, on a test level and on a reset training level, until: its
+    # last motion line carries an expected outcome and each of its motion
+    # lines a during-condition; each condition it carries holds in at least
+    # continual_condition_kept_share of all draws of its rehearsal (a draw
+    # that does not reach the line counts as a failure); at least
+    # continual_rehearsal_win_share of the draws that reach its expected
+    # outcome go on to win the rehearsed plan; and a draw that fails during
+    # the request breaks one of its conditions. A condition that passes is
+    # enforced on the real step even when one draw broke it. Round mc1
+    # accepted 35 of 77 test-level plan requests at P-hat 0, and 28% of the
+    # accepted motion lines had no expected outcome.
+    continual_plan_conditions_strict = False
+    continual_condition_kept_share = 0.9
+    continual_rehearsal_win_share = 0.75
     # How many other draws of the observation noise a rehearsal from the
     # current observation replays the model's memory update on, over the
     # current episode's frames; 0 for none. A rehearsal's notes then name

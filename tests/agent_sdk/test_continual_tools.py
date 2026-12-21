@@ -1979,3 +1979,103 @@ def test_a_raw_jump_past_the_robots_speed_is_refused_uncharged(
         env.dispose()
     assert seen["ok"]
     assert card.end_reason == "agent_ended"
+
+
+def test_strict_conditions_gate_a_motion_request(tmp_path: Any) -> None:
+    """Under continual_plan_conditions_strict a motion request needs a during-
+    condition and an expected outcome, each kept by enough draws; an outcome
+    that leads to a win; and conditions that show a failing draw.
+
+    A Wait request passes.
+    """
+    # pylint: disable=import-outside-toplevel
+    from predicators.agent_sdk.tools.verdicts import condition_table
+
+    # pylint: enable=import-outside-toplevel
+    env, approach, ctx = _setup(tmp_path)
+    ctx.options = set(ctx.options) | {_wait_option()}
+    task = env.get_train_tasks()[0].task
+    line = _oracle_plan_text(approach, task).splitlines()[0]
+    goal = sorted(str(a) for a in task.goal)[0]
+    request = f"{line} during {{NOT {goal}}} -> {{{goal}}}"
+    during, end = (0, "during", f"NOT {goal}"), (0, "end", goal)
+    driver = _Driver()
+
+    def body(session: ProtocolSession) -> None:
+        utils.update_config({"continual_plan_conditions_strict": True})
+        ctx.rehearsal_gate = lambda: True
+        ctx.live_rehearsals.clear()
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+
+        def asked(text: str,
+                  broken: Dict[Any, List[int]],
+                  wins: int = 16,
+                  lost: Optional[int] = None) -> str:
+            draws = [{
+                key: index not in broken.get(key, [])
+                for key in (during, end)
+            } for index in range(16)]
+            ctx.live_rehearsals.append(
+                LiveRehearsal(session.observe().frame,
+                              text,
+                              wins / 16,
+                              conditions=condition_table(draws),
+                              draw_conditions=draws,
+                              wins=[index < wins for index in range(16)],
+                              lost_lines=[
+                                  0 if index == lost else None
+                                  for index in range(16)
+                              ],
+                              failed_lines=[None] * 16,
+                              draw_params=[{
+                                  "mass": 1.0 + index
+                              } for index in range(16)]))
+            return _call(tools, "skills_invoke", skill=text)
+
+        out = asked(line, {})
+        assert "line 1 has no `during {...}`" in out
+        assert "line 1 has no expected outcome" in out
+        assert "Nothing was charged" in out
+        # One failing draw in 16 is kept; two are too many, and named.
+        out = asked(request, {during: [2, 3]})
+        assert "holds in fewer than 15 of the 16 draws" in out
+        assert "draw 3 (mass=3); draw 4 (mass=4)" in out
+        out = asked(request, {}, wins=8)
+        assert "8 go on to win the rehearsed plan, fewer than 75%" in out
+        out = asked(request, {}, wins=15, lost=15)
+        assert "would not show the failure" in out
+        assert "draw 16 (mass=16)" in out
+        # No draw fails, and the outcome is already true: it says nothing.
+        idle = f"{line} during {{NOT {goal}}} -> {{NOT {goal}}}"
+        out = _call(tools, "skills_invoke", skill=idle)
+        assert "Nothing was charged" in out
+        ctx.live_rehearsals.clear()
+        ctx.live_rehearsals.append(
+            LiveRehearsal(session.observe().frame,
+                          idle,
+                          1.0,
+                          draw_conditions=[{
+                              during: True,
+                              (0, "end", f"NOT {goal}"): True
+                          }] * 16,
+                          wins=[True] * 16,
+                          lost_lines=[None] * 16,
+                          failed_lines=[None] * 16))
+        out = _call(tools, "skills_invoke", skill=idle)
+        assert "already holds before the request runs" in out
+        assert "Nothing was charged" not in _call(tools,
+                                                  "skills_execute_plan",
+                                                  plan="Wait()[1]")
+        # The failing draw breaks the during-condition: the request runs.
+        steps = session.observe().ledger.level_steps
+        out = asked(request, {during: [15]}, wins=15, lost=15)
+        assert "Nothing was charged" not in out
+        assert session.observe().ledger.level_steps > steps
+        utils.update_config({"continual_plan_conditions_strict": False})
+        ctx.rehearsal_gate = None
+
+    driver.body = body
+    ContinualRun(env, approach, driver).run()

@@ -45,7 +45,8 @@ from predicators.agent_sdk.rollout_probe import _RUN_MEMORY_LEAD, \
     _motion_failure_note, _motion_failures, _RolloutCore, _skill_record, \
     moved_before
 from predicators.agent_sdk.tools.context import LiveRehearsal, \
-    absolute_rollout_seed, decorrelated_rollout_seed, unrunnable_share
+    absolute_rollout_seed, decorrelated_rollout_seed, kept_draws_needed, \
+    unrunnable_share
 from predicators.agent_sdk.tools.verdicts import ConditionKey, \
     _EvalStateCollector, condition_table, evaluate_states_with, \
     make_solved_check, score_conditions, step_conditions, task_evaluator
@@ -571,6 +572,10 @@ class ProbeJointResult(_StrLikeResult):
         table = self.conditions
         if not table:
             return []
+        # pylint: disable-next=import-outside-toplevel
+        from predicators.settings import CFG
+        if CFG.continual_plan_conditions_strict:
+            return self._strict_condition_lines(table)
         lines = [
             "  Plan conditions on the draws (a real request enforces a "
             "start or during condition that no draw broke, and compares "
@@ -590,6 +595,29 @@ class ProbeJointResult(_StrLikeResult):
                 lines.append(head +
                              " - NOT ENFORCED in the real step: it fails on "
                              "this plan's own rehearsal")
+        return lines
+
+    def _strict_condition_lines(
+            self, table: Dict[ConditionKey, Tuple[int, int]]) -> List[str]:
+        """The report's condition lines under
+        ``continual_plan_conditions_strict``: each condition's count over all
+        draws, and whether a real request may carry it."""
+        # pylint: disable-next=import-outside-toplevel
+        from predicators.settings import CFG
+        total = len(self.draws)
+        need = kept_draws_needed(total)
+        lines = [
+            f"  Plan conditions on the {total} draws (a real request may "
+            f"carry a condition that held in at least {need} of them, at "
+            f"least {CFG.continual_condition_kept_share:.0%}; a draw that "
+            "did not reach the line counts as a failure):"
+        ]
+        for (line, kind, text), (held, _) in sorted(table.items()):
+            head = (f"    line {line + 1} "
+                    f"{'-> ' if kind == 'end' else kind + ' '}{{{text}}}: "
+                    f"held in {held} of {total} draws")
+            lines.append(head if held >= need else head +
+                         " - TOO FEW: a request with it is refused")
         return lines
 
     def _unrunnable_note(self) -> str:
@@ -1853,7 +1881,12 @@ class _ProbeCore(_RolloutCore):
                         if d.get("failed_line") is not None else None
                         for d in result.draws
                     ],
-                    conditions=result.conditions))
+                    conditions=result.conditions,
+                    draw_conditions=[
+                        dict(d.get("conditions") or {}) for d in result.draws
+                    ],
+                    wins=[bool(d.get("success")) for d in result.draws],
+                    draw_params=[d.get("params") for d in result.draws]))
             del ctx.live_rehearsals[:-_LIVE_REHEARSALS_KEPT]
         return result
 

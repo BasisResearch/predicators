@@ -26,7 +26,7 @@ from predicators.agent_sdk.primitive_policy import primitive_action, \
     primitive_observation
 from predicators.agent_sdk.sketch_parsing import parse_sketch_from_text
 from predicators.agent_sdk.tools.context import LiveRehearsal, ToolContext, \
-    unrunnable_share
+    kept_draws_needed, unrunnable_share
 from predicators.agent_sdk.tools.digests import render_options_digest
 from predicators.agent_sdk.tools.python_exec import _resolve_sandbox_file
 from predicators.agent_sdk.tools.results import _error_result, _text_result
@@ -77,6 +77,9 @@ def play_tool_names(names: Sequence[str]) -> List[str]:
     return [n for n in names if n not in RAW_CONTROL_TOOL_NAMES]
 
 
+# How many draws a refusal names with their parameter values.
+_DRAWS_NAMED = 4
+
 # How a refusal opens on a reset training level.
 PRACTISE_HEAD = "This training level has been reset without a win:"
 
@@ -96,7 +99,8 @@ CONDITION_GRAMMAR = (
 def plan_grammar() -> str:
     """The plan line syntax an arm is told: with the start and during
     conditions where the arm's plans carry them."""
-    if CFG.continual_plan_conditions_required:
+    if CFG.continual_plan_conditions_required or \
+            CFG.continual_plan_conditions_strict:
         return CONDITION_GRAMMAR
     return GRAMMAR
 
@@ -912,6 +916,13 @@ def build_continual_tools(
         """Whether ``rehearsal`` read a condition of ``kind`` on its plan line
         ``line`` (the one with ``text``, or any) in two draws or more and none
         broke it."""
+        if _strict():
+            # Enough of all draws: one that did not reach the line failed.
+            total = len(rehearsal.draw_conditions)
+            return any(key[0] == line and key[1] == kind and (
+                text is None or key[2] == text) and total > 0
+                       and held >= kept_draws_needed(total)
+                       for key, (held, _) in rehearsal.conditions.items())
         return any(key[0] == line and key[1] == kind and (
             text is None or key[2] == text) and held == ran and ran >= 2
                    for key, (held, ran) in rehearsal.conditions.items())
@@ -921,7 +932,9 @@ def build_continual_tools(
     ) -> Tuple[List[Conditions], List[str]]:
         """The request's conditions less the start and during conditions a draw
         of its rehearsal broke, and a line of text for each one left out."""
-        if match is None:
+        if match is None or _strict():
+            # Strict: a request with a condition too few draws kept was
+            # refused, so every condition that reaches here is enforced.
             return conditions, []
         table = match.rehearsal.conditions
         kept: List[Conditions] = []
@@ -942,9 +955,223 @@ def build_continual_tools(
             kept.append(line)
         return kept, notes
 
-    def _unconditioned(
-            parsed: List[Tuple[_Option, Set[GroundAtom], Set[GroundAtom]]],
-            match: Optional[_RehearsalMatch]) -> Optional[Dict[str, Any]]:
+    def _strict() -> bool:
+        return bool(CFG.continual_plan_conditions_strict)
+
+    def _draw_names(rehearsal: LiveRehearsal, draws: List[int]) -> str:
+        """The draws ``draws`` of ``rehearsal`` by number, each with its
+        parameter values, so a refusal says which worlds it is about."""
+        shown = []
+        for draw in draws[:_DRAWS_NAMED]:
+            params = (rehearsal.draw_params[draw]
+                      if draw < len(rehearsal.draw_params) else None)
+            values = ", ".join(
+                f"{name}={value:.4g}"
+                for name, value in sorted((params or {}).items()))
+            shown.append(f"draw {draw + 1}" +
+                         (f" ({values})" if values else ""))
+        more = len(draws) - len(shown)
+        return "; ".join(shown) + (f"; and {more} more" if more > 0 else "")
+
+    def _request_keys(parsed: List[Tuple[_Option, Set[GroundAtom],
+                                         Set[GroundAtom]]],
+                      own: List[Conditions],
+                      start: int) -> List[Tuple[int, str, str]]:
+        """Every condition the request carries, as its rehearsal keys it:
+
+        ``(plan line, kind, text)``.
+        """
+        keys: List[Tuple[int, str, str]] = []
+        for index, ((_, expected, absent), line) in enumerate(zip(parsed,
+                                                                  own)):
+            for kind in (START, DURING):
+                keys.extend(
+                    (start + index, kind, text) for text in line.texts(kind))
+            keys.extend((start + index, END, condition_text(atom, False))
+                        for atom in sorted(expected, key=str))
+            keys.extend((start + index, END, condition_text(atom, True))
+                        for atom in sorted(absent, key=str))
+        return keys
+
+    def _outcome_was_true(parsed: List[Tuple[_Option, Set[GroundAtom],
+                                             Set[GroundAtom]]],
+                          match: _RehearsalMatch) -> bool:
+        """Whether the expected outcome of the request's last motion line
+        already holds, in every draw that shows it, before the request's first
+        line runs; False when no state shows it."""
+        _, expected, absent = parsed[_motion_lines(parsed) - 1]
+        rehearsal = match.rehearsal
+        if match.start == 0:
+            before: List[Optional[State]] = [rehearsal.observation]
+        else:
+            before = [
+                states[match.start - 1] for states in rehearsal.line_states
+                if len(states) >= match.start
+            ]
+        read = 0
+        for frame in before:
+            if frame is None:
+                continue
+            try:
+                if not (all(atom.holds(frame) for atom in expected)
+                        and not any(atom.holds(frame) for atom in absent)):
+                    return False
+            except Exception:  # pylint: disable=broad-except
+                # A predicate that reads what this state lacks says nothing.
+                continue
+            read += 1
+        return read > 0
+
+    def _strict_conditions(parsed: List[Tuple[_Option, Set[GroundAtom],
+                                              Set[GroundAtom]]],
+                           match: Optional[_RehearsalMatch],
+                           text: str) -> Optional[Dict[str, Any]]:
+        """Under ``continual_plan_conditions_strict``, on a test level and on a
+        reset training level: a refusal that charges nothing unless the request
+        carries conditions that its rehearsal supports.
+
+        Four checks, in order, each on the draws of the rehearsal that
+        let the request through. (1) The last motion line carries an
+        expected outcome, and each motion line a during-condition. (2)
+        Each condition of the request holds in enough of all draws. (3)
+        Enough of the draws that reach the expected outcome go on to win
+        the rehearsed plan. (4) A draw that fails during the request
+        breaks one of its conditions; with no such draw, the expected
+        outcome must not hold already before the request.
+
+        A request of Wait lines alone commands no motion and passes.
+        """
+        motion = _motion_lines(parsed)
+        practising = _practising()
+        if (match is None or motion == 0
+                or not (practising or (ctx.rehearsal_gate is not None
+                                       and ctx.rehearsal_gate()))):
+            return None
+        head = PRACTISE_HEAD if practising else "Test level:"
+        rehearsal = match.rehearsal
+        own = parse_plan_conditions(text, ctx, _level_task())
+        # (1) What the request must carry.
+        missing = [
+            f"line {index + 1} has no `during {{...}}`"
+            for index in range(motion)
+            if parsed[index][0].name != "Wait" and not own[index].texts(DURING)
+        ]
+        if not parsed[motion - 1][1] and not parsed[motion - 1][2]:
+            missing.append(
+                f"line {motion} has no expected outcome `-> {{...}}`")
+        if missing:
+            return _error_result(
+                f"{head} a motion request carries a during-condition on each "
+                "motion line and an expected outcome on its last motion "
+                f"line: {'; '.join(missing)}. The during-condition says what "
+                "must stay true while the skill runs, and the real skill "
+                "stops when it fails; the expected outcome says what the "
+                "request must leave true for the rest of your plan. Write "
+                "them in the plan you rehearse and in the request. Nothing "
+                "was charged." + _footer())
+        # (2) Each condition holds in enough of all draws.
+        total = len(rehearsal.draw_conditions)
+        need = kept_draws_needed(total)
+        keys = _request_keys(parsed, own, match.start)
+        weak = []
+        for key in keys:
+            failed = [
+                draw for draw, held in enumerate(rehearsal.draw_conditions)
+                if not held.get(key, False)
+            ]
+            if total - len(failed) < need or total == 0:
+                line, kind, what = key
+                weak.append(
+                    f"line {line - match.start + 1} "
+                    f"{'-> ' if kind == END else kind + ' '}{{{what}}} held "
+                    f"in {total - len(failed)} of {total} draws; it failed "
+                    "or its line did not run in "
+                    f"{_draw_names(rehearsal, failed)}")
+        if weak:
+            return _error_result(
+                f"{head} a condition of this request holds in fewer than "
+                f"{need} of the {total} draws of its rehearsal "
+                f"({CFG.continual_condition_kept_share:.0%}), so the model "
+                "does not expect it:\n  " + "\n  ".join(weak) +
+                "\nA condition the rehearsed plan does not carry counts as "
+                "held in no draw. The cause is the plan, the model, or the "
+                "condition: read what differs in the named draws. Change the "
+                "plan so the step works in them, repair the model if they "
+                "are not real, or collect data that rules their parameters "
+                "out. Do not weaken the condition until it says nothing. "
+                "Nothing was charged." + _footer())
+        # (3) The expected outcome leads to a win.
+        last = match.start + motion - 1
+        outcome = [key for key in keys if key[0] == last and key[1] == END]
+        reached = [
+            draw for draw, held in enumerate(rehearsal.draw_conditions) if all(
+                held.get(key, False) for key in outcome)
+        ]
+        won = [
+            draw for draw in reached
+            if draw < len(rehearsal.wins) and rehearsal.wins[draw]
+        ]
+        share = float(CFG.continual_rehearsal_win_share)
+        if len(won) < share * len(reached) - 1e-9:
+            stuck = [draw for draw in reached if draw not in won]
+            return _error_result(
+                f"{head} of the {len(reached)} draws that reach this "
+                f"request's expected outcome, {len(won)} go on to win the "
+                f"rehearsed plan, fewer than {share:.0%}. The request is "
+                "either a part of a plan whose rest the rehearsal did not "
+                "run, or its expected outcome is too loose to lead to the "
+                "goal. Rehearse the request followed by the rest of your "
+                "plan, up to the goal; if the rest then fails, tighten the "
+                "expected outcome to what the rest needs, or change the "
+                "plan. Draws that reached the outcome and did not win: "
+                f"{_draw_names(rehearsal, stuck)}. Nothing was charged." +
+                _footer())
+        # (4) The conditions tell a failing draw from the others.
+        try:
+            rehearsed = parse_plan_lines(rehearsal.plan_text, ctx,
+                                         _level_task())
+        except ValueError:
+            rehearsed = []
+        end = match.start + len(parsed)
+        whole = _motion_lines(rehearsed) <= end
+        bad = []
+        for draw in range(total):
+            lost = (rehearsal.lost_lines[draw]
+                    if draw < len(rehearsal.lost_lines) else None)
+            failed_at = (rehearsal.failed_lines[draw]
+                         if draw < len(rehearsal.failed_lines) else None)
+            inside = any(line is not None and match.start <= line < end
+                         for line in (lost, failed_at))
+            missed = whole and not (draw < len(rehearsal.wins)
+                                    and rehearsal.wins[draw])
+            if inside or missed:
+                bad.append(draw)
+        caught = [
+            draw for draw in bad
+            if not all(rehearsal.draw_conditions[draw].get(key, False)
+                       for key in keys)
+        ]
+        if bad and not caught:
+            return _error_result(
+                f"{head} {len(bad)} draws of this request's rehearsal fail "
+                "during it, and every condition of the request holds in each "
+                "of them, so the conditions would not show the failure in "
+                "the real step. Give a line a condition that is false in a "
+                "failing draw at or before its failure, and true in the "
+                f"others. Failing draws: {_draw_names(rehearsal, bad)}. "
+                "Nothing was charged." + _footer())
+        if not bad and _outcome_was_true(parsed, match):
+            return _error_result(
+                f"{head} the expected outcome on line {motion} already holds "
+                "before the request runs, so it says nothing about what the "
+                "request does. Write what the request changes. Nothing was "
+                "charged." + _footer())
+        return None
+
+    def _unconditioned(parsed: List[Tuple[_Option, Set[GroundAtom],
+                                          Set[GroundAtom]]],
+                       match: Optional[_RehearsalMatch],
+                       text: str = "") -> Optional[Dict[str, Any]]:
         """Under ``continual_plan_conditions_required``, while the rehearsal
         gate applies: a refusal that charges nothing when the request's
         rehearsal keeps no condition that would compare the real step with the
@@ -954,8 +1181,11 @@ def build_continual_tools(
         last motion line that every draw reaches. Once a rehearsal of
         the session has shown a lost draw, a motion line needs a during-
         condition no draw breaks. A request of Wait lines alone commands
-        no motion and passes.
+        no motion and passes. ``continual_plan_conditions_strict``
+        replaces these rules with :func:`_strict_conditions`.
         """
+        if _strict():
+            return _strict_conditions(parsed, match, text)
         motion = _motion_lines(parsed)
         if (not CFG.continual_plan_conditions_required or match is None
                 or ctx.rehearsal_gate is None or not ctx.rehearsal_gate()
@@ -1028,8 +1258,10 @@ def build_continual_tools(
             draws = max(ran for (key_line, _,
                                  _), (_, ran) in rehearsal.conditions.items()
                         if key_line == line)
+            count = (f"at least {kept_draws_needed(draws)} of the {draws}"
+                     if _strict() else f"all {draws}")
             summary = (f"line {index + 1} ({result.outcome.label}): {what} "
-                       f"held in all {draws} draws of the plan's rehearsal "
+                       f"held in {count} draws of the plan's rehearsal "
                        "and failed in the real step.")
             notes.append("Condition check: " + summary +
                          " The model did not predict this step." +
@@ -1582,7 +1814,8 @@ def build_continual_tools(
         doubted = _doubted(parsed)
         if doubted is not None:
             return doubted
-        unconditioned = _unconditioned(parsed, match or continuing)
+        unconditioned = _unconditioned(parsed, match or continuing,
+                                       str(args.get("skill", "")))
         if unconditioned is not None:
             return unconditioned
         moving = _moving_start(parsed, match, continuing)
@@ -1673,7 +1906,8 @@ def build_continual_tools(
         doubted = _doubted(parsed)
         if doubted is not None:
             return doubted
-        unconditioned = _unconditioned(parsed, match or continuing)
+        unconditioned = _unconditioned(parsed, match or continuing,
+                                       str(args.get("plan", "")))
         if unconditioned is not None:
             return unconditioned
         moving = _moving_start(parsed, match, continuing)

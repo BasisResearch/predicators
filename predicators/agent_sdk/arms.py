@@ -97,6 +97,9 @@ MODEL_CHECKS: Settings = {
     # A test-level motion carries conditions its rehearsal keeps, so each
     # real step is compared with what the model said it does.
     "continual_plan_conditions_required": True,
+    # Its stricter form: each condition holds in most draws, the expected
+    # outcome leads to a win, and the conditions show a failing draw.
+    "continual_plan_conditions_strict": True,
     # A rehearsal says which entries of the model's memory another draw
     # of the observation noise would have changed.
     "continual_memory_noise_redraws": 8,

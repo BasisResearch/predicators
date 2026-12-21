@@ -17,6 +17,7 @@ REHEARSAL = ("continual_rehearsal_gate", "continual_rehearsal_notes_gate",
 MODEL_CHECKS = ("continual_rehearsal_runnable_plan", "continual_wait_check",
                 "continual_model_doubt_gate",
                 "continual_plan_conditions_required",
+                "continual_plan_conditions_strict",
                 "continual_memory_noise_redraws", "pybullet_wrist_wrench")
 FIT = ("code_sim_learning_prior_spans_bounds", "belief_material_lines",
        "continual_fit_reach_check", "continual_fit_bound_note",
@@ -77,6 +78,7 @@ def test_empiric_is_the_joint_belief_with_its_workflow() -> None:
         "continual_wait_check": True,
         "continual_model_doubt_gate": True,
         "continual_plan_conditions_required": True,
+        "continual_plan_conditions_strict": True,
         "continual_memory_noise_redraws": 8,
         "pybullet_wrist_wrench": True,
     }
