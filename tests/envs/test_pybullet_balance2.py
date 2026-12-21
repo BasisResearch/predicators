@@ -506,6 +506,29 @@ def test_fall_in_training_breaks_the_joints(env):
     assert not task.evaluator.lost(states[-1])
 
 
+@pytest.mark.parametrize("rolls", [(np.pi / 2, np.pi / 2), (np.pi, 0.0),
+                                   (0.0, -np.pi / 2)])
+def test_beam_of_rolled_blocks_rests_like_a_level_one(env, rolls):
+    """A block lies level on any of its four long faces.
+
+    A glued pair with blocks rolled by quarter turns, seated at its
+    balance point, keeps its joint and reaches the goal.
+    """
+    task = env.get_train_tasks()[0]
+    env.reset("train", 0)
+    state = _beam_state(env, task.init, 0.0)
+    for blk, roll in zip(_spans(state), rolls):
+        state.set(blk, "roll", roll)
+    env._set_state(state)
+    assert len(env.weld_keys()) == 1
+    states = [env._get_state()] + list(_run(env, 60))
+    assert all(not fallen_blocks(s) for s in states)
+    assert len(env.weld_keys()) == 1
+    assert max(block_tilt(states[-1], b) for b in _spans(states[-1])) < 0.05
+    assert env._Balanced_holds(states[-1], [env._fixed_leg])
+    assert task.evaluator.terminated_trajectory(states)
+
+
 def test_what_counts_as_a_fall(env):
     """A tipped block counts when it is above the table and the robot holds no
     block: a block askew on the table and a carried beam do not."""
@@ -520,6 +543,17 @@ def test_what_counts_as_a_fall(env):
     assert task.evaluator.lost(state)
     state.set(spans[1], "is_held", 1.0)
     assert not fallen_blocks(state)
+    # A roll about the long axis counts by its distance from a quarter
+    # turn: a block on another long face is level.
+    state.set(spans[1], "is_held", 0.0)
+    state.set(spans[0], "pitch", 0.0)
+    for roll in (np.pi / 2, -np.pi / 2, np.pi):
+        state.set(spans[0], "roll", roll)
+        assert block_tilt(state, spans[0]) == pytest.approx(0.0, abs=1e-6)
+        assert not fallen_blocks(state)
+    state.set(spans[0], "roll", np.pi / 2 + 0.5)
+    assert block_tilt(state, spans[0]) == pytest.approx(0.5)
+    assert fallen_blocks(state) == [spans[0]]
 
 
 @pytest.mark.parametrize("split", ["train", "test"])

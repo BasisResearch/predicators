@@ -58,12 +58,19 @@ FALL_MIN_CLEARANCE = 0.04
 
 
 def block_tilt(state: State, blk: Object) -> float:
-    """The angle between the block's top face and level, in radians."""
+    """The angle between level and the long side face of the block that is
+    nearest to level, in radians.
+
+    A span block has a square cross-section, so it lies level on any of
+    its four long faces: a block that is rolled a quarter turn or a half
+    turn about its long axis is not tipped.
+    """
+    roll = state.get(blk, "roll")
+    side_up = max(abs(np.cos(roll)), abs(np.sin(roll)))
     return float(
         np.arccos(
-            np.clip(
-                np.cos(state.get(blk, "roll")) *
-                np.cos(state.get(blk, "pitch")), -1.0, 1.0)))
+            np.clip(side_up * abs(np.cos(state.get(blk, "pitch"))), -1.0,
+                    1.0)))
 
 
 def fallen_blocks(state: State) -> List[Object]:
@@ -468,11 +475,15 @@ class PyBulletBalance2Env(PyBulletBalance2BaseEnv, PyBulletBridgeEnv):
         # The leg centre is under one of the blocks.
         leg_xy = np.array([state.get(leg, "x"), state.get(leg, "y")])
         for blk in row:
-            rmat = self._block_rotation(state, blk)
+            # A level block's long axis is horizontal. The axis across
+            # it is taken in the table plane, so that it does not depend
+            # on which long face the block lies on.
+            axis = self._block_rotation(state, blk)[:2, 0]
+            axis = axis / np.linalg.norm(axis)
             offset = leg_xy - np.array(
                 [state.get(blk, "x"), state.get(blk, "y")])
-            along = float(offset @ rmat[:2, 0])
-            across = float(offset @ rmat[:2, 1])
+            along = float(offset @ axis)
+            across = float(offset @ np.array([-axis[1], axis[0]]))
             if abs(along) <= state.get(blk, "half_x") + \
                     self.balance_under_tol and \
                     abs(across) <= state.get(blk, "half_y") + \
