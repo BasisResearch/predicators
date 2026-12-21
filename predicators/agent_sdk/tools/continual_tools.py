@@ -604,16 +604,25 @@ def build_continual_tools(
         from the current observation began with the request's lines up to its
         last line other than Wait (``match``).
 
-        A request of Wait lines alone commands no motion and passes.
+        A request of Wait lines alone commands no motion and passes. Under
+        ``continual_training_ready_gate`` a training level asks for the
+        same once the model can rehearse (``training_rehearsal_gate``).
         """
-        practising = _practising()
-        if not practising and (ctx.rehearsal_gate is None
-                               or not ctx.rehearsal_gate()):
-            return None
         if _motion_lines(parsed) == 0 or match is not None:
             return None
+        if _practising():
+            head = PRACTISE_HEAD
+        elif ctx.rehearsal_gate is not None and ctx.rehearsal_gate():
+            head = "Test level:"
+        elif (ctx.training_rehearsal_gate is not None
+              and ctx.training_rehearsal_gate()):
+            # A win here ends the level, so the plan that may win is
+            # rehearsed first: _unready then sees its share of wins.
+            head = "Training level:"
+        else:
+            return None
         return _error_result(
-            f"{PRACTISE_HEAD if practising else 'Test level:'} rehearse "
+            f"{head} rehearse "
             "this on the joint belief first. In "
             "run_python, print(sim.reset(current=True).run(plan)) with a "
             "plan whose first lines are this request, best followed by the "

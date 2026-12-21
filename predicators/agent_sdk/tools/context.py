@@ -155,6 +155,11 @@ class ToolContext:
     # skill requests must first be rehearsed on the joint belief from the
     # current observation (a test level), or None when they never must.
     rehearsal_gate: Optional[Callable[[], bool]] = None
+    # Installed by the model arm under continual_training_ready_gate:
+    # whether skill requests on the training level in progress must first
+    # be rehearsed in the same way (the model is ready to rehearse and the
+    # run has steps left to learn with), or None when they never must.
+    training_rehearsal_gate: Optional[Callable[[], bool]] = None
     # Installed by the model arm under continual_practise_after_reset:
     # whether the level in progress is a training level with a reset and
     # no win, where skill requests wait as they do on a test level.

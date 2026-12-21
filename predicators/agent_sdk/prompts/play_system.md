@@ -307,7 +307,8 @@ A failed rule points to the plan, the model or the condition: read what differs 
 
 A win ends a training level, and a test level allows no experiment.
 So the model you take to the test level must already predict your plans there.
-On a training level, a request whose rehearsal from the current observation wins in some draws and in fewer than __WIN__ of them is refused, charging nothing.
+Once your model loads and has its values, a request with a motion line on a training level needs a rehearsal from the current observation first, as on a test level.
+A request whose rehearsal wins in some draws and in fewer than __WIN__ of them is refused, charging nothing.
 The draws that do not win are worlds your data still allow: read what separates them from the others, and run an experiment that tells them apart.
 A plan that no draw wins is an experiment and passes.
 Then update the model and rehearse the winning plan again.

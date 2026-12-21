@@ -2017,6 +2017,15 @@ def test_training_plan_waits_until_most_draws_win(tmp_path: Any) -> None:
 
         assert session.observe().level.split == "train"
         steps = session.observe().ledger.level_steps
+        # With a model that can rehearse, a motion request with no
+        # rehearsal waits for one; without that gate it would run.
+        ctx.training_rehearsal_gate = lambda: True
+        ctx.live_rehearsals.clear()
+        out = _call(tools, "skills_invoke", skill=line)
+        assert out.count("Training level: rehearse this on the joint "
+                         "belief first") == 1
+        assert "Nothing was charged" in out
+        assert session.observe().ledger.level_steps == steps
         out = asked(13)
         assert "wins in 13 of the 16 draws of its rehearsal, fewer than " \
             "90%" in out
@@ -2033,6 +2042,7 @@ def test_training_plan_waits_until_most_draws_win(tmp_path: Any) -> None:
                 break
             assert "Nothing was charged" not in asked(wins)
         utils.update_config({"continual_training_ready_gate": False})
+        ctx.training_rehearsal_gate = None
 
     driver.body = body
     ContinualRun(env, approach, driver).run()

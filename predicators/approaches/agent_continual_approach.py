@@ -378,6 +378,10 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
             self._make_rehearsal_gate(session)
             if CFG.continual_rehearsal_gate and int(CFG.belief_joint_draws) > 0
             and CFG.continual_uncertainty_decisions else None)
+        ctx.training_rehearsal_gate = (self._make_training_rehearsal_gate(
+            session, paths.simulator_file,
+            trajectories) if (CFG.continual_training_ready_gate
+                              and ctx.rehearsal_gate is not None) else None)
         # The predictive check scores a request's outcome on the features
         # the current model scores, against draws whose program and
         # temperature each rehearsal records.
@@ -538,6 +542,7 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
         ctx.skill_record_provider = None
         ctx.skill_gate = None
         ctx.rehearsal_gate = None
+        ctx.training_rehearsal_gate = None
         ctx.scored_features_provider = None
         ctx.feature_width_provider = None
         ctx.recorded_ranges_provider = None
@@ -611,6 +616,36 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
                 return session.observe().level.split == "test"
             except EpisodeOver:
                 return False
+
+        return applies
+
+    def _make_training_rehearsal_gate(
+            self, session: ProtocolSession, simulator_file: str,
+            trajectories: List[LowLevelTrajectory]) -> Any:
+        """The ``ToolContext.training_rehearsal_gate`` of this round under
+        ``continual_training_ready_gate``: whether a skill request on the
+        level in progress waits for a rehearsal as on a test level.
+
+        It does on a training level once the model could be deployed
+        (:meth:`_model_readiness`), until the run has used
+        ``continual_training_ready_step_share`` of its steps. Before
+        there is such a model the level is evidence collection and
+        nothing waits. Fan es1 seed 0 fitted its model seven times, won
+        its training level with no rehearsal, and then had no test plan
+        that passed the rehearsal gate.
+        """
+
+        def applies() -> bool:
+            try:
+                obs = session.observe()
+            except EpisodeOver:
+                return False
+            ledger = obs.ledger
+            spent = float(CFG.continual_training_ready_step_share)
+            if obs.level.split != "train" or \
+                    ledger.run_steps >= spent * ledger.step_cap:
+                return False
+            return self._model_readiness(simulator_file, trajectories) is None
 
         return applies
 

@@ -3,6 +3,7 @@ manifest and the asset files."""
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, Iterator, List, Set, Tuple
 
 import numpy as np
@@ -415,11 +416,29 @@ def test_agent_builds_the_scene_and_rehearses_in_it(tmp_path: Any,
                               ParameterBelief.from_dict(stored).draws)
         assert approach._model_readiness(str(sandbox / "simulator.py"),
                                          []) is None
+        # With this model a training level asks for a rehearsal too,
+        # while the run has steps left to learn with; a test level has
+        # its own gate.
+        level_now = SimpleNamespace(level=SimpleNamespace(split="train"),
+                                    ledger=SimpleNamespace(run_steps=10,
+                                                           step_cap=100))
+        waits = approach._make_training_rehearsal_gate(
+            SimpleNamespace(observe=lambda: level_now),
+            str(sandbox / "simulator.py"), [])
+        assert waits()
+        level_now.ledger.run_steps = 50
+        assert not waits()
+        level_now.ledger.run_steps = 10
+        level_now.level.split = "test"
+        assert not waits()
+        level_now.level.split = "train"
         # An edit needs a new fit.
         with open(sandbox / "simulator.py", "a", encoding="utf-8") as f:
             f.write("\n# edited\n")
         assert "sim.fit()" in approach._model_readiness(
             str(sandbox / "simulator.py"), [])
+        # Until then the model cannot rehearse, so nothing waits for it.
+        assert not waits()
         # Loading the edit builds a planning world that has set no
         # state yet; the sampled materials still cover the scene.
         loaded = _call(approach,
