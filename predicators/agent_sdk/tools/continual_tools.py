@@ -624,6 +624,51 @@ def build_continual_tools(
             "plan's; runs at the point estimate (draws=0) and runs from "
             "staged states do not count. Nothing was charged." + _footer())
 
+    def _unready(parsed: List[Tuple[_Option, Set[GroundAtom],
+                                    Set[GroundAtom]]],
+                 match: Optional[_RehearsalMatch]) -> Optional[Dict[str, Any]]:
+        """Under ``continual_training_ready_gate``, on a training level: a
+        refusal that charges nothing when the request's rehearsed plan wins in
+        some draws and in too few of them.
+
+        A plan no draw wins is an experiment and passes. So does a
+        request of Wait lines alone, and any plan once the run has used
+        ``continual_training_ready_step_share`` of its steps.
+        """
+        if (not CFG.continual_training_ready_gate or match is None
+                or _motion_lines(parsed) == 0):
+            return None
+        try:
+            obs = session.observe()
+        except EpisodeOver:
+            return None
+        ledger = obs.ledger
+        spent = float(CFG.continual_training_ready_step_share)
+        if obs.level.split != "train" or \
+                ledger.run_steps >= spent * ledger.step_cap:
+            return None
+        wins = match.rehearsal.wins
+        won, draws = sum(bool(win) for win in wins), len(wins)
+        share = float(CFG.continual_training_win_share)
+        if won == 0 or won >= share * draws - 1e-9:
+            return None
+        return _error_result(
+            f"Training level: this plan wins in {won} of the {draws} draws "
+            f"of its rehearsal, fewer than {share:.0%}. A win ends this "
+            "level, and a test level allows no experiment: the model you "
+            "take there must already predict your plans. The draws that "
+            "do not win are worlds your data still allow. Read what "
+            "separates them from the others, then run an experiment that "
+            "tells them apart (a plan that no draw wins passes), update "
+            "the model, and rehearse the winning plan again. If the model is "
+            "wrong in those draws, repair it. After "
+            f"{spent:.0%} of the run's steps ({ledger.run_steps} of "
+            f"{ledger.step_cap} so far) any plan passes. Draws that did "
+            "not win: " +
+            _draw_names(match.rehearsal,
+                        [draw for draw, win in enumerate(wins) if not win]) +
+            ". Nothing was charged." + _footer())
+
     def _risky(parsed: List[Tuple[_Option, Set[GroundAtom], Set[GroundAtom]]],
                match: Optional[_RehearsalMatch]) -> Optional[Dict[str, Any]]:
         """Under ``continual_rehearsal_game_over_gate``, while the rehearsal
@@ -1824,6 +1869,9 @@ def build_continual_tools(
         unsafe = _unsafe_plan(parsed, match or continuing)
         if unsafe is not None:
             return unsafe
+        unready = _unready(parsed, match)
+        if unready is not None:
+            return unready
         risky = _risky(parsed, match)
         if risky is not None:
             return risky
@@ -1916,6 +1964,9 @@ def build_continual_tools(
         unsafe = _unsafe_plan(parsed, match or continuing)
         if unsafe is not None:
             return unsafe
+        unready = _unready(parsed, match)
+        if unready is not None:
+            return unready
         risky = _risky(parsed, match)
         if risky is not None:
             return risky

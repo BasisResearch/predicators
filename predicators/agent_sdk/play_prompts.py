@@ -359,6 +359,14 @@ def build_play_system_prompt(
                 sections.append(render("play_system", "plan_conditions"))
                 sections.append(
                     render("play_system", "plan_conditions_required"))
+            if CFG.continual_training_ready_gate:
+                sections.append(
+                    render(
+                        "play_system",
+                        "training_ready_gate",
+                        win=f"{CFG.continual_training_win_share:.0%}",
+                        spent=f"{CFG.continual_training_ready_step_share:.0%}")
+                )
         if CFG.pybullet_wrist_wrench:
             sections.append(render("play_system", "wrist_wrench"))
         if CFG.continual_practise_after_reset and joint:

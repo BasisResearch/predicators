@@ -100,6 +100,9 @@ MODEL_CHECKS: Settings = {
     # Its stricter form: each condition holds in most draws, the expected
     # outcome leads to a win, and the conditions show a failing draw.
     "continual_plan_conditions_strict": True,
+    # A training-level plan that can win waits until it wins in most
+    # draws, so the model is ready before the level ends.
+    "continual_training_ready_gate": True,
     # A rehearsal says which entries of the model's memory another draw
     # of the observation noise would have changed.
     "continual_memory_noise_redraws": 8,

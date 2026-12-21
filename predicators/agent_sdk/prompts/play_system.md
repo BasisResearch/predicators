@@ -302,6 +302,18 @@ A request of `Wait` lines alone passes.
 Each refusal names the draws it is about with their parameter values.
 A failed rule points to the plan, the model or the condition: read what differs in the named draws before you choose which to change.
 
+<!-- section: training_ready_gate -->
+### Leave a training level with a model that is ready
+
+A win ends a training level, and a test level allows no experiment.
+So the model you take to the test level must already predict your plans there.
+On a training level, a request whose rehearsal from the current observation wins in some draws and in fewer than __WIN__ of them is refused, charging nothing.
+The draws that do not win are worlds your data still allow: read what separates them from the others, and run an experiment that tells them apart.
+A plan that no draw wins is an experiment and passes.
+Then update the model and rehearse the winning plan again.
+The test level is harder than the training level, so a plan that barely passes here will not pass there.
+After __SPENT__ of the run's steps any plan passes.
+
 <!-- section: wait_check -->
 On a test level the harness rehearses a `Wait` request of __STEPS__ steps or more on your model when you did not, and checks the real outcome against that rehearsal in the same way.
 The model must also predict a scene that the robot only watches.

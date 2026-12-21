@@ -304,6 +304,10 @@ def test_model_check_sections_follow_their_flags():
         "continual_plan_conditions_strict":
         ("### Conditions on a plan line", "holds in at least 90% of all draws",
          "at least 75% go on to win the rehearsed plan"),
+        "continual_training_ready_gate":
+        ("### Leave a training level with a model that is ready",
+         "in fewer than 90% of them is refused",
+         "After 50% of the run's steps any plan passes."),
         "continual_wait_check":
         ("rehearses a `Wait` request of 10 steps or more", ),
         "continual_model_doubt_gate": ("until `simulator.py` has changed", ),

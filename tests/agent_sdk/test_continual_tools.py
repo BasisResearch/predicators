@@ -1981,6 +1981,63 @@ def test_a_raw_jump_past_the_robots_speed_is_refused_uncharged(
     assert card.end_reason == "agent_ended"
 
 
+def test_training_plan_waits_until_most_draws_win(tmp_path: Any) -> None:
+    """Under continual_training_ready_gate a training-level request whose
+    rehearsed plan wins in some draws and in fewer than 90% of them is refused,
+    charging nothing.
+
+    A plan no draw wins passes, as does a plan that wins in enough
+    draws, and any plan once the run has used its share of the steps.
+    """
+    env, approach, ctx = _setup(tmp_path)
+    task = env.get_train_tasks()[0].task
+    line = _oracle_plan_text(approach, task).splitlines()[0]
+    driver = _Driver()
+
+    def body(session: ProtocolSession) -> None:
+        utils.update_config({"continual_training_ready_gate": True})
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+
+        def asked(wins: int) -> str:
+            ctx.live_rehearsals.clear()
+            ctx.live_rehearsals.append(
+                LiveRehearsal(session.observe().frame,
+                              line,
+                              wins / 16,
+                              wins=[index < wins for index in range(16)],
+                              lost_lines=[None] * 16,
+                              failed_lines=[None] * 16,
+                              draw_params=[{
+                                  "mass": 1.0 + index
+                              } for index in range(16)]))
+            return _call(tools, "skills_invoke", skill=line)
+
+        assert session.observe().level.split == "train"
+        steps = session.observe().ledger.level_steps
+        out = asked(13)
+        assert "wins in 13 of the 16 draws of its rehearsal, fewer than " \
+            "90%" in out
+        assert "draw 14 (mass=14); draw 15 (mass=15); draw 16 (mass=16)" in out
+        assert "Nothing was charged" in out
+        assert session.observe().ledger.level_steps == steps
+        # Past the share of the run's steps, the same plan passes.
+        utils.update_config({"continual_training_ready_step_share": 0.0})
+        assert "Nothing was charged" not in asked(13)
+        utils.update_config({"continual_training_ready_step_share": 0.5})
+        # An experiment (no draw wins) and a ready plan both run.
+        for wins in (0, 15):
+            if session.observe().level.split != "train":
+                break
+            assert "Nothing was charged" not in asked(wins)
+        utils.update_config({"continual_training_ready_gate": False})
+
+    driver.body = body
+    ContinualRun(env, approach, driver).run()
+
+
 def test_strict_conditions_gate_a_motion_request(tmp_path: Any) -> None:
     """Under continual_plan_conditions_strict a motion request needs a during-
     condition and an expected outcome, each kept by enough draws; an outcome

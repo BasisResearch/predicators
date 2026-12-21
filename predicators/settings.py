@@ -211,6 +211,19 @@ class GlobalSettings:
     continual_plan_conditions_strict = False
     continual_condition_kept_share = 0.9
     continual_rehearsal_win_share = 0.75
+    # Whether a motion request on a training level waits, charging
+    # nothing, when the plan of its rehearsal from the current observation
+    # wins in some draws and in fewer than continual_training_win_share of
+    # them. A training win ends the level, and a test level allows no
+    # experiment, so the model must be ready before the win. A plan no
+    # draw wins is an experiment and passes, as does a request without a
+    # rehearsal, and any plan once the run has used
+    # continual_training_ready_step_share of its steps. Round es1's Domino
+    # seed 2 won training in 296 steps at P-hat 0.81 and could not pass
+    # the test gate; seeds 0 and 1 left training at 0.94 and 1.0 and won.
+    continual_training_ready_gate = False
+    continual_training_win_share = 0.9
+    continual_training_ready_step_share = 0.5
     # How many other draws of the observation noise a rehearsal from the
     # current observation replays the model's memory update on, over the
     # current episode's frames; 0 for none. A rehearsal's notes then name

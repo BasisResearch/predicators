@@ -79,9 +79,22 @@ A plan line can say what holds when its skill starts, on every step while it run
 Skill(obj:type)[p1] start {Atom(obj:type)} during {NOT Other(obj:type)} -> {Atom(obj:type)}
 ```
 
-Write the conditions with the predicates of `./predicates.py`. Define a predicate for each quantity a step depends on (a body stays held, a body stays on its support, a part stays attached), then call `sim.predicates()`. A rehearsal reads every condition on each draw and reports in how many draws it held. In a real request, a start condition that does not hold leaves the skill unstarted and charges no step. A during-condition that fails on two steps in a row stops the skill where it is, so you can replan before a failure completes. A start or during condition that a draw of the plan's own rehearsal broke is not enforced, and the result says so. A condition that every draw kept and the real step broke means the model did not predict the step. Write conditions when you plan, from what the rehearsal shows each step does, and revise them after each real step.
+Write the conditions with the predicates of `./predicates.py`. Define a predicate for each quantity a step depends on (a body stays held, a body stays on its support, a part stays attached), then call `sim.predicates()`. A rehearsal reads every condition on each draw and reports in how many draws it held. In a real request, a start condition that does not hold leaves the skill unstarted and charges no step. A during-condition that fails on two steps in a row stops the skill where it is, so you can replan before a failure completes. A condition that passed the rules below and that the real step broke means the model did not predict the step.
 
-On a test level a motion request is refused, charging nothing, without conditions that its rehearsal kept in every draw. When no draw of the rehearsal wins, the request's last motion line needs an expected outcome `-> {...}`: the plan is a part of a longer one, and nothing else scores its result. Once a rehearsal of this session has shown a draw that ends in GAME_OVER, a motion line of the request needs a `during {...}` condition.
+On a test level, and on a training level after its first reset, a motion request is refused, charging nothing, unless it meets each of these rules on the rehearsal that let it through. A request of `Wait` lines alone passes.
+
+- Each motion line of the request carries a `during {...}` condition.
+- The last motion line of the request carries an expected outcome `-> {...}`.
+- Each condition of the request holds in at least 90% of all draws; a draw that did not reach the line counts as a failure, and so does a condition that the rehearsed plan does not carry.
+- Of the draws that reach the expected outcome, at least 75% go on to win the rehearsed plan, so rehearse the request followed by the rest of your plan up to the goal.
+- When a draw fails during the request (a GAME_OVER, a failed skill, or a missed goal when the request ends the plan), at least one such draw breaks a condition of the request.
+- When no draw fails during the request, the expected outcome does not hold already before the request runs.
+
+Each refusal names the draws it is about with their parameter values. A failed rule points to the plan, the model or the condition: read what differs in the named draws before you choose which to change.
+
+### Leave a training level with a model that is ready
+
+A win ends a training level, and a test level allows no experiment. So the model you take to the test level must already predict your plans there. On a training level, a request whose rehearsal from the current observation wins in some draws and in fewer than 90% of them is refused, charging nothing. The draws that do not win are worlds your data still allow: read what separates them from the others, and run an experiment that tells them apart. A plan that no draw wins is an experiment and passes. Then update the model and rehearse the winning plan again. The test level is harder than the training level, so a plan that barely passes here will not pass there. After 50% of the run's steps any plan passes.
 
 ### Wrist force and torque
 
