@@ -159,13 +159,13 @@ def missing(ctx: ToolContext) -> Optional[str]:
                 f"current model won in {sum(best.wins)} of {len(best.wins)} "
                 f"draws and lost {best.lost}.")
     elif ctx.start_rehearsals:
-        text = ("Your model or its fit changed after the last rehearsal from "
-                "the start, so rehearse a whole plan again.")
+        text = ("Your model or its values changed after the last rehearsal "
+                "from the start, so rehearse a whole plan again.")
     else:
         text = "No whole plan has been rehearsed from the start yet."
     return (text + " In run_python, print(sim.reset().run(plan)). When no "
-            "plan passes, reset the level, experiment, fit again and "
-            "rehearse again.")
+            "plan passes, reset the level, experiment, improve your "
+            "model and rehearse again.")
 
 
 def untested_effects(
@@ -203,4 +203,5 @@ def experiment_note(found: Sequence[Effect], passed: bool) -> Optional[str]:
                        "measuring them before you go on. Running this plan "
                        "for real measures them.")
     return text + ("Running this plan for real, or its first lines, measures "
-                   "them: reset, run it, fit again, and rehearse again.")
+                   "them: reset, run it, update your model, and rehearse "
+                   "again.")

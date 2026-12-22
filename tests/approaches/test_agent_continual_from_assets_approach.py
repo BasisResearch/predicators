@@ -805,13 +805,15 @@ def test_a_rehearsal_s_draws_keep_the_scene_s_fixed_objects(
         tmp_path: Any, monkeypatch: Any) -> None:
     """At the first frame of a level, every joint draw has each object with a
     static base at the exact pose the level's scene file gives, and still
-    spreads the ball; the observation text says which poses are exact."""
+    spreads the ball, whose first observation is noisy here; the observation
+    text says which poses are exact."""
     flags = _bare_arm_flags("agent_continual_from_assets")
     flags.update(_benchmark_flags("pybullet_fan"))
     flags.update(FROM_ASSETS_FLAGS,
                  approach="agent_continual_from_assets",
                  env="pybullet_fan",
                  scene_manifest_loader=True,
+                 continual_exact_first_observation=False,
                  belief_joint_draws=16,
                  continual_render=False,
                  continual_make_video=False)

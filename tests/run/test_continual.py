@@ -1058,6 +1058,7 @@ def test_observation_noise_channel(tmp_path: Any, monkeypatch: Any) -> None:
         "orientation": 0.0,
         "scalar": 0.0,
         "declared": True,
+        "exact_first": False,
     }
     # The recording keeps the true state, not the agent's view.
     recorded = rec.read_episodes()[0]["states"][0]

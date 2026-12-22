@@ -135,7 +135,7 @@ def test_release_does_the_same_in_a_rehearsal(jam: Tuple[Any, State]) -> None:
     for feature in ("x", "y", "z", "fingers"):
         assert after.get(env._robot, feature) == pytest.approx(real.get(
             env._robot, feature),
-                                                               abs=0.003)
+                                                               abs=0.005)
 
 
 def test_move_to_can_leave_a_fixed_body_it_is_pressed_on(

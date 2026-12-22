@@ -677,8 +677,10 @@ def test_a_skill_keeps_a_wide_block_in_the_hand(skill: str) -> None:
     assert state.get(span, "is_held") > 0.5
     height = state.get(span, "z")
     if skill == "Wait":
+        # The block settles by about 5 mm in the wider grasp; a drop is far
+        # more.
         state = run("Wait", [30], state)
-        assert abs(state.get(span, "z") - height) < 0.005
+        assert abs(state.get(span, "z") - height) < 0.01
     else:
         state = run("MoveTo", [x, y, z + 0.15, yaw, 0.75], state)
         assert abs(state.get(span, "z") - (z + 0.15)) < 0.02
