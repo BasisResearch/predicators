@@ -222,7 +222,11 @@ def run_rollout_sysid(
         scaling_for_key = compute_residual_scaling(rollouts,
                                                    residual_features,
                                                    config=config)
-        cache_key = (fit_cache_key,
+        # The settings are part of the key: the same program and data give
+        # another fit under another trimming limit or belief. The deadline
+        # is a clock time, not a setting.
+        cache_key = (fit_cache_key, repr(replace(config, deadline=None)),
+                     repr(belief_config),
                      _explainability_cache_key(physical_specs, rule_specs,
                                                rollouts, anchors,
                                                scaling_for_key,
