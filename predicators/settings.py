@@ -3009,6 +3009,17 @@ class GlobalSettings:
     # parameters, so under noise a rule that only fits the noise lowers
     # it while the SSE falls. Off: no evidence is computed or reported.
     code_sim_learning_fit_evidence = False
+    # Whether a fit reuses a replay of a recorded segment for every later
+    # parameter point that differs only in declared parameters the replay
+    # did not read (replay_reuse.py). The residuals are the ones the replay
+    # would give again, so the fit is the same, with fewer replays.
+    code_sim_learning_reuse_replays = False
+    # Whether a replay that such a fit still has to run takes the engine's
+    # answers from an earlier replay of the segment for as long as it makes
+    # the same engine calls (physics_reuse.py). The residuals are the same
+    # again; a parameter that only changes the model's own bookkeeping then
+    # costs no physics. Needs code_sim_learning_reuse_replays.
+    code_sim_learning_reuse_physics = False
 
     # Ablations A6+A7 combined ("no uncertainty"): when False, nothing
     # consumes a posterior over the model parameters. The physics-margin sigma
