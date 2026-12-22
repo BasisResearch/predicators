@@ -776,3 +776,52 @@ def test_overshoot_falls_only_with_the_far_row_set_back(setback, falls):
                                         physicsClientId=cid)[0][2]
     assert (z < 0.30) == falls
     p.disconnect(cid)
+
+
+def test_every_test_level_has_the_same_target_deck():
+    """With a fixed length the target deck is as long, and the target as far
+    from both of its ends, on every test level; it moves with the start row and
+    stays clear of the far fan row.
+
+    Training keeps its layout.
+    """
+    starts = []
+    for seed in range(4):
+        layouts = {}
+        for length in (0.0, 0.195):
+            utils.reset_config(
+                _course_config(0.02,
+                               0.14,
+                               seed=seed,
+                               fan_far_row_setback=0.10,
+                               fan_test_deck_length=length))
+            env = PyBulletFanEnv(use_gui=False)
+            for split in ("train", "test"):
+                state = env.reset(split, 0).copy()
+                layouts[split, length] = {
+                    (o.name, f): state.get(o, f)
+                    for o in state for f in ("x", "y", "y_len")
+                    if f in o.type.feature_names and o.type.name != "robot"
+                }
+            p.disconnect(env._physics_client_id)
+        assert layouts["train", 0.0] == pytest.approx(layouts["train", 0.195])
+        test = layouts["test", 0.195]
+        near = test["platform_2", "y"] - test["platform_2", "y_len"] / 2
+        far = near + test["platform_2", "y_len"]
+        start = test["ball", "y"]
+        assert test["platform_2", "y_len"] == pytest.approx(0.195)
+        assert near == pytest.approx(start + 0.30)
+        assert test["target", "y"] - near == pytest.approx(0.07)
+        row = max(y for (name, f), y in test.items()
+                  if f == "y" and name.startswith("fan"))
+        assert row - far > 0.10
+        # Nothing else on the level moves.
+        changed = {
+            key
+            for key, value in test.items()
+            if value != pytest.approx(layouts["test", 0.0][key])
+        }
+        assert changed <= {("platform_2", "y"), ("platform_2", "y_len"),
+                           ("target", "y")}
+        starts.append(start)
+    assert max(starts) - min(starts) > 0.005
