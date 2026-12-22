@@ -494,6 +494,9 @@ class PyBulletEnv(BaseEnv):
         # parameter sweeps for data nobody reads.
         self._contact_log: Optional[List[Tuple[int, int, int, int, int]]] = \
             None
+        # What the robot touched in the last action, as (body, link); None
+        # before the first action and in a world that does not note it.
+        self._action_touches: Optional[Set[Tuple[int, int]]] = None
         self._contact_step_count = 0
         self._contact_relevant_ids: Optional[Set[int]] = None
 
@@ -784,6 +787,34 @@ class PyBulletEnv(BaseEnv):
         """Hook run after each physics substep of a step; contacts live only
         until the next substep, so a brief one needs reading here."""
 
+    def _notes_robot_touches(self) -> bool:
+        """Whether this world's states carry what the robot touched: only
+        those of an agent's model do, which names the skills it is for."""
+        return CFG.rehearsal_contact_verdict and \
+            getattr(self, "_skill_env_name", None) is not None
+
+    def _note_robot_touches(self) -> None:
+        """Add this physics substep's robot contacts to the action's."""
+        assert self._action_touches is not None
+        for contact in p.getContactPoints(
+                bodyA=self._pybullet_robot.robot_id,
+                physicsClientId=self._physics_client_id):
+            self._action_touches.add((contact[2], contact[3]))
+
+    def _robot_touch_records(self) -> Tuple[Tuple[str, bool], ...]:
+        """The objects the robot touched in the last action, each with whether
+        a fingertip did (True) or another link (False)."""
+        robot = self._pybullet_robot
+        fingertips = {robot.left_finger_id, robot.right_finger_id}
+        names = {
+            obj.id: obj.name
+            for obj in self._objects if obj.id is not None
+        }
+        return tuple(
+            sorted({(names[body], link in fingertips)
+                    for body, link in self._action_touches or ()
+                    if body in names and body != robot.robot_id}))
+
     def _record_step_contacts(self) -> None:
         """Append this step's deduplicated contact pairs to the log."""
         assert self._contact_log is not None
@@ -1067,6 +1098,8 @@ class PyBulletEnv(BaseEnv):
             weigh_held = (CFG.pybullet_wrist_wrench
                           and self._held_constraint_id is not None)
             momentum = self._hand_momentum()[1] if weigh_held else None
+            note_touches = self._notes_robot_touches()
+            self._action_touches = set() if note_touches else None
             for _ in range(CFG.pybullet_sim_steps_per_action):
                 # Residual physics commands act during this one action
                 # (applyExternalForce is cleared by each stepSimulation,
@@ -1076,6 +1109,8 @@ class PyBulletEnv(BaseEnv):
                 # Here, not in the overridable hook below: a subclass (an
                 # agent's scene model too) must not lose the hard stops.
                 hold_hard_stop_joints(self._physics_client_id)
+                if note_touches:
+                    self._note_robot_touches()
                 self._after_physics_substep()
                 if CFG.pybullet_wrist_wrench:
                     wrenches.append(self._read_wrist_wrench())
@@ -2746,6 +2781,8 @@ class PyBulletEnv(BaseEnv):
             # The hand joint's reading over the last action rides along,
             # so a restored state reads back what it carried.
             sim_state_dict["wrist_wrench"] = self._wrist_wrench
+        if self._action_touches is not None:
+            sim_state_dict["robot_touches"] = self._robot_touch_records()
         pyb_state = PyBulletState(state.data,
                                   simulator_state=sim_state_dict,
                                   latent=copy.deepcopy(self._model_state)

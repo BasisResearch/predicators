@@ -7,9 +7,10 @@ import pytest
 
 from predicators import utils
 from predicators.envs.pybullet_domino.env import DominoEvaluator, \
-    PyBulletDominoComposedEnv
+    PyBulletDominoComposedEnv, clean_push_in_states
 from predicators.envs.pybullet_domino.task_generators import goal_text
 from predicators.structs import EnvironmentTask, Object, State, Type
+from predicators.utils import PyBulletState
 
 _DOMINO = Type("domino", ["x"])
 _GREEN = Object("domino_0", _DOMINO)
@@ -63,6 +64,33 @@ def test_states_from_another_episode_prove_nothing() -> None:
     assert not _clean({(5, _LEFT_FINGER, _GREEN_ID)}, num_states=8)
 
 
+def _touched(*touches: Tuple[str, bool]) -> State:
+    """A scene model's state after an action with these robot contacts."""
+    data = {o: np.zeros(1, dtype=np.float32) for o in (_GREEN, _BLUE)}
+    return PyBulletState(data, simulator_state={"robot_touches": touches})
+
+
+def test_a_model_rollout_is_held_to_the_same_rule() -> None:
+    """The contacts that a rollout's states carry follow the real rule."""
+    free, tip = _touched(), _touched(("domino_0", True))
+    carried = _touched(("domino_2", True), ("domino_2", False))
+    # Placing a blue before the push is fine; so is what is no domino.
+    other = _touched(("tray", False))
+    assert clean_push_in_states([free, carried, tip, other], 1, [_GREEN])
+    for bad in (_touched(("domino_0", False)), _touched(
+        ("domino_2", True)), _touched(("domino_0", True),
+                                      ("domino_0", False))):
+        assert not clean_push_in_states([free, tip, bad], 0, [_GREEN])
+
+
+def test_a_state_without_contacts_proves_nothing() -> None:
+    """A state that does not say what was touched leaves the replay."""
+    plain = State(dict(_touched().data))
+    tip = _touched(("domino_0", True))
+    assert not clean_push_in_states([plain, tip, plain], 0, [_GREEN])
+    assert not clean_push_in_states([tip], 0, [_GREEN])
+
+
 def test_the_goal_text_states_the_rule_in_force() -> None:
     """The task text follows the flag."""
     utils.reset_config({"domino_contact_verdict": False})
@@ -83,6 +111,12 @@ def test_the_goal_text_states_the_rule_in_force() -> None:
     plain = goal_text.configured(goal_text.MIN_BLOCK_GOAL_NL)
     assert plain + goal_text.REHEARSAL_REPLAY_NL == text
     assert "rehears" not in plain
+    # Rehearsals under the same rule have nothing to add to it.
+    utils.reset_config({
+        "domino_contact_verdict": True,
+        "rehearsal_contact_verdict": True
+    })
+    assert goal_text.configured(goal_text.MIN_BLOCK_GOAL_NL) == plain
     utils.reset_config({"domino_contact_verdict": False})
 
 
