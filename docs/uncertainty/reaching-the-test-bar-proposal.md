@@ -1,7 +1,43 @@
 # Proposal: reaching the test bar when the belief is still wide
 
-Status: proposal of 2026-12-22, nothing implemented.
-It needs a decision before any code.
+Status: decided on 2026-12-22 and implemented behind flags that are off by default.
+The section "Decision" says what was built; the sections after it are the proposal as it was written.
+
+## Decision: hold a won training level until a whole plan passes
+
+An agent may win a training level with several short plans, as before.
+The level then stays open until the agent has one plan that its own model carries from the level's start to the goal.
+
+- **What must pass.** One rehearsal of a full plan from the start of the training level, with a win share of at least 0.9 and no lost draw.
+  It may be another plan than the one that won.
+- **What the agent may do while it is held.** It may reset the level, run experiments and refit, within the level's own step budget.
+  An early release does not exist: neither half of the budget nor time ends the hold.
+- **If it tries to stop.** The harness says what is missing and continues the agent, within the existing limits on rounds.
+- **If the budget runs out.** The run ends with the reason "held after training win, no passing rehearsal".
+  The training win keeps the step count at which it was reached.
+- **After a stop and a resume.** The hold is still there.
+  Passing rehearsals are kept in memory only, so the agent must rehearse once more after a restart.
+- **Which arms.** Only arms that can rehearse are held.
+  If the model does not load or fit, the refusal says so and says what to repair.
+- **What is logged.** The steps, resets and wall-clock time spent in the hold.
+
+The flag is `continual_training_whole_plan_check`.
+
+A second flag, `continual_training_experiment_hint`, is a form of option 3 below.
+After a rehearsal from the level's start, the harness looks for declared parameters that the recordings have hardly narrowed.
+It rolls the plan at the low end and at the high end of each such parameter, one parameter at a time, for at most eight parameters.
+It names the ones that change the outcome and advises the agent to measure them.
+When the check failed, it proposes to run the plan or its first lines for real, fit again and rehearse again.
+When the check passed, it only says that the test level may be less forgiving, and the agent may go on.
+It cannot see a mechanism that the model lacks.
+It says nothing about the test level.
+
+The hold does not close every gap.
+A plan can still pass after tuning alone, with no new data, as Domino seed 2 shows.
+No run has used the hold yet, so its effect on the test levels is not measured.
+
+The earlier version of option 2, which blocked the win itself, was dropped.
+It is kept on the local branch `empiric-es1-dropped-win-gates`.
 
 ## The problem
 
