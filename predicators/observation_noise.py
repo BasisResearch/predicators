@@ -59,6 +59,10 @@ class ObservationNoise:
     @classmethod
     def from_cfg(cls) -> "ObservationNoise":
         """The channel the current flags describe."""
+        if CFG.continual_rgbd_observation:
+            # No object feature is observed; the depth images have the
+            # noise (predicators/rgbd/channel.py).
+            return cls(0.0, 0.0, 0.0, bool(CFG.continual_obs_noise_declared))
         return cls(position=float(CFG.continual_obs_noise_position),
                    orientation=float(CFG.continual_obs_noise_orientation),
                    scalar=float(CFG.continual_obs_noise_scalar),

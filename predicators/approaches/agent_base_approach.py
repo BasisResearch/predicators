@@ -24,6 +24,7 @@ from predicators.agent_sdk.tools import ALL_TOOL_NAMES, ToolContext, \
 from predicators.approaches import ApproachFailure
 from predicators.approaches.base_approach import BaseApproach
 from predicators.option_model import _OptionModelBase, create_option_model
+from predicators.rgbd.channel import masked_types
 from predicators.settings import CFG
 from predicators.structs import Action, Dataset, LowLevelTrajectory, \
     ParameterizedOption, Predicate, State, Task, Type
@@ -382,7 +383,8 @@ class AgentBaseApproach(BaseApproach):
         options added). Subclasses should call super() and then set
         additional fields (e.g. skill_factory_context).
         """
-        self._tool_context.types = self._types
+        self._tool_context.types = (masked_types(
+            self._types) if CFG.continual_rgbd_observation else self._types)
         # The agent's predicate vocabulary, not the raw env set: tools
         # abstract states, list predicates, and parse plan annotations
         # from this, so stripped predicates (agent_sim_learning

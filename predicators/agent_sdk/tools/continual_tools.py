@@ -42,7 +42,7 @@ from predicators.run.episode import EpisodeOver, EpisodeState
 from predicators.run.interaction import ExecutePlan, ExecuteSkill, \
     ExecutionObserver, ExecutionProgress, ExecutionRequest, GiveUp, \
     PrimitiveAction, RequestReset, SkillExecution, raw_control_disallowed
-from predicators.run.recording import states_close
+from predicators.run.recording import RGBD_DIRNAME, states_close
 from predicators.settings import CFG
 from predicators.structs import GroundAtom, Predicate, State, Task, _Option, \
     excluded_object_type_names, step_option_labels
@@ -318,6 +318,8 @@ def format_observation(obs: "ProtocolObservation",
             lines.append("[belief] each object smoothed over the frames it "
                          f"rested through{kept} (value+-spread):")
             lines.extend(belief_object_lines(obs.frame, obs.belief))
+    if obs.rgbd_frame:
+        lines.append(f"[rgbd] ./{RGBD_DIRNAME}/{obs.rgbd_frame}")
     if render_path:
         lines.append(f"[render] {render_path}")
     if with_budget:
@@ -1738,6 +1740,17 @@ def build_continual_tools(
 
         return ExecutionObserver(before_skill=started, after_skill=finished)
 
+    def _image_lines(tag: str) -> List[str]:
+        """The lines that name the current step's images."""
+        lines = []
+        frame = session.observe().rgbd_frame
+        if frame:
+            lines.append(f"[rgbd] ./{RGBD_DIRNAME}/{frame}")
+        render = save_render(tag)
+        if render:
+            lines.append(f"[render] {render}")
+        return lines
+
     def _observe_text(with_state: bool, tag: str) -> str:
         obs = session.observe()
         ctx.current_observation = obs.frame
@@ -2011,9 +2024,8 @@ def build_continual_tools(
             text = "\n".join(lines[:1] + left_out) + _condition_note(
                 scored, progress) + _prediction_note(scored, progress)
             _advance_cursor(scored, len(parsed), progress)
-            render = save_render(f"invoke_{state.charged_calls:04d}")
-            if render:
-                text += f"\n[render] {render}"
+            text = "\n".join(
+                [text, *_image_lines(f"invoke_{state.charged_calls:04d}")])
             return _text_result(text + _footer())
         except Exception as e:  # pylint: disable=broad-except
             return _protocol_error(e)
@@ -2120,9 +2132,7 @@ def build_continual_tools(
             _advance_cursor(scored, len(parsed), progress)
             if checked:
                 lines.append(checked.lstrip("\n"))
-            render = save_render(f"plan_{state.charged_calls:04d}")
-            if render:
-                lines.append(f"[render] {render}")
+            lines.extend(_image_lines(f"plan_{state.charged_calls:04d}"))
             return _text_result("\n".join(lines) + _footer())
         except Exception as e:  # pylint: disable=broad-except
             if lines:

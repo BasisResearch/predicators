@@ -1,0 +1,296 @@
+"""The RGB-D observation channel of the continual protocol.
+
+With ``CFG.continual_rgbd_observation`` the agent reads no object
+features. Its state names each object that has a body and gives one
+feature, ``mask_id``: the number that object's pixels carry in the mask
+images. Everything else about an object is in the images. The robot's own
+state stays, as it reads its own joints. The masks are the simulator's.
+
+The skills still run on the true state, and the evaluator still judges
+it. Neither goes through this module.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from typing import Any, Dict, Iterable, List, Sequence, Set, Tuple
+
+import numpy as np
+import pybullet as p
+
+from predicators.observation_noise import EXACT_TYPES
+from predicators.run.recording import sanitize_state
+from predicators.settings import CFG
+from predicators.structs import Object, ParameterizedOption, State, Type
+from predicators.utils import PyBulletState
+
+MASK_FEATURE = "mask_id"
+# Mask values with a fixed meaning; objects follow from _FIRST_OBJECT_ID.
+NO_OBJECT = 0
+ROBOT_ID = 1
+_FIRST_OBJECT_ID = 2
+_NEAR, _FAR = 0.05, 6.0
+# The robot's own readings: the only entries of a simulator state that an
+# observation keeps. Welds and body speeds are facts about the objects.
+_ROBOT_READINGS = ("joint_positions", "base_pose", "wrist_wrench")
+# getCameraImage packs the body id in the low bits of a mask pixel.
+_BODY_BITS = (1 << 24) - 1
+# The wrist camera in the frame of the gripper link, whose x axis runs along
+# the fingers and whose y axis is the way they open. It sits beside the
+# wrist, on the side away from the forearm, and looks at a point between and
+# just past the fingertips.
+_WRIST_EYE = (-0.08, 0.0, -0.09)
+_WRIST_TARGET = (0.12, 0.0, 0.0)
+_WRIST_UP = (0.0, 0.0, -1.0)
+WRIST_CAMERA = "wrist"
+# Camera axes: OpenGL looks along -z with y up, the files along +z with y
+# down.
+_FLIP = np.diag([1.0, -1.0, -1.0, 1.0])
+
+
+@dataclass(frozen=True)
+class Camera:
+    """A calibrated camera where it stands now."""
+    name: str
+    view_matrix: Tuple[float, ...]
+    fov: float
+    width: int
+    height: int
+
+    @property
+    def intrinsics(self) -> np.ndarray:
+        """The 3 x 3 pinhole matrix, in pixels."""
+        focal = 0.5 * self.height / np.tan(np.radians(self.fov) / 2)
+        return np.array([[focal, 0.0, self.width / 2],
+                         [0.0, focal, self.height / 2], [0.0, 0.0, 1.0]])
+
+    @property
+    def camera_to_world(self) -> np.ndarray:
+        """The camera's 4 x 4 pose: x right, y down, z forward."""
+        # The engine lists the matrix column by column.
+        view = np.array(self.view_matrix).reshape(4, 4).T
+        return np.linalg.inv(view) @ _FLIP
+
+
+def masked_type(typ: Type) -> Type:
+    """``typ`` as the agent sees it: the robot's own type, or the mask id."""
+    if typ.name in EXACT_TYPES:
+        return typ
+    return Type(typ.name, [MASK_FEATURE])
+
+
+def masked_types(types: Iterable[Type]) -> Set[Type]:
+    """The types the agent reads about."""
+    return {masked_type(typ) for typ in types}
+
+
+def _bodies(obj: Object) -> List[int]:
+    """The engine bodies that make up an object."""
+    # A fan object stands for a whole row of fans.
+    row = obj.sim_data.get("fan_ids")
+    if row:
+        return [int(body) for body in row]
+    body = obj.sim_data.get("id")
+    return [] if body is None else [int(body)]
+
+
+class RGBDChannel:
+    """Renders a world's cameras and masks a state's object features."""
+
+    def __init__(self, env: Any) -> None:
+        # pylint: disable=protected-access
+        self._env = env
+        count = int(CFG.continual_rgbd_num_cameras)
+        assert count > 0
+        self._fixed_cameras = [
+            Camera(name=f"camera{i}",
+                   view_matrix=tuple(
+                       p.computeViewMatrixFromYawPitchRoll(
+                           env._camera_target,
+                           float(CFG.continual_rgbd_camera_distance),
+                           180.0 + i * 360.0 / count,
+                           float(CFG.continual_rgbd_camera_pitch), 0.0, 2)),
+                   fov=float(CFG.continual_rgbd_camera_fov),
+                   width=int(CFG.continual_rgbd_width),
+                   height=int(CFG.continual_rgbd_height)) for i in range(count)
+        ]
+
+    def cameras(self) -> List[Camera]:
+        """The cameras where they stand now, in the order of a frame file."""
+        if not CFG.continual_rgbd_wrist_camera:
+            return list(self._fixed_cameras)
+        return self._fixed_cameras + [self._wrist_camera()]
+
+    def _wrist_camera(self) -> Camera:
+        """The camera that moves with the hand."""
+        # pylint: disable-next=protected-access
+        robot, client = self._env._pybullet_robot, self._env._physics_client_id
+        link = p.getLinkState(robot.robot_id,
+                              robot.end_effector_id,
+                              computeForwardKinematics=True,
+                              physicsClientId=client)
+        turn = np.array(p.getMatrixFromQuaternion(link[5])).reshape(3, 3)
+        eye, target = (turn @ np.array(point) + link[4]
+                       for point in (_WRIST_EYE, _WRIST_TARGET))
+        view = p.computeViewMatrix(eye.tolist(), target.tolist(),
+                                   (turn @ np.array(_WRIST_UP)).tolist())
+        return Camera(name=WRIST_CAMERA,
+                      view_matrix=tuple(view),
+                      fov=float(CFG.continual_rgbd_wrist_camera_fov),
+                      width=int(CFG.continual_rgbd_width),
+                      height=int(CFG.continual_rgbd_height))
+
+    def _env_objects(self) -> Dict[str, Object]:
+        """The world's objects by name; a state's copies carry no body id."""
+        # pylint: disable-next=protected-access
+        return self._env._body_objects
+
+    def mask_ids(self, state: State) -> Dict[str, int]:
+        """The mask id of each object of ``state`` that has a body.
+
+        Ids follow the names' order, so a level's ids never change.
+        """
+        known = self._env_objects()
+        names = sorted(obj.name for obj in state
+                       if obj.type.name not in EXACT_TYPES
+                       and obj.name in known and _bodies(known[obj.name]))
+        return {name: _FIRST_OBJECT_ID + i for i, name in enumerate(names)}
+
+    def view(self, state: State) -> State:
+        """``state`` as the agent observes it: the robot, and mask ids."""
+        clean = sanitize_state(state)
+        ids = self.mask_ids(state)
+        data = {}
+        for obj, values in clean.data.items():
+            if obj.type.name in EXACT_TYPES:
+                data[obj] = values
+            elif obj.name in ids:
+                data[Object(obj.name, masked_type(obj.type))] = np.array(
+                    [ids[obj.name]], dtype=np.float32)
+        sim_state: Any = clean.simulator_state
+        if sim_state is None:
+            return State(data)
+        if not isinstance(sim_state, dict):
+            # A bare list of the robot's joint positions.
+            return PyBulletState(data, simulator_state=sim_state)
+        return PyBulletState(data,
+                             simulator_state={
+                                 key: sim_state[key]
+                                 for key in _ROBOT_READINGS if key in sim_state
+                             })
+
+    def capture(self, state: State,
+                rng: np.random.Generator) -> Dict[str, Any]:
+        """The arrays of a frame file: the world as it stands now, which is the
+        true ``state``, through every camera."""
+        # pylint: disable=protected-access
+        client = self._env._physics_client_id
+        labels = {self._env._pybullet_robot.robot_id: ROBOT_ID}
+        known = self._env_objects()
+        for name, mask_id in self.mask_ids(state).items():
+            for body in _bodies(known[name]):
+                labels[body] = mask_id
+        cameras = self.cameras()
+        shots = [self._shoot(cam, client, labels, rng) for cam in cameras]
+        return {
+            "cameras": np.array([cam.name for cam in cameras]),
+            "rgb": np.stack([shot[0] for shot in shots]),
+            "depth_mm": np.stack([shot[1] for shot in shots]),
+            "mask": np.stack([shot[2] for shot in shots]),
+            "intrinsics": np.stack([cam.intrinsics for cam in cameras]),
+            "camera_to_world":
+            np.stack([cam.camera_to_world for cam in cameras]),
+        }
+
+    @staticmethod
+    def _shoot(cam: Camera, client: int, labels: Dict[int, int],
+               rng: np.random.Generator) -> Tuple[np.ndarray, ...]:
+        """One camera's colour, depth in whole millimetres, and mask."""
+        shape = (cam.height, cam.width)
+        projection = p.computeProjectionMatrixFOV(cam.fov,
+                                                  cam.width / cam.height,
+                                                  _NEAR, _FAR)
+        _, _, rgb, buffer, seg = p.getCameraImage(cam.width,
+                                                  cam.height,
+                                                  cam.view_matrix,
+                                                  projection,
+                                                  renderer=p.ER_TINY_RENDERER,
+                                                  physicsClientId=client)
+        colour = np.asarray(rgb, dtype=np.uint8).reshape(*shape, 4)[..., :3]
+        raw = np.asarray(buffer, dtype=np.float64).reshape(shape)
+        depth = _FAR * _NEAR / (_FAR - (_FAR - _NEAR) * raw)
+        lost = raw >= 1.0 - 1e-9
+        depth, edge_lost = _sensor(depth, rng)
+        depth[lost | edge_lost] = 0.0
+        pixels = np.asarray(seg, dtype=np.int64).reshape(shape)
+        body = np.where(pixels >= 0, pixels & _BODY_BITS, -1)
+        mask = np.full(shape, NO_OBJECT, dtype=np.uint8)
+        for body_id, mask_id in labels.items():
+            mask[body == body_id] = mask_id
+        millimetres = np.clip(np.rint(depth * 1000.0), 0, 65535)
+        return colour.copy(), millimetres.astype(np.uint16), mask
+
+
+def _sensor(depth: np.ndarray,
+            rng: np.random.Generator) -> Tuple[np.ndarray, np.ndarray]:
+    """``depth`` as a stereo camera reads it, and the pixels it loses: noise
+    that grows with the square of the distance, and lost readings where the
+    depth jumps."""
+    sigma = float(CFG.continual_rgbd_depth_noise)
+    dropout = float(CFG.continual_rgbd_edge_dropout)
+    lost = np.zeros(depth.shape, dtype=bool)
+    if dropout > 0.0:
+        edges = np.zeros(depth.shape, dtype=bool)
+        jump = float(CFG.continual_rgbd_edge_jump)
+        down = np.abs(np.diff(depth, axis=0)) > jump
+        right = np.abs(np.diff(depth, axis=1)) > jump
+        edges[:-1] |= down
+        edges[1:] |= down
+        edges[:, :-1] |= right
+        edges[:, 1:] |= right
+        lost = edges & (rng.random(depth.shape) < dropout)
+    noisy = depth.copy()
+    if sigma > 0.0:
+        noisy += rng.normal(size=depth.shape) * sigma * depth**2
+    return noisy, lost
+
+
+def check_supported(arm: str, skills: Sequence[ParameterizedOption]) -> None:
+    """Raise when the run cannot use this channel.
+
+    Every other arm needs object features: to fit a model, to restore a
+    scene, or because it reads the scene assets.
+    """
+    if arm != "agent_continual_direct":
+        raise ValueError("continual_rgbd_observation supports the "
+                         f"agent_continual_direct arm only, not {arm}")
+    if CFG.continual_provide_scene_package or \
+            CFG.continual_provide_level_scenes:
+        raise ValueError("continual_rgbd_observation gives no object assets: "
+                         "turn off continual_provide_scene_package and "
+                         "continual_provide_level_scenes")
+    named = sorted(skill.name for skill in skills
+                   if any(typ.name not in EXACT_TYPES for typ in skill.types))
+    if named:
+        raise ValueError("continual_rgbd_observation needs skills that take "
+                         f"no object, but these do: {', '.join(named)}")
+
+
+def frame_name(level: int, episode: int, step: int) -> str:
+    """The file name of one step's frame; levels count from 1, as the agent
+    reads them."""
+    return f"L{level + 1:02d}_e{episode:03d}_s{step:05d}.npz"
+
+
+def save_frame(path: str, arrays: Dict[str, Any]) -> None:
+    """Write a frame file whole or not at all."""
+    part = path + ".part"
+    with open(part, "wb") as f:
+        np.savez_compressed(f, **arrays)
+    os.replace(part, path)
+
+
+def colour_strip(path: str) -> np.ndarray:
+    """The colour images of a frame file, side by side."""
+    with np.load(path) as data:
+        return np.concatenate(list(data["rgb"]), axis=1)

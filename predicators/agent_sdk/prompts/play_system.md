@@ -53,6 +53,36 @@ Object features and renders describe the observed scene.
 `[atoms]` contains supplied environment predicates in your vocabulary, which may be empty.
 The goal description remains authoritative when goal atoms are unavailable.
 
+<!-- section: rgbd_cameras_fixed -->
+You observe the scene through fixed, calibrated cameras.
+
+<!-- section: rgbd_cameras_wrist -->
+You observe the scene through calibrated cameras: fixed ones around it, and `wrist`, which moves with the hand.
+Each frame holds the pose of every camera at that step, so points from all of them share one world frame.
+
+<!-- section: observations_rgbd -->
+## Reading observations
+
+__CAMERAS__
+The state lists the robot's own readings and, for each object, one feature: `mask_id`.
+That number marks the object's pixels in the mask images of every camera and every frame of a level.
+Work out an object's shape, size, pose and appearance from the images.
+
+- `[rgbd]` names the current step's frame: `./rgbd/L<level>_e<episode>_s<step>.npz`.
+  A frame is stored every __STRIDE__ steps and when a skill ends; `<step>` indexes the episode's `states` in `./data/trajectories.pkl`.
+- A frame holds, for each camera, `rgb`, `depth_mm`, `mask`, `intrinsics` and `camera_to_world`.
+  Depth is in millimetres along the camera's axis, and 0 means no reading.
+  In a mask, 0 is anything that the state does not list and 1 is the robot.
+- `./reference/rgbd_tools.py` loads frames, turns masked pixels into world points, and fits a box to points.
+  World points use the same frame and metres as the skills' parameters.
+- Depth noise has a sigma of about __DEPTH_NOISE__ mm at one metre and grows with the square of the distance.
+  Pixels at the edges of objects often have no reading.
+- A camera sees only the surfaces that face it, and the arm can hide objects.
+- `[render]` is the colour images of the cameras, side by side.
+
+`[atoms]` contains supplied environment predicates in your vocabulary, which may be empty.
+The goal description remains authoritative when goal atoms are unavailable.
+
 <!-- section: observation_noise -->
 ## Observation noise
 
