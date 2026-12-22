@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Any, Dict, FrozenSet, List, Optional, Set, \
     Tuple
 
 from predicators.agent_sdk import journal as journal_mod
+from predicators.agent_sdk import training_check
 from predicators.agent_sdk.fit_status import format_fit_status
 from predicators.agent_sdk.predictive_check import MAX_INFLATION
 from predicators.agent_sdk.sandbox_prompts import build_claude_md
@@ -51,6 +52,7 @@ from predicators.agent_sdk.tools.exploration import ProbeSurface
 from predicators.agent_sdk.tools.sandbox_guard import \
     _screen_text_for_sandbox_escape
 from predicators.agent_sdk.tools.synthesis import create_synthesis_tools
+from predicators.agent_sdk.training_check import ParamRange
 from predicators.approaches.agent_base_approach import AgentBaseApproach
 from predicators.approaches.agent_sim_learning_approach import \
     count_residual_hits, residual_hint_from_hits, \
@@ -61,6 +63,7 @@ from predicators.approaches.continual_play_mixin import ContinualPlayMixin
 from predicators.approaches.scene_package_mixin import ScenePackageMixin
 from predicators.code_sim_learning.config import DEFAULT_NOISE_SIGMA, \
     SysIdConfig
+from predicators.code_sim_learning.fit_space import ParamSpec
 from predicators.code_sim_learning.parameter_belief import ParameterBelief
 from predicators.code_sim_learning.rollout_env import dispose_env
 from predicators.code_sim_learning.scene_manifest import files_only_legend
@@ -384,6 +387,7 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
             session, paths.simulator_file,
             trajectories) if (CFG.continual_training_ready_gate
                               and ctx.rehearsal_gate is not None) else None)
+        self._install_whole_plan_check(session)
         # The predictive check scores a request's outcome on the features
         # the current model scores, against draws whose program and
         # temperature each rehearsal records.
@@ -546,6 +550,7 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
         ctx.skill_gate = None
         ctx.rehearsal_gate = None
         ctx.training_rehearsal_gate = None
+        self._remove_whole_plan_check()
         ctx.scored_features_provider = None
         ctx.feature_width_provider = None
         ctx.recorded_ranges_provider = None
@@ -602,7 +607,8 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
                 obs = session.observe()
             except EpisodeOver:
                 return False
-            return obs.level.split == "train" and obs.ledger.level_resets >= 1
+            return (obs.level.split == "train" and obs.ledger.level_resets >= 1
+                    and not obs.held)
 
         return applies
 
@@ -645,12 +651,81 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
                 return False
             ledger = obs.ledger
             spent = float(CFG.continual_training_ready_step_share)
-            if obs.level.split != "train" or \
+            if obs.level.split != "train" or obs.held or \
                     ledger.run_steps >= spent * ledger.step_cap:
                 return False
             return self._model_readiness(simulator_file, trajectories) is None
 
         return applies
+
+    # -- The check of a won training level ------------------------------------
+
+    def holds_won_training_levels(self) -> bool:
+        """Whether a won training level waits for a whole plan that wins in
+        rehearsal from its start (``continual_training_whole_plan_check``).
+
+        The check needs joint draws.
+        """
+        return bool(CFG.continual_training_whole_plan_check
+                    and int(CFG.belief_joint_draws) > 0
+                    and CFG.continual_uncertainty_decisions)
+
+    def _install_whole_plan_check(self, session: ProtocolSession) -> None:
+        """Give the round's probe what the check needs on a training level."""
+        ctx = self._tool_context
+        level = session.level_index
+        if not self.holds_won_training_levels() or \
+                session.levels[level].split != "train":
+            return
+        ctx.start_draws_provider = session.start_draws
+        ctx.knowledge_provider = lambda: self._knowledge(level)
+        ctx.level_held = lambda: session.level_card().held
+        simulator_file = self._resolve_synthesis_paths().simulator_file
+        ctx.model_problem_provider = lambda: self._model_readiness(
+            simulator_file, self._get_all_trajectories(), "Won training level:"
+        )
+        if CFG.continual_training_experiment_hint:
+            ctx.param_ranges_provider = self._param_ranges
+
+    def _remove_whole_plan_check(self) -> None:
+        ctx = self._tool_context
+        ctx.start_draws_provider = None
+        ctx.knowledge_provider = None
+        ctx.level_held = None
+        ctx.model_problem_provider = None
+        ctx.param_ranges_provider = None
+
+    def _knowledge(self,
+                   level: int) -> Tuple[int, Optional[str], Optional[int]]:
+        """What the model rests on now: the level, the digest of its file, and
+        the recorded steps its last fit read."""
+        state = self._probe_fit_state()
+        digest = self._current_simulator_digest()
+        fitted = (state.get("recorded_steps")
+                  if state.get("digest") == digest else None)
+        return level, digest, fitted
+
+    def _whole_plan_passed(self, session: ProtocolSession) -> bool:
+        ctx = self._tool_context
+        # The round that ended took its providers with it.
+        self._install_whole_plan_check(session)
+        try:
+            return training_check.missing(ctx) is None
+        finally:
+            self._remove_whole_plan_check()
+
+    def _param_ranges(self) -> Dict[str, ParamRange]:
+        """The declared range of each parameter a rollout's world applies."""
+        return {
+            spec.name: ParamRange(float(spec.lo), float(spec.hi),
+                                  spec.scale == "log")
+            for spec in self._world_param_specs()
+            if spec.lo is not None and spec.hi is not None
+        }
+
+    def _world_param_specs(self) -> List[ParamSpec]:
+        """The parameters a rollout's world applies."""
+        return list(self._physical_param_specs)
 
     def _scored_features(self) -> Optional[Dict[str, List[str]]]:
         """The features the loaded model's fit scores (its RESIDUAL_FEATURES),

@@ -1,0 +1,206 @@
+"""The check of a won training level before the next one opens
+(``continual_training_whole_plan_check``).
+
+An agent may reach a training goal with several short requests and
+Waits, each chosen after the last one landed. That shows that the goal
+can be reached, not that its model can plan the way there, and a test
+level needs such a plan from its start. So a won level is held until one
+whole plan wins on the joint draws from the level's start state, on the
+model as it is.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, \
+    Tuple
+
+import numpy as np
+
+from predicators.agent_sdk.tools.context import StartRehearsal, ToolContext
+from predicators.settings import CFG
+from predicators.structs import State
+
+# The parameters a sensitivity check varies, widest first: two rollouts
+# each, so a check costs at most one rehearsal of 16 draws.
+_MAX_VARIED = 8
+# A parameter counts as wide while the central 80% of its draws covers at
+# least this share of what a uniform draw over its range would.
+_WIDE_SHARE = 0.5
+# A parameter matters to a plan when moving it moves a scored feature by at
+# least this many of the fit's error widths.
+_MATTERS_WIDTHS = 3.0
+
+
+class ParamRange(NamedTuple):
+    """A parameter's declared range, and whether it is on a log scale."""
+    low: float
+    high: float
+    log: bool = False
+
+    def scaled(self, value: float) -> float:
+        """``value`` in the coordinates the fit works in."""
+        return float(np.log(value)) if self.log else float(value)
+
+
+class WideParam(NamedTuple):
+    """A parameter the recordings have hardly narrowed: the 10% and 90% points
+    of its draws, and their distance as a share of a uniform draw's."""
+    name: str
+    low: float
+    high: float
+    share: float
+
+
+class Effect(NamedTuple):
+    """What moving a parameter from its low to its high point does to a plan's
+    outcome."""
+    param: WideParam
+    size: float
+    what: str
+
+
+def wide_params(draws: Sequence[Optional[Dict[str, float]]],
+                ranges: Dict[str, ParamRange]) -> List[WideParam]:
+    """The parameters of ``draws`` that are still wide, widest first."""
+    found = []
+    for name, limits in ranges.items():
+        values = [d[name] for d in draws if d and name in d]
+        if len(values) < 2 or limits.high <= limits.low or (limits.log and
+                                                            limits.low <= 0.0):
+            continue
+        low, high = np.quantile([limits.scaled(v) for v in values], [0.1, 0.9])
+        full = 0.8 * (limits.scaled(limits.high) - limits.scaled(limits.low))
+        share = float((high - low) / full)
+        if share < _WIDE_SHARE:
+            continue
+        ends = [low, high]
+        if limits.log:
+            ends = [float(np.exp(end)) for end in ends]
+        found.append(WideParam(name, float(ends[0]), float(ends[1]), share))
+    return sorted(found, key=lambda p: (-p.share, p.name))
+
+
+def _outcome_change(low: Dict[str, Any], high: Dict[str, Any],
+                    widths: Dict[Tuple[str, str], float]) -> Tuple[float, str]:
+    """How far apart two rollouts end, in error widths, and where."""
+    best, what = 0.0, ""
+    if bool(low["success"]) != bool(high["success"]):
+        best, what = float("inf"), "whether it wins"
+    a, b = low.get("final"), high.get("final")
+    if a is None or b is None or best:
+        return best, what
+    assert isinstance(a, State) and isinstance(b, State)
+    others = {obj.name: obj for obj in b}
+    for obj in a:
+        for feature in obj.type.feature_names:
+            width = widths.get((obj.type.name, feature), 0.0)
+            if width <= 0.0 or obj.name not in others:
+                continue
+            gap = abs(
+                float(a.get(obj, feature)) -
+                float(b.get(others[obj.name], feature)))
+            if gap / width > best:
+                best, what = gap / width, f"{obj.name}.{feature} by {gap:.3g}"
+    return best, what
+
+
+def effects(params: Sequence[WideParam],
+            run: Callable[[List[Dict[str, float]]], List[Dict[str, Any]]],
+            widths: Dict[Tuple[str, str], float]) -> List[Effect]:
+    """The parameters of ``params`` that matter to a plan, largest effect
+    first: ``run`` rolls the plan out once per point, and two points differ in
+    one parameter alone."""
+    points = [{p.name: value} for p in params for value in (p.low, p.high)]
+    records = run(points) if points else []
+    found = []
+    for i, param in enumerate(params):
+        pair = records[2 * i:2 * i + 2]
+        if len(pair) < 2:
+            break
+        size, what = _outcome_change(pair[0], pair[1], widths)
+        if size >= _MATTERS_WIDTHS:
+            found.append(Effect(param, size, what))
+    return sorted(found, key=lambda e: -e.size)
+
+
+def passes(done: StartRehearsal) -> bool:
+    """Whether a plan rehearsed from the level's start wins in enough of a full
+    set of draws and loses none."""
+    share = float(CFG.continual_training_win_share)
+    full = max(int(CFG.belief_joint_draws), 1)
+    return len(done.wins) >= full and not done.lost and \
+        sum(done.wins) >= share * len(done.wins) - 1e-9
+
+
+def passing_plan(ctx: ToolContext) -> Optional[StartRehearsal]:
+    """The latest plan that passes from the start of the level in progress on
+    the model as it is now, or None."""
+    now = ctx.knowledge_provider() if ctx.knowledge_provider else None
+    return next((done for done in reversed(ctx.start_rehearsals)
+                 if done.knowledge == now and passes(done)), None)
+
+
+def missing(ctx: ToolContext) -> Optional[str]:
+    """What the won training level in progress still waits for, and how to get
+    there; None once a whole plan has passed on a model that can act."""
+    problem = (ctx.model_problem_provider()
+               if ctx.model_problem_provider is not None else None)
+    if problem is not None:
+        return problem
+    if passing_plan(ctx) is not None:
+        return None
+    now = ctx.knowledge_provider() if ctx.knowledge_provider else None
+    tried = [done for done in ctx.start_rehearsals if done.knowledge == now]
+    if tried:
+        best = max(tried,
+                   key=lambda done:
+                   (not done.lost, sum(done.wins) / max(len(done.wins), 1)))
+        text = (f"The best of {len(tried)} rehearsed from the start on the "
+                f"current model won in {sum(best.wins)} of {len(best.wins)} "
+                f"draws and lost {best.lost}.")
+    elif ctx.start_rehearsals:
+        text = ("Your model or its fit changed after the last rehearsal from "
+                "the start, so rehearse a whole plan again.")
+    else:
+        text = "No whole plan has been rehearsed from the start yet."
+    return (text + " In run_python, print(sim.reset().run(plan)). When no "
+            "plan passes, reset the level, experiment, fit again and "
+            "rehearse again.")
+
+
+def untested_effects(
+        ctx: ToolContext, probe: Any, plan_text: str,
+        draws: Sequence[Optional[Dict[str, float]]]) -> List[Effect]:
+    """The parameters that the recordings have hardly narrowed and that change
+    what ``plan_text`` does from the state ``probe`` is on, largest effect
+    first; none when the model cannot say."""
+    if ctx.param_ranges_provider is None or not plan_text:
+        return []
+    widths = ctx.feature_width_provider
+    try:
+        return effects(
+            wide_params(draws, ctx.param_ranges_provider())[:_MAX_VARIED],
+            lambda points: probe.run_points(plan_text, points, final=True),
+            (widths() if widths is not None else None) or {})
+    except Exception as e:  # pylint: disable=broad-except
+        logging.info("Training check: no sensitivity check: %r", e)
+        return []
+
+
+def experiment_note(found: Sequence[Effect], passed: bool) -> Optional[str]:
+    """What a rehearsal from the level's start says of the parameters ``found``
+    (:func:`untested_effects`): which to measure, and how."""
+    if not found:
+        return None
+    named = "; ".join(f"{effect.param.name} (from {effect.param.low:.3g} to "
+                      f"{effect.param.high:.3g} it changes {effect.what})"
+                      for effect in found)
+    text = ("Your recordings have hardly narrowed parameters that change what "
+            f"this plan does: {named}. ")
+    if passed:
+        return text + ("The plan passes here. The test level may be less "
+                       "forgiving and allows no experiment, so weigh "
+                       "measuring them before you go on. Running this plan "
+                       "for real measures them.")
+    return text + ("Running this plan for real, or its first lines, measures "
+                   "them: reset, run it, fit again, and rehearse again.")

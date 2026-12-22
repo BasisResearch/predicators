@@ -50,7 +50,8 @@ LEVEL_COLUMNS = [
     "failed_skill_invocations", "game_overs", "game_over_reasons",
     "divergences", "wall_clock", "wall_clock_env", "steps_before_first_win",
     "resets_before_first_win", "preemptions", "resumes", "downtime",
-    "harness_resets", "interrupted_invocations", "episodes", "llm_cost_usd",
+    "harness_resets", "interrupted_invocations", "held", "held_steps",
+    "held_resets", "held_wall_clock", "episodes", "llm_cost_usd",
     "sim_rollouts", "fits", "rounds"
 ]
 
@@ -182,6 +183,14 @@ def level_rows(cards: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 lv.get("resumes", 0),
                 "downtime":
                 lv.get("downtime", 0.0),
+                "held":
+                lv.get("held", False),
+                "held_steps":
+                lv.get("held_steps", 0),
+                "held_resets":
+                lv.get("held_resets", 0),
+                "held_wall_clock":
+                lv.get("held_wall_clock", 0.0),
                 "harness_resets":
                 lv.get("harness_resets", 0),
                 "interrupted_invocations":

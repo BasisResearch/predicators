@@ -64,7 +64,6 @@ from predicators.agent_sdk.tools.continual_tools import \
 from predicators.agent_sdk.tools.digests import render_options_digest, \
     render_types_digest
 from predicators.run import paths
-from predicators.run.episode import EpisodeState
 from predicators.settings import CFG
 from predicators.structs import Dataset, LowLevelTrajectory, Predicate
 
@@ -245,7 +244,14 @@ class ContinualPlayMixin:
         idle = 0
         while True:
             obs = session.observe()
-            if obs.state is EpisodeState.WIN:
+            if session.level_card().held:
+                if self._whole_plan_passed(session):
+                    session.release_level()
+                else:
+                    # The agent may work on its model for many rounds here
+                    # without a step, and only a step checks the caps.
+                    session.check_caps()
+            if session.level_card().won and not session.level_card().held:
                 logging.info(
                     "[Continual agent] level %d won; the conversation "
                     "continues on the next level", session.level_index + 1)
@@ -278,6 +284,12 @@ class ContinualPlayMixin:
                 raise _run_ended(
                     "agent_ended", f"stalled: {idle} consecutive rounds "
                     "without an environment step or model work")
+
+    def _whole_plan_passed(self, session: ProtocolSession) -> bool:
+        """Whether the hold on the won level in progress is over; an arm whose
+        levels are held (``holds_won_training_levels``) overrides it."""
+        del session
+        return True
 
     # -- One conversation round ---------------------------------------------
 

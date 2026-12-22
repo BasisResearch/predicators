@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, \
 import numpy as np
 
 from predicators import utils
+from predicators.agent_sdk import training_check
 from predicators.agent_sdk.predictive_check import check_prediction, \
     point_predicts
 from predicators.agent_sdk.primitive_policy import primitive_action, \
@@ -209,6 +210,20 @@ def format_observation(obs: "ProtocolObservation",
     elif obs.state is EpisodeState.GAME_OVER:
         lines.append(f"[episode] GAME_OVER ({obs.reason}); only env_reset "
                      "is valid now.")
+    elif obs.held:
+        share = f"{CFG.continual_training_win_share:.0%}"
+        if obs.state is EpisodeState.WIN:
+            lines.append("[episode] WIN: only env_reset is valid now, and "
+                         "only for more experiments.")
+        else:
+            lines.append("[episode] NOT_FINISHED")
+        waits = training_check.missing(ctx)
+        lines.append("[check] You have won this level and the win is "
+                     "recorded. The next level opens once one whole plan, "
+                     "the lines you ran joined together or another plan, wins "
+                     "in a rehearsal from this level's start on your current "
+                     f"model: in {share} of the draws, losing none. " +
+                     (waits or "One passed: write your notes and stop."))
     elif obs.state is EpisodeState.WIN:
         lines.append("[episode] WIN: the level is won. Write your notes "
                      "and stop.")
@@ -647,6 +662,9 @@ def build_continual_tools(
         try:
             obs = session.observe()
         except EpisodeOver:
+            return None
+        if obs.held:
+            # The level is won: another win ends nothing.
             return None
         ledger = obs.ledger
         spent = float(CFG.continual_training_ready_step_share)
@@ -1803,6 +1821,12 @@ def build_continual_tools(
         ended = _ended()
         if ended is not None:
             return ended
+        if session.level_card().held:
+            return _error_result(
+                "Refused: you have won this training level, and it stays "
+                "open until one whole plan passes. " +
+                (training_check.missing(ctx)
+                 or "One passed: stop, and the next level opens.") + _footer())
         if CFG.continual_refuse_training_give_up and \
                 session.observe().level.split == "train":
             return _error_result(

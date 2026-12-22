@@ -93,6 +93,12 @@ class BaseApproach(abc.ABC):
         del params
         return contextlib.nullcontext()
 
+    def holds_won_training_levels(self) -> bool:
+        """Whether a training level this approach has won stays open until one
+        whole plan wins in rehearsal
+        (``continual_training_whole_plan_check``)."""
+        return False
+
     def model_state_revision(self) -> Optional[Any]:
         """Identity of a model whose memory continual execution must track.
 

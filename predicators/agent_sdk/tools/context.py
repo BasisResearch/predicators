@@ -72,6 +72,17 @@ class LiveRehearsal:
     open_ended: bool = False
 
 
+@dataclass
+class StartRehearsal:
+    """A whole plan rehearsed on the joint draws from the start of the level in
+    progress: what it rested on (``ToolContext.knowledge_provider``), which
+    draws won, and how many ended in GAME_OVER."""
+    knowledge: Any
+    plan_text: str
+    wins: List[bool]
+    lost: int = 0
+
+
 def unrunnable_share(stopped: int, draws: int) -> bool:
     """Whether ``stopped`` draws out of ``draws`` are enough to say the model
     could not run the plan: more than half."""
@@ -167,6 +178,20 @@ class ToolContext:
     # be rehearsed in the same way (the model is ready to rehearse and the
     # run has steps left to learn with), or None when they never must.
     training_rehearsal_gate: Optional[Callable[[], bool]] = None
+    # Installed under ``continual_training_whole_plan_check`` on a training
+    # level: draws of the state the level starts from; the plans rehearsed
+    # from there, newest last; what the model rests on now (the level, the
+    # digest of its simulator.py and how many recorded steps its last fit
+    # read); and whether the level is won and held.
+    start_draws_provider: Optional[Callable[[int], List[State]]] = None
+    start_rehearsals: List[StartRehearsal] = field(default_factory=list)
+    knowledge_provider: Optional[Callable[[], Any]] = None
+    level_held: Optional[Callable[[], bool]] = None
+    # Why the model could not act on a test level now, with the repair.
+    model_problem_provider: Optional[Callable[[], Optional[str]]] = None
+    # Under ``continual_training_experiment_hint``: the declared range of
+    # each parameter a rollout's world applies.
+    param_ranges_provider: Optional[Callable[[], Dict[str, Any]]] = None
     # Installed by the model arm under continual_practise_after_reset:
     # whether the level in progress is a training level with a reset and
     # no win, where skill requests wait as they do on a test level.

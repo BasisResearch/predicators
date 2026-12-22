@@ -26,6 +26,7 @@ annotation failed to hold).
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import functools
 import json
@@ -35,6 +36,7 @@ import time
 from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, List, \
     Optional, Sequence, Set, Tuple, Union
 
+from predicators.agent_sdk import training_check
 from predicators.agent_sdk.config import RefinementConfig
 from predicators.agent_sdk.parallel_rollouts import prefetch_parallel
 from predicators.agent_sdk.plan_function import PlanRun, PlanView, \
@@ -47,8 +49,8 @@ from predicators.agent_sdk.rollout_probe import _RUN_MEMORY_LEAD, \
     _motion_failure_note, _motion_failures, _RolloutCore, _skill_record, \
     moved_before
 from predicators.agent_sdk.tools.context import LiveRehearsal, \
-    absolute_rollout_seed, decorrelated_rollout_seed, kept_draws_needed, \
-    unrunnable_share
+    StartRehearsal, absolute_rollout_seed, decorrelated_rollout_seed, \
+    kept_draws_needed, unrunnable_share
 from predicators.agent_sdk.tools.verdicts import ConditionKey, \
     _EvalStateCollector, condition_table, evaluate_states_with, \
     make_solved_check, score_conditions, step_conditions, task_evaluator
@@ -1466,6 +1468,12 @@ class _ProbeCore(_RolloutCore):
             # rollout): the parameters still vary, the state is the
             # probe's own.
             draws = [(theta, probe_task.init.copy()) for theta, _ in draws]
+            starts = (self._level_start_draws(num_draws)
+                      if points is None else [])
+            if starts:
+                draws = [(theta, starts[k % len(starts)].copy())
+                         for k, (theta, _) in enumerate(draws)]
+                settle = ObservationNoise.from_cfg().enabled
         fresh_scope = self._fresh_scope()
         if fresh_scope is None:
             raise ValueError(
@@ -1743,6 +1751,57 @@ class _ProbeCore(_RolloutCore):
                                 leads=leads,
                                 added=added)
 
+    def _at_level_start(self) -> bool:
+        """Whether the probe sits on the unchanged start of the level in
+        progress and the session keeps the rehearsals run there."""
+        return (self._ctx.start_draws_provider is not None and self._pristine
+                and self._tracking_current_task)
+
+    def _level_start_draws(self, num: int) -> List[State]:
+        """``num`` draws of where the bodies of the level in progress start,
+        with the memory of the probe's own start; none when the probe is not
+        there."""
+        if not self._at_level_start():
+            return []
+        provider = self._ctx.start_draws_provider
+        assert provider is not None
+        starts = [state.copy() for state in provider(num)]
+        for state in starts:
+            state.latent = copy.deepcopy(self._require_state().latent)
+        return starts
+
+    def _keep_start_rehearsal(self, plan_text: str,
+                              result: ProbeJointResult) -> None:
+        """Record a rehearsal from the level's start, staged or observed before
+        the episode's first step, and say what it means for the level."""
+        ctx = self._ctx
+        if ctx.start_draws_provider is None:
+            return
+        if result.from_observation:
+            if ctx.episode_prefix_provider is None or \
+                    len(ctx.episode_prefix_provider()[0]) != 1:
+                return
+        elif not self._at_level_start():
+            return
+        knowledge = ctx.knowledge_provider
+        done = StartRehearsal(knowledge() if knowledge else None, plan_text,
+                              [bool(d["success"]) for d in result.draws],
+                              sum(bool(d.get("lost")) for d in result.draws))
+        ctx.start_rehearsals.append(done)
+        passed = training_check.passes(done)
+        if ctx.level_held is not None and ctx.level_held():
+            result.notes.append(
+                "This whole plan passes the check of the level you have won: "
+                "stop, and the next level opens." if passed else
+                "This whole plan does not pass the check of the level you "
+                "have won, so the level stays open.")
+        note = training_check.experiment_note(
+            training_check.untested_effects(
+                ctx, self, plan_text, [d.get("params") for d in result.draws]),
+            passed)
+        if note is not None:
+            result.notes.append(note)
+
     def _require_solved_evaluator(self, flag: str) -> Any:
         """Precondition gate shared by ``run(solved=True)`` and
         ``refine(require_solved=True)``, so the two evaluator-scored surfaces
@@ -1828,7 +1887,8 @@ class _ProbeCore(_RolloutCore):
     def run_points(self,
                    plan_text: str,
                    points: Sequence[Dict[str, float]],
-                   seed: Optional[int] = None) -> List[Dict[str, Any]]:
+                   seed: Optional[int] = None,
+                   final: bool = False) -> List[Dict[str, Any]]:
         """Run ``plan_text`` from the current state once per point of physical
         parameter values, each on a fresh env at those values with every other
         value at the planning model's.
@@ -1837,7 +1897,8 @@ class _ProbeCore(_RolloutCore):
         them differ in their parameters alone. Returns one record per
         point, a joint draw's (``params``, ``success``, ``solved``,
         ``lost``, ``lost_line``, ``failure``); fewer when the time
-        budget ends the runs early.
+        budget ends the runs early. With ``final``, each also has the
+        state it ended in.
         """
         _check_time_budget(self._ctx)
         probe_task, sketch_steps, all_predicates, _ = \
@@ -1848,6 +1909,7 @@ class _ProbeCore(_RolloutCore):
                                        all_predicates,
                                        len(points),
                                        seed, [],
+                                       return_final=final,
                                        points=points)
         return list(result.draws)
 
@@ -1938,6 +2000,8 @@ class _ProbeCore(_RolloutCore):
                                            seed,
                                            notices,
                                            changes=changes)
+        # Before the rollout below moves the probe on.
+        self._keep_start_rehearsal(plan_text, result)
         # The step-by-step rollout starts from the belief mean when the
         # probe sits on the current observation (run moves it there).
         if mean_text:

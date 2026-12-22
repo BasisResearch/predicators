@@ -223,6 +223,18 @@ class GlobalSettings:
     continual_training_ready_gate = False
     continual_training_win_share = 0.9
     continual_training_ready_step_share = 0.5
+    # Whether a won training level is held until one whole plan, the one that
+    # won joined together or another, wins in a rehearsal from that level's
+    # start state (training_check.py): in continual_training_win_share of the
+    # draws, losing none. While it is held the agent can reset it, experiment
+    # and fit again. The win and its step count stay as recorded; later steps
+    # count against the run's budget. Nothing else ends the hold: a run whose
+    # steps, time or idle rounds run out ends there, with the level won.
+    continual_training_whole_plan_check = False
+    # Whether such a rehearsal also names the parameters that the recordings
+    # have hardly narrowed and that change what the plan does, so that the
+    # agent knows what to measure next.
+    continual_training_experiment_hint = False
     # Whether sim.run rehearses a plan function (agent_sdk/plan_function.py):
     # a Python generator that yields plan lines and reads predicates between
     # them, run once per draw, so a rehearsal can score a plan whose rest

@@ -918,6 +918,8 @@ class AgentSimLearningApproach(AgentBaseApproach):
         state["sse"] = sse
         state["pinned"] = bool(pinned)
         state["coverage"] = coverage
+        state["recorded_steps"] = sum(
+            len(traj.actions) for traj in self._get_all_trajectories())
         state.pop("last_rejection", None)
         state["applied_physical"] = dict(applied_physical or {})
         state["sigma_points"] = list(sigma_points or [])

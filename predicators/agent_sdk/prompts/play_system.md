@@ -353,6 +353,19 @@ Then update the model and rehearse the winning plan again.
 The test level is harder than the training level, so a plan that barely passes here will not pass there.
 After __SPENT__ of the run's steps any plan passes.
 
+<!-- section: training_whole_plan_check -->
+### A won training level waits for a whole plan
+
+You may reach a training level's goal with short requests, one after another, and with experiments between them.
+The test level needs more: a plan that works from its start.
+So after a training win the next level opens only when one whole plan wins in a rehearsal from that training level's start, on your model as it is then: in __WIN__ of the draws, with no draw lost.
+The plan can be the lines you ran, joined together, or another plan, or a plan function.
+Rehearse it with `print(sim.reset().run(plan))`; its draws vary the parameters and where the bodies start.
+When no plan passes, the level stays open and the win stays recorded: reset it, run experiments, fit again and rehearse again.
+Each step still counts against the run's budget.
+No other way leads to the next level: when the run's steps or time run out first, the run ends here.
+So keep enough of both for the test level.
+
 <!-- section: wait_check -->
 On a test level the harness rehearses a `Wait` request of __STEPS__ steps or more on your model when you did not, and checks the real outcome against that rehearsal in the same way.
 The model must also predict a scene that the robot only watches.

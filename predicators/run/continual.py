@@ -65,6 +65,11 @@ class LevelOver(Exception):
     """A charged call was made on a level that is over (won or lost)."""
 
 
+# The scorecard's end note of a run that ended while a won training level still
+# waited for its whole-plan check.
+HELD_NOTE = "held after training win, no passing rehearsal"
+
+
 class LevelAlreadyWon(LevelOver):
     """A charged call was made on a level that is already won."""
 
@@ -171,6 +176,9 @@ class ProtocolObservation:
     # The execution-time belief beside the raw frame
     # (continual_belief_frame); None when off, exact, or the truth.
     belief: Optional[BeliefFrame] = None
+    # Whether the level is won and waits for a whole plan that wins in
+    # rehearsal (continual_training_whole_plan_check).
+    held: bool = False
 
 
 @dataclass(frozen=True)
@@ -528,6 +536,20 @@ class ProtocolSession:
         """The recording index of the level in progress."""
         return self._run.index_entries()
 
+    def start_draws(self, num: int) -> List[State]:
+        """``num`` draws of where the bodies of the level in progress start."""
+        return self._run.start_draws(num)
+
+    def release_level(self) -> None:
+        """End the hold on the won level in progress (see
+        ``continual_training_whole_plan_check``)."""
+        self._run.release_level()
+
+    def check_caps(self) -> None:
+        """End the run when its steps or its time are used up, for a player
+        that works on without an environment step."""
+        self._run.check_caps()
+
     def skill_record(self) -> Dict[str, Tuple[int, int]]:
         """Per skill name, how many of this run's real calls of it, over every
         level so far, succeeded and how many failed; a call an episode's end
@@ -625,7 +647,8 @@ class ContinualRun:
         self._prefix_cache: Dict[Tuple[int, int], Dict[int, State]] = {}
         # A level's pooled initial frame, keyed by the level and the
         # opening frames each of its episodes had (level_initial_frame).
-        self._initial_cache: Dict[Tuple[int, Tuple[int, ...]], State] = {}
+        self._initial_cache: Dict[Tuple[int, Tuple[int, ...]],
+                                  BeliefFrame] = {}
         # The execution-time belief (observation_belief.py) rides on a
         # declared channel only: with exact observations the frame is
         # the belief, and an undeclared channel is the agent's problem.
@@ -770,12 +793,12 @@ class ContinualRun:
                 k = self._card.current_level_index()
                 if k is None:
                     raise RunEnded("all_levels_won")
-                self._check_caps()
+                self.check_caps()
                 self._begin_level(k)
                 lv = self._card.levels[k]
                 try:
                     # A resume can finish the level from its logged steps.
-                    if not (lv.won or lv.lost):
+                    if lv.held or not (lv.won or lv.lost):
                         self._level_player.play_level(self._session)
                 finally:
                     self._end_level(k)
@@ -844,6 +867,12 @@ class ContinualRun:
         (:func:`observation_belief.initial_frame_belief`)."""
         if not (CFG.continual_pooled_level_init and self._belief_on):
             return episodes[0][0].copy()
+        return self._level_initial_belief(level, episodes).frame.copy()
+
+    def _level_initial_belief(
+            self, level: int,
+            episodes: Sequence[Sequence[State]]) -> BeliefFrame:
+        """The pooled belief over level ``level``'s initial state."""
         assert self._noise is not None
         window = max(int(CFG.continual_belief_window), 1)
         key = (level, tuple(min(len(frames), window) for frames in episodes))
@@ -851,9 +880,51 @@ class ContinualRun:
         if cached is None:
             cached = initial_frame_belief(
                 episodes, self._noise, window,
-                float(CFG.continual_belief_motion_hazard)).frame
+                float(CFG.continual_belief_motion_hazard))
             self._initial_cache[key] = cached
-        return cached.copy()
+        return cached
+
+    def start_draws(self, num: int) -> List[State]:
+        """Draws of the initial state of the level in progress, from the pooled
+        belief over its episodes' opening frames.
+
+        None without that belief (see :meth:`level_initial_frame`).
+        Repeated calls return the same draws while no opening frame is
+        added.
+        """
+        if not (CFG.continual_pooled_level_init and self._belief_on):
+            return []
+        _, lv = self._require_level()
+        episodes = [
+            ep["states"] for ep in self.level_episodes() if ep["states"]
+        ]
+        if not episodes:
+            return []
+        belief = self._level_initial_belief(lv.index, episodes)
+        rng = step_rng(CFG.seed, lv.index, 0, 0, (5, ))
+        return [belief_draw(belief, rng) for _ in range(num)]
+
+    def release_level(self) -> None:
+        """End the hold on the won level in progress: the next level opens once
+        its player returns."""
+        _, lv = self._require_level()
+        assert lv.held
+        self._tick_clock()
+        lv.held = False
+        self._close_episode("level_over")
+        self._index({
+            "event": "level_released",
+            "episode": self._episode_index(),
+            "level_steps": lv.steps,
+            "held_steps": lv.held_steps,
+            "held_resets": lv.held_resets,
+            "held_seconds": round(lv.held_wall_clock),
+        })
+        logging.info(
+            "[Continual] won level %d: a whole plan passed its rehearsal "
+            "after %d more steps, %d resets and %.0f s", lv.index + 1,
+            lv.held_steps, lv.held_resets, lv.held_wall_clock)
+        self._flush()
 
     def _raw_step_problem(self, runner: EpisodeRunner,
                           action: Action) -> Optional[str]:
@@ -1205,6 +1276,7 @@ class ContinualRun:
             ledger=self.ledger(),
             skills=self.skills,
             belief=belief,
+            held=lv.held,
         )
 
     def ledger(self) -> Ledger:
@@ -1237,7 +1309,7 @@ class ContinualRun:
         outcome = runner.step(action)
         if self._steps_since_flush >= CFG.continual_flush_every_steps:
             self._flush()
-        self._check_caps()
+        self.check_caps()
         return outcome
 
     def reset(self, note: str = "", by: str = "agent") -> ProtocolObservation:
@@ -1252,6 +1324,9 @@ class ContinualRun:
         if by == "agent":
             lv.steps += 1
             lv.resets += 1
+            if lv.held:
+                lv.held_steps += 1
+                lv.held_resets += 1
         else:
             lv.harness_resets += 1
         spec = self._levels[lv.index]
@@ -1268,7 +1343,7 @@ class ContinualRun:
             "render": render,
         })
         self._flush()
-        self._check_caps()
+        self.check_caps()
         return self.observation()
 
     def _observed(self, state: State, level: int, episode: int,
@@ -1459,7 +1534,7 @@ class ContinualRun:
             self._index(self._pending_terminal)
             self._pending_terminal = None
         self._flush()
-        self._check_caps()
+        self.check_caps()
         return InvocationResult(outcome, set(expected), missing, render,
                                 present, fractions)
 
@@ -1517,7 +1592,7 @@ class ContinualRun:
             self._index(self._pending_terminal)
             self._pending_terminal = None
         self._flush()
-        self._check_caps()
+        self.check_caps()
         return PolicyRunOutcome(lv.steps - run_start, invocations, status,
                                 reason, runner.episode_state)
 
@@ -1852,6 +1927,8 @@ class ContinualRun:
         self._current = None
 
     def _finish(self, reason: str, note: str) -> None:
+        if any(lv.held for lv in self._card.levels):
+            note = HELD_NOTE + (f"; {note}" if note else "")
         self._card.end_reason = reason
         self._card.end_note = note
         self._card.finished_at = time.time()
@@ -1882,6 +1959,8 @@ class ContinualRun:
             ep = EpisodeRecord(self._episode_index())
             lv.episodes.append(ep)
         lv.steps += 1
+        if lv.held:
+            lv.held_steps += 1
         ep.steps += 1
         self._steps_since_flush += 1
         assert self._recording is not None
@@ -1895,8 +1974,12 @@ class ContinualRun:
             self._on_game_over(runner, lv)
 
     def _on_win(self, runner: EpisodeRunner, lv: LevelCard) -> None:
-        lv.won = True
-        lv.won_at_step = lv.steps
+        if not lv.won:
+            lv.won = True
+            lv.won_at_step = lv.steps
+            self._tick_clock()
+            lv.held = (self._levels[lv.index].split == "train"
+                       and self._approach.holds_won_training_levels())
         if lv.steps_before_first_win is None:
             lv.steps_before_first_win = lv.steps
             lv.resets_before_first_win = lv.resets
@@ -2063,6 +2146,8 @@ class ContinualRun:
         if self._current is not None:
             lv = self._card.levels[self._current]
             lv.wall_clock += now - self._tick
+            if lv.held:
+                lv.held_wall_clock += now - self._tick
             if self._runner is not None:
                 env_seconds = self._runner.env_seconds
                 lv.wall_clock_env += env_seconds - self._env_seconds_at_tick
@@ -2072,7 +2157,8 @@ class ContinualRun:
     def _active_seconds(self) -> float:
         return self._card.total_wall_clock + (time.time() - self._tick)
 
-    def _check_caps(self) -> None:
+    def check_caps(self) -> None:
+        """Raise ``RunEnded`` once the run's steps or its time are used up."""
         if self._card.total_steps >= self._card.step_cap:
             raise RunEnded("step_cap")
         if self._active_seconds() >= self._card.wall_clock_cap:
@@ -2086,7 +2172,7 @@ class ContinualRun:
     def _require_open_level(self) -> Tuple[EpisodeRunner, LevelCard]:
         """The level in progress, for a charged call: it must not be over."""
         runner, lv = self._require_level()
-        if lv.won:
+        if lv.won and not lv.held:
             raise LevelAlreadyWon(f"level {lv.index + 1} is already won")
         if lv.lost:
             raise LevelLost(f"level {lv.index + 1} is lost: its episode "
