@@ -1063,6 +1063,10 @@ class PyBulletEnv(BaseEnv):
                 # Before the first physics step: the engine fills a
                 # sensor only in the steps after it is on.
                 self._enable_wrist_sensor()
+            loads: List[np.ndarray] = []
+            weigh_held = (CFG.pybullet_wrist_wrench
+                          and self._held_constraint_id is not None)
+            momentum = self._hand_momentum()[1] if weigh_held else None
             for _ in range(CFG.pybullet_sim_steps_per_action):
                 # Residual physics commands act during this one action
                 # (applyExternalForce is cleared by each stepSimulation,
@@ -1075,11 +1079,15 @@ class PyBulletEnv(BaseEnv):
                 self._after_physics_substep()
                 if CFG.pybullet_wrist_wrench:
                     wrenches.append(self._read_wrist_wrench())
+                if weigh_held:
+                    loads.append(self._load_on_hand())
             if wrenches:
                 # The mean over the action's physics steps: a contact's
                 # first steps ring, and one physics step is no reading.
-                self._wrist_wrench = tuple(
-                    float(v) for v in np.mean(wrenches, axis=0))
+                wrench = np.mean(wrenches, axis=0)
+                if momentum is not None:
+                    wrench[:3] = self._held_wrist_force(momentum, loads)
+                self._wrist_wrench = tuple(float(v) for v in wrench)
         # Consumed: commands act for exactly one action and expire
         # unless the residual simulator re-queues them post-step.
         self._pending_residual_commands = []
@@ -2754,6 +2762,60 @@ class PyBulletEnv(BaseEnv):
                            robot.left_finger_id,
                            physicsClientId=self._physics_client_id)[16])
 
+    def _hand_links(self) -> List[int]:
+        """The links the hand joint carries: the hand, the fingers and
+        whatever else hangs from them."""
+        robot_id = self._pybullet_robot.robot_id
+        links = [self._hand_joint()]
+        # A child link has a higher index than its parent.
+        for link in range(
+                links[0] + 1,
+                p.getNumJoints(robot_id,
+                               physicsClientId=self._physics_client_id)):
+            parent = p.getJointInfo(robot_id,
+                                    link,
+                                    physicsClientId=self._physics_client_id)[16]
+            if parent in links:
+                links.append(link)
+        return links
+
+    def _hand_momentum(self) -> Tuple[float, np.ndarray]:
+        """The mass (kg) and the linear momentum (kg m/s, world frame) of the
+        links the hand joint carries."""
+        robot_id = self._pybullet_robot.robot_id
+        total, momentum = 0.0, np.zeros(3)
+        for link in self._hand_links():
+            mass = p.getDynamicsInfo(
+                robot_id, link, physicsClientId=self._physics_client_id)[0]
+            velocity = p.getLinkState(
+                robot_id,
+                link,
+                computeLinkVelocity=1,
+                physicsClientId=self._physics_client_id)[6]
+            total += mass
+            momentum += mass * np.array(velocity)
+        return total, momentum
+
+    def _load_on_hand(self) -> np.ndarray:
+        """The force (N, world frame) that contacts and the grasp constraint
+        put on the hand in the last physics step."""
+        robot_id = self._pybullet_robot.robot_id
+        force = np.array(
+            p.getConstraintState(
+                self._held_constraint_id,
+                physicsClientId=self._physics_client_id)[:3])
+        links = set(self._hand_links())
+        for contact in p.getContactPoints(
+                bodyA=robot_id, physicsClientId=self._physics_client_id):
+            if contact[2] == robot_id or contact[3] not in links:
+                continue
+            # Normal force along the normal towards the hand, then the two
+            # friction forces along their directions.
+            force += (np.array(contact[7]) * contact[9] +
+                      np.array(contact[11]) * contact[10] +
+                      np.array(contact[13]) * contact[12])
+        return force
+
     def _enable_wrist_sensor(self) -> int:
         """Turn the hand joint's force and torque sensor on, once per robot
         body, and return the joint."""
@@ -2776,7 +2838,9 @@ class PyBulletEnv(BaseEnv):
 
         With the hand at rest in the air, Fz is the weight of the hand
         and of what it holds; a contact that pushes the hand up lowers
-        it. The engine reports the joint's reaction in the frame of the
+        it. While a grasp constraint holds a body, ``step`` takes the
+        force from the hand's own balance instead (see
+        :meth:`_held_wrist_force`). The engine reports the joint's reaction in the frame of the
         hand link, so it is rotated here. The same function reads the
         real environment and a model of it.
         """
@@ -2791,6 +2855,29 @@ class PyBulletEnv(BaseEnv):
         rotation = np.array(p.getMatrixFromQuaternion(frame)).reshape(3, 3)
         return np.concatenate(
             [rotation @ reaction[:3], rotation @ reaction[3:]])
+
+    def _held_wrist_force(self, before: np.ndarray,
+                          loads: Sequence[np.ndarray]) -> np.ndarray:
+        """The mean force (N, world frame) the arm applied to the hand over an
+        action, by the hand's balance: its change of momentum from ``before``,
+        its weight, and the mean of ``loads`` (:meth:`_load_on_hand` after each
+        physics step).
+
+        The engine's joint reaction leaves part of the grasp
+        constraint's force out. The fingers squeeze the body against
+        that constraint, so the reaction showed the squeeze: the same
+        block read between 0.6 and 5 times its weight.
+        The torques stay the engine's, squeeze included.
+        """
+        params = p.getPhysicsEngineParameters(
+            physicsClientId=self._physics_client_id)
+        gravity = np.array([
+            params[f"gravityAcceleration{axis}"] for axis in ("X", "Y", "Z")
+        ])
+        mass, after = self._hand_momentum()
+        seconds = len(loads) * params["fixedTimeStep"]
+        return ((after - before) / seconds - mass * gravity -
+                np.mean(loads, axis=0))
 
     def _robot_base_pose_tuple(
         self

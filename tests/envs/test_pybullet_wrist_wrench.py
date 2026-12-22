@@ -4,9 +4,11 @@ from typing import Any
 
 import numpy as np
 import pybullet as p
+import pytest
 
 from predicators import utils
 from predicators.envs import create_new_env
+from predicators.ground_truth_models import get_gt_options
 from predicators.run.recording import sanitize_state
 from predicators.structs import Action, Predicate, State
 
@@ -66,6 +68,69 @@ def test_a_state_carries_the_weight_the_hand_joint_holds() -> None:
         env._set_state(state)
         assert env._get_state().simulator_state["wrist_wrench"] == tuple(
             wrench)
+    finally:
+        env.dispose()
+
+
+def _balance_env() -> Any:
+    utils.reset_config({
+        "env": "pybullet_balance2",
+        "num_train_tasks": 1,
+        "num_test_tasks": 1,
+        "skill_library": "general",
+        "skill_phase_use_motion_planning": True,
+        "pybullet_ik_validate": False,
+        "pybullet_wrist_wrench": True,
+    })
+    return create_new_env("pybullet_balance2", do_cache=False)
+
+
+@pytest.mark.parametrize("squeeze", [0.0, 0.001, 0.003])
+def test_a_held_body_adds_its_weight_however_hard_the_grip(
+        squeeze: float) -> None:
+    """With a body held at rest in the air the force is the weight of the hand
+    and the body, whatever the fingers' command squeezes it with."""
+    env = _balance_env()
+    try:
+        client = env._physics_client_id
+        gravity = abs(
+            p.getPhysicsEngineParameters(
+                physicsClientId=client)["gravityAccelerationZ"])
+        options = {o.name: o for o in get_gt_options(env.get_name())}
+        arm, robot = env._pybullet_robot, env._robot
+        fingers = [arm.left_finger_joint_idx, arm.right_finger_joint_idx]
+        hand = gravity * sum(
+            p.getDynamicsInfo(arm.robot_id, link, physicsClientId=client)[0]
+            for link in env._hand_links())
+        env._set_state(env.get_test_tasks()[0].init)
+        spans = sorted((o for o in env._get_state() if o.type.name == "block"),
+                       key=lambda o: o.name)
+        for span in spans[:2]:
+            env._set_state(env.get_test_tasks()[0].init)
+            state = env._get_state()
+            pick = options["Pick"].ground([robot],
+                                          np.array([
+                                              state.get(span, "x"),
+                                              state.get(span, "y"),
+                                              state.get(span, "z") + 0.035,
+                                              state.get(span, "yaw"), 0.65,
+                                              0.04
+                                          ],
+                                                   dtype=np.float32))
+            assert pick.initiable(state)
+            while not pick.terminal(state):
+                state = env._step_once(pick.policy(state))
+            assert state.get(span, "is_held") > 0.5
+            still = np.array(state.joint_positions, dtype=np.float32)
+            for _ in range(30):
+                command = still.copy()
+                command[fingers] = state.joint_positions[fingers[0]] - squeeze
+                state = env._step_once(Action(command))
+            weight = gravity * p.getDynamicsInfo(
+                span.id, -1, physicsClientId=client)[0]
+            force = np.array(state.simulator_state["wrist_wrench"][:3])
+            assert force[2] - hand == pytest.approx(weight, abs=0.05 * weight)
+            assert np.all(np.abs(force[:2]) < 0.05 * weight)
     finally:
         env.dispose()
 

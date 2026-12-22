@@ -366,6 +366,7 @@ Never decide on which of two noisy values is larger when the two can be closer t
 Each state carries the reading of a force and torque sensor at the hand: `state.simulator_state["wrist_wrench"]`, six numbers `[Fx, Fy, Fz, Mx, My, Mz]` in newtons and newton metres, in the world frame.
 It is the force the arm applied to the hand, averaged over the last action, and it is zero for a state that no action led to.
 With the hand at rest in the air, `Fz` is the weight of the hand and of what it holds, and a contact that pushes the hand up lowers it.
+While the hand holds a body, the torques also show how hard the fingers squeeze it, so read a held body's weight from the forces.
 The reading carries no noise.
 Observations show it in `[control]`, recordings carry it, and every rollout of your model computes it with no code of yours.
 A robot whose features include `force_x`, `force_y`, `force_z`, `torque_x`, `torque_y` and `torque_z` holds the same six numbers there, in that order.
@@ -379,6 +380,7 @@ A held body's weight says what the hand carries; a force outside its rehearsed r
 A force and torque sensor at the hand gives six numbers `[Fx, Fy, Fz, Mx, My, Mz]` in newtons and newton metres, in the world frame.
 The reading is the force the arm applied to the hand, averaged over the last action, and it is zero before the first action of an episode.
 With the hand at rest in the air, `Fz` is the weight of the hand and of what it holds, and a contact that pushes the hand up lowers it.
+While the hand holds a body, the torques also show how hard the fingers squeeze it, so read a held body's weight from the forces.
 The reading carries no noise.
 A robot whose features include `force_x`, `force_y`, `force_z`, `torque_x`, `torque_y` and `torque_z` holds the six numbers there, in that order, in each observed and each recorded state.
 Observations also show the reading as `wrist_wrench` in the `[control]` JSON, and in `./data/trajectories.pkl` an episode's `"wrist_wrench"` list has one reading for each of its states.
