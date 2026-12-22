@@ -3,8 +3,9 @@
 This module provides ``create_wait_option``, which builds a
 ``ParameterizedOption`` that holds the robot's current joint positions
 while nudging fingers toward their current open/closed state to resist
-drift. A positive ``num_steps`` parameter ends the option after that
-many actions. Zero or omitted parameters leave stopping to the executor:
+drift, or, with an object in the hand, holding the fingers where they
+are. A positive ``num_steps`` parameter ends the option after that many
+actions. Zero or omitted parameters leave stopping to the executor:
 an annotated target atom, an atom change, or the Wait step cap (see
 ``utils.wait_rollout_step_cap``). The option never inspects the physical
 scene, so under observation noise it gives an agent no information its
@@ -43,7 +44,10 @@ def create_wait_option(
     annotated subgoal or executor cap stops execution sooner.
     Zero (also the default for an empty parameter list) leaves stopping
     to the executor: an annotated subgoal, an atom change, or its cap.
-    Fingers are nudged toward their open/closed state to resist drift.
+    Empty fingers are nudged toward their open/closed state to resist
+    drift. With an object in the hand they hold their position: a wide
+    object keeps them nearer to open than to closed, and an opening nudge
+    would drop it.
 
     Args:
         name: Option name (e.g. "Wait").
@@ -87,7 +91,9 @@ def create_wait_option(
 
         current_joint = config.fingers_state_to_joint(
             robot, state.get(robot_obj, "fingers"))
-        if current_joint > mid_point:  # currently open -- nudge open
+        if utils.held_object(state) is not None:
+            finger_delta = 0.0
+        elif current_joint > mid_point:  # currently open -- nudge open
             finger_delta = config.finger_action_nudge_magnitude
         else:  # currently closed -- nudge closed
             finger_delta = -config.finger_action_nudge_magnitude

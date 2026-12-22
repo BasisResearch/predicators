@@ -32,6 +32,7 @@ from typing import Callable, Optional, Sequence, Tuple
 import pybullet as p
 from gym.spaces import Box
 
+from predicators import utils
 from predicators.ground_truth_models.skill_factories.base import Phase, \
     PhaseAction, PhaseSkill, SkillConfig, TargetPoseFn
 from predicators.pybullet_helpers.geometry import Pose
@@ -140,7 +141,11 @@ def _get_current_ee_pose(state: State, robot_obj: Object) -> Pose:
 
 def _get_finger_status(state: State, robot_obj: Object,
                        cfg: SkillConfig) -> str:
-    """Infer 'open' or 'closed' from current finger state."""
+    """Infer 'open' or 'closed' from the current finger state, or 'hold' with an
+    object in the hand: a wide object keeps the fingers nearer to open than to
+    closed, and an opening command would drop it."""
+    if utils.held_object(state) is not None:
+        return "hold"
     current_fingers = state.get(robot_obj, "fingers")
     finger_joint = cfg.fingers_state_to_joint(cfg.robot, current_fingers)
     if abs(finger_joint - cfg.open_fingers_joint) < \

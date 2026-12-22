@@ -34,6 +34,7 @@ from typing import Callable, Optional, Sequence, Set, Tuple
 import numpy as np
 import pybullet as p
 
+from predicators import utils
 from predicators.ground_truth_models.skill_factories.base import \
     _RELEASE_CLEAR_SLACK, _RELEASE_OPEN_STEP, Phase, PhaseAction, PhaseSkill, \
     SkillConfig, build_params_space
@@ -64,12 +65,7 @@ def _held_assembly_external_contacts(state: State) -> list:
     robot_id = sim_state.get("robot_id")
     if client is None:
         return []
-    held_id: Optional[int] = None
-    for obj in state:
-        if "is_held" in obj.type.feature_names and \
-                state.get(obj, "is_held") > 0.5:
-            held_id = getattr(obj, "id", None)
-            break
+    held_id: Optional[int] = getattr(utils.held_object(state), "id", None)
     if held_id is None:
         return []
     edges = []

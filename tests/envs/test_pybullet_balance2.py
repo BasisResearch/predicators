@@ -620,3 +620,53 @@ def test_no_symbolic_planner_model():
     balance_env = create_new_env("pybullet_balance2", use_gui=False)
     assert get_gt_nsrts("pybullet_balance2", balance_env.predicates,
                         env_options) == set()
+
+
+@pytest.mark.parametrize("skill", ["Wait", "MoveTo"])
+def test_a_skill_keeps_a_wide_block_in_the_hand(skill: str) -> None:
+    """A held block can keep the fingers nearer to open than to closed.
+
+    Wait and MoveTo must not read that as an open hand: an opening
+    finger command releases the grasp and drops the block.
+    """
+    _configure(skill_library="general",
+               skill_phase_use_motion_planning=True,
+               pybullet_ik_validate=False)
+    env = PyBulletBalance2Env(use_gui=False)
+    options = {o.name: o for o in get_gt_options(env.get_name())}
+    env._set_state(env.get_test_tasks()[0].init)
+    state = env._get_state()
+    robot = env._robot
+    span = _spans(state)[0]
+
+    def run(name: str, params: Sequence[float], state: State) -> State:
+        option = options[name].ground([robot],
+                                      np.array(params, dtype=np.float32))
+        assert option.initiable(state)
+        for _ in range(200):
+            if option.terminal(state):
+                break
+            state = env._step_once(option.policy(state))
+        return state
+
+    x, y, z, yaw = (state.get(span, f) for f in ("x", "y", "z", "yaw"))
+    state = run("Pick", [x, y, z + 0.036, yaw, 0.65, 0.04], state)
+    assert state.get(span, "is_held") > 0.5
+    # The same grasp with the fingers just past the middle of their range.
+    arm = env._pybullet_robot
+    wide = (arm.open_fingers + arm.closed_fingers) / 2 + 6e-4
+    for joint in (arm.left_finger_joint_idx, arm.right_finger_joint_idx):
+        state.joint_positions[joint] = wide
+    state.set(robot, "fingers", env._fingers_joint_to_state(arm, wide))
+    env._set_state(state)
+    state = env._get_state()
+    assert state.get(span, "is_held") > 0.5
+    height = state.get(span, "z")
+    if skill == "Wait":
+        state = run("Wait", [30], state)
+        assert abs(state.get(span, "z") - height) < 0.005
+    else:
+        state = run("MoveTo", [x, y, z + 0.15, yaw, 0.75], state)
+        assert abs(state.get(span, "z") - (z + 0.15)) < 0.02
+    assert state.get(span, "is_held") > 0.5
+    env.dispose()

@@ -220,6 +220,16 @@ def entropy(p: float) -> float:
     return -(p * np.log2(p) + (1 - p) * np.log2(1 - p))
 
 
+def held_object(state: State) -> Optional[Object]:
+    """The object the state marks as held (``is_held`` above one half), or None
+    when the hand is empty."""
+    for obj in state:
+        if "is_held" in obj.type.feature_names and \
+                state.get(obj, "is_held") > 0.5:
+            return obj
+    return None
+
+
 # Robot features that hold the reading of the hand's force and torque
 # sensor over the last action, in newtons and newton metres, in the world
 # frame (see PyBulletEnv._read_wrist_wrench). A robot type that lists them

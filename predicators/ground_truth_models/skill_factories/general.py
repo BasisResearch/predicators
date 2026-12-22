@@ -66,6 +66,7 @@ from typing import Any, List, Sequence, Set, Tuple
 
 import numpy as np
 
+from predicators import utils
 from predicators.ground_truth_models.skill_factories.base import SkillConfig, \
     build_params_space
 from predicators.ground_truth_models.skill_factories.move_to import \
@@ -136,14 +137,12 @@ def _held_centre_pose_from_params(
     params; the pose itself when the hand holds nothing."""
     x, y, z, yaw = _pose_from_params(state, objects, params, config)
     robot = objects[0]
-    for obj in state:
-        if obj == robot or "is_held" not in obj.type.feature_names:
-            continue
-        if state.get(obj, "is_held") > 0.5:
-            return (x + state.get(robot, "x") - state.get(obj, "x"),
-                    y + state.get(robot, "y") - state.get(obj, "y"),
-                    z + state.get(robot, "z") - state.get(obj, "z"), yaw)
-    return x, y, z, yaw
+    held = utils.held_object(state)
+    if held is None:
+        return x, y, z, yaw
+    return (x + state.get(robot, "x") - state.get(held, "x"),
+            y + state.get(robot, "y") - state.get(held, "y"),
+            z + state.get(robot, "z") - state.get(held, "z"), yaw)
 
 
 def _descend_fingers_from_params(
