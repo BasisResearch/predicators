@@ -12,6 +12,7 @@ from predicators.approaches.agent_continual_approach import \
 from predicators.code_sim_learning.fit_space import FitResult, ParamSpec
 from predicators.code_sim_learning.identifiability import BoundHit, Verdict, \
     bound_hits, bound_reminder, describe_bounds, identifiability_report
+from predicators.structs import Dataset
 
 
 def _result(names, values):
@@ -83,6 +84,8 @@ def test_a_rehearsal_reads_the_bounds_of_the_fit_of_the_file_as_it_is(
     utils.reset_config({})
     approach = object.__new__(AgentContinualApproach)
     approach._fitted_params = {}
+    approach._offline_dataset = Dataset([])
+    approach._online_trajectories = []
     approach._tool_context = ToolContext()
     simulator_file = str(tmp_path / "simulator.py")
     with open(simulator_file, "w", encoding="utf-8") as f:

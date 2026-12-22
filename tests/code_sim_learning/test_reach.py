@@ -16,7 +16,7 @@ from predicators.code_sim_learning.config import SysIdConfig
 from predicators.code_sim_learning.reach import describe_reach, reach_gaps, \
     reach_reminder
 from predicators.observation_noise import ObservationNoise
-from predicators.structs import Action, Object, State, Type
+from predicators.structs import Action, Dataset, Object, State, Type
 
 _BOX_TYPE = Type("box", ["z"])
 _BOX = Object("box", _BOX_TYPE)
@@ -145,6 +145,8 @@ def test_a_rehearsal_reads_the_reach_of_the_fit_of_the_file_as_it_is(tmp_path):
     utils.reset_config({})
     approach = object.__new__(AgentContinualApproach)
     approach._fitted_params = {}
+    approach._offline_dataset = Dataset([])
+    approach._online_trajectories = []
     approach._tool_context = ToolContext()
     simulator_file = str(tmp_path / "simulator.py")
     with open(simulator_file, "w", encoding="utf-8") as f:
