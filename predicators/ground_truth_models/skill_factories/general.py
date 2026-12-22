@@ -55,7 +55,8 @@ object's pose out of the true state.
 
 The skills make no choice for the agent beyond the motion: the lift
 after a grasp is 3 cm, Pick does not check that the object rose, and
-Place does not lower until contact.
+Place does not lower until contact. A Pick that ends with nothing in the
+hand fails.
 
 Selected with ``CFG.skill_library = "general"``. It is built on the same
 skill configuration as the primitive library, so every environment that

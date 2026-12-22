@@ -143,6 +143,7 @@ Positions are world coordinates in metres, and angles are in radians.
 
 The lift after a grasp is fixed at 3 cm.
 Pick does not check that the object rose, and Place does not lower until contact.
+A Pick that ends with nothing in the hand fails.
 
 ## Per-environment configuration
 

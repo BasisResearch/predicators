@@ -37,6 +37,9 @@ def public_skill_failure(error: Exception) -> str:
     the same public outcome to every agent.
     """
     logging.debug("[private skill failure] %s", error)
+    public = getattr(error, "info", {}).get(utils.PUBLIC_REASON)
+    if public is not None:
+        return str(public)
     message = str(error).lower()
     if "timeout" in message or "max_option_steps" in message:
         return "The skill exceeded its execution limit."

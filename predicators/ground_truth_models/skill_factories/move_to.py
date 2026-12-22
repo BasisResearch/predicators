@@ -173,6 +173,8 @@ def make_move_to_phase(
     retry_to_phase: Optional[str] = None,
     max_retries: int = 0,
     verify_failure_msg: Optional[str] = None,
+    outcome_error_fn: Optional[Callable[[State], Optional[Tuple[str,
+                                                                str]]]] = None,
     freeze_target: bool = False,
     step_norm_fn: Optional[Callable[[Array], float]] = None,
     on_blocked: str = "fail",
@@ -234,6 +236,8 @@ def make_move_to_phase(
         verify_failure_msg: When set, exhausting the verification budget
             raises ``OptionExecutionFailure`` with this message instead
             of advancing best-effort (see ``Phase.verify_failure_msg``).
+        outcome_error_fn: What the phase must have reached when it ends
+            (see ``Phase.outcome_error_fn``).
 
         freeze_target: Evaluate the target once, on the phase's first
             step, and hold it (see ``Phase.freeze_target``): for a
@@ -315,6 +319,7 @@ def make_move_to_phase(
         retry_to_phase=retry_to_phase,
         max_retries=max_retries,
         verify_failure_msg=verify_failure_msg,
+        outcome_error_fn=outcome_error_fn,
         freeze_target=freeze_target or disturbance_abort_tol is not None,
         step_norm_fn=step_norm_fn,
         on_blocked=on_blocked,
