@@ -7,6 +7,7 @@ information their subgoal readings carry about the parameters (paper
 Sections 3.3 and 3.4, Appendix B.4).
 """
 # pylint: disable=protected-access
+import contextlib
 import re
 from types import SimpleNamespace
 from typing import List
@@ -918,3 +919,89 @@ def test_a_rehearsal_names_the_memory_the_models_step_wrote():
     single = sim.run(_PLAN, render=False, draws=0)
     assert f"While this model ran, {note}" in single.text
     utils.reset_config({})
+
+
+def test_a_single_run_repeats_whatever_ran_before_it():
+    """Under the joint belief the same run(plan, draws=0) from the same state
+    ends the same way each time: the rollout has an env of its own, so what an
+    earlier one left in the session's env does not reach it.
+
+    It still advances the current state, and ``contacts`` reads the env
+    the rollout steps.
+    """
+    ctx, model, _, _ = _joint_ctx()
+    sim = BeliefProbe(ctx)
+    _on_observation(sim, ctx)
+    start = sim._require_state().copy()
+    simulate = model.get_next_state_and_num_actions
+
+    # A world that a rollout wears out: the second one in it does nothing.
+    class _World:
+        """One env, with the leftovers of the rollouts it has run."""
+
+        def __init__(self) -> None:
+            self.used = False
+            self.recorded = 0
+
+        def start_contact_recording(self) -> None:
+            """Begin a recording."""
+            self.recorded = 1
+
+        def stop_contact_recording(self):
+            """No contacts."""
+            return []
+
+        contact_steps_recorded = 1
+
+    warm = _World()
+    model.sim_env = warm
+
+    def worn(state, option):
+        world, new = model.sim_env, simulate(state, option)
+        if world.used:
+            return state.copy(), new[1]
+        world.used = True
+        return new
+
+    model.get_next_state_and_num_actions = worn
+    fresh_worlds = []
+
+    @contextlib.contextmanager
+    def scope(physical_overrides=None):
+        del physical_overrides
+        fresh_worlds.append(_World())
+        model.sim_env = fresh_worlds[-1]
+        try:
+            yield
+        finally:
+            model.sim_env = warm
+
+    ctx.validation_env_scope = scope
+    ends = []
+    for _ in range(3):
+        sim._state = start.copy()
+        single = sim.run(_PLAN, render=False, draws=0, contacts=True)
+        assert isinstance(single, ProbeResult)
+        ends.append(single.final_state.get(_block, "x"))
+        assert sim._require_state().allclose(single.final_state)
+    assert ends == [pytest.approx(0.95)] * 3
+    assert not warm.used and not warm.recorded
+    assert [w.recorded for w in fresh_worlds] == [1] * 3
+    utils.reset_config({"belief_joint_draws": 0})
+
+
+def test_a_fresh_single_run_starts_at_the_belief_mean():
+    """Under the joint belief run(plan, fresh=True) from the last observation
+    starts where run(plan, draws=0) does, at the belief's mean frame."""
+    ctx, _, _, _ = _joint_ctx()
+    sim = BeliefProbe(ctx)
+    _on_observation(sim, ctx)
+    observed = ctx.current_observation
+    mean = observed.copy()
+    mean.set(_block, "x", 0.1)
+    ctx.current_belief = SimpleNamespace(frame=mean)
+    fresh = sim.run(_PLAN, render=False, fresh=True)
+    assert isinstance(fresh, ProbeResult)
+    assert fresh.states[0].get(_block, "x") == pytest.approx(0.1)
+    assert sim._require_state().allclose(observed)
+    utils.reset_config({"belief_joint_draws": 0})

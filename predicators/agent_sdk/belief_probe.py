@@ -2347,10 +2347,10 @@ class _ProbeCore(_RolloutCore):
         probe_task, sketch_steps, all_predicates, notices = \
             self._parse_sketch(plan_text)
         mean_start: Optional[State] = None
-        if joint and not (fresh or physics_sweep):
-            # A single run under the joint belief starts where the
-            # rehearsal's rollout does; the probe's state moves only when
-            # the run completes.
+        if joint and not physics_sweep:
+            # A single run under the joint belief, fresh or not, starts
+            # where the rehearsal's rollout does; the probe's state moves
+            # only when the run completes.
             mean_start = self._belief_mean_start(probe_task.init)
             if mean_start is not None:
                 probe_task = dataclasses.replace(probe_task, init=mean_start)
@@ -2675,6 +2675,7 @@ class _ProbeCore(_RolloutCore):
             contacts=contacts,
             seed=seed,
             fresh=fresh,
+            own_env=joint,
             motion_context=((lambda: (_belief_frames_note(ctx, grounded),
                                       _belief_spread(ctx, grounded)))
                             if mean_start is not None else None))
