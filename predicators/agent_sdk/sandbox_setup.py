@@ -655,6 +655,21 @@ _BASH_ENV_FILENAME = "bash_env.sh"
 # What Claude Code signs in with. Its own process keeps them.
 _CREDENTIAL_VARS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY",
                     "ANTHROPIC_AUTH_TOKEN")
+_credentials: Dict[str, str] = {}
+
+
+def session_credentials() -> Dict[str, str]:
+    """What Claude Code signs in with, for the environment of its process.
+
+    The first call takes it out of this process's environment, where the
+    code of ``run_python`` and the agent's model file run. Later
+    sessions of the process get the same values.
+    """
+    for name in _CREDENTIAL_VARS:
+        value = os.environ.pop(name, None)
+        if value is not None:
+            _credentials[name] = value
+    return dict(_credentials)
 
 
 def pyguard_dir(sandbox_dir: str) -> str:
@@ -667,7 +682,8 @@ def pyguard_env(sandbox_dir: str) -> Dict[str, str]:
     starts: the guard directory first on ``PYTHONPATH``.
 
     Claude Code runs ``CLAUDE_ENV_FILE`` before each Bash command, and the
-    file takes its credentials out of the command's environment.
+    file takes its credentials out of the command's environment, and the
+    directory that ``cd -`` would go to: the harness's own.
     Git stops its search for a repository at the sandbox, which may sit
     inside the repo's own tree.
     """
@@ -718,7 +734,7 @@ def write_pyguard(sandbox_dir: str,
         f.write(script)
     with open(os.path.join(guard, _BASH_ENV_FILENAME), "w",
               encoding="utf-8") as f:
-        f.write("unset " + " ".join(_CREDENTIAL_VARS) + "\n")
+        f.write("unset OLDPWD " + " ".join(_CREDENTIAL_VARS) + "\n")
     return guard
 
 

@@ -43,7 +43,7 @@ from predicators.agent_sdk.config import SessionConfig
 from predicators.agent_sdk.log_formatter import format_conversation_markdown
 from predicators.agent_sdk.sandbox_prompts import build_sandbox_system_prompt
 from predicators.agent_sdk.sandbox_setup import ReferenceFiles, \
-    export_trajectories, git_commit_all, pyguard_env
+    export_trajectories, git_commit_all, pyguard_env, session_credentials
 from predicators.agent_sdk.session_base import SandboxSessionManagerBase, \
     build_agent_options, build_sandbox_mcp, max_session_log_number
 from predicators.agent_sdk.tools import ToolContext, session_log_filename
@@ -139,6 +139,7 @@ class LocalSandboxSessionManager(SandboxSessionManagerBase):
                 "MCP_TOOL_TIMEOUT":
                 os.environ.get("MCP_TOOL_TIMEOUT", str(MCP_TOOL_TIMEOUT_MS)),
                 **pyguard_env(self._sandbox_dir),
+                **session_credentials(),
             },
             resume=self.resume_session_id,
         )

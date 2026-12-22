@@ -11,6 +11,7 @@ from typing import Dict, List
 
 import numpy as np
 
+from predicators.agent_sdk import sandbox_setup
 from predicators.agent_sdk.sandbox_setup import GeneratedReference, \
     export_trajectories, find_repo_root, git_commit_all, pyguard_dir, \
     pyguard_env, setup_sandbox_directory, trajectories_path, write_pyguard
@@ -238,14 +239,30 @@ def test_bash_commands_do_not_see_the_credentials(tmp_path) -> None:
         **os.environ,
         **pyguard_env(str(tmp_path)), "CLAUDE_CODE_OAUTH_TOKEN": "secret1",
         "ANTHROPIC_API_KEY": "secret2",
+        "OLDPWD": "/secret/harness/directory",
         "KEPT": "yes"
     }
-    res = subprocess.run(["bash", "-c", '. "$CLAUDE_ENV_FILE"; env'],
+    res = subprocess.run(["bash", "-c", '. "$CLAUDE_ENV_FILE"; env; cd -'],
                          env=env,
                          capture_output=True,
                          text=True,
-                         check=True)
+                         check=False)
     assert "secret" not in res.stdout and "KEPT=yes" in res.stdout
+    assert res.returncode != 0 and "OLDPWD not set" in res.stderr
+
+
+def test_credentials_leave_this_process_for_the_session(monkeypatch) -> None:
+    """Code of ``run_python`` runs in this process: it finds no credential, and
+    every session of the process still gets the same ones."""
+    monkeypatch.setattr(sandbox_setup, "_credentials", {})
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "secret1")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    for _ in range(2):
+        assert sandbox_setup.session_credentials() == {
+            "CLAUDE_CODE_OAUTH_TOKEN": "secret1"
+        }
+        assert "secret1" not in os.environ.values()
 
 
 def test_git_does_not_find_the_repo_around_the_sandbox(tmp_path) -> None:
