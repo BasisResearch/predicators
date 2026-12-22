@@ -192,7 +192,7 @@ A plan that succeeds throughout that range needs no additional probing just to n
 On a test level, `skills_invoke` and `skills_execute_plan` refuse, charging nothing, until `./simulator.py` loads and declares `RESIDUAL_FEATURES`.
 Fitting and validating it before you rely on it is still your decision.
 The refusal names the unmet condition.
-Training levels are not gated.
+This condition does not hold on your first attempt at a training level.
 Loading a model rehearses nothing: check plans in `sim` before you run them.
 
 <!-- section: model_gate_scene -->
@@ -200,7 +200,7 @@ Loading a model rehearses nothing: check plans in `sim` before you run them.
 
 On a test level, `skills_invoke` and `skills_execute_plan` refuse, charging nothing, until `./simulator.py` loads and declares `RESIDUAL_FEATURES`.
 The refusal names the unmet condition.
-Training levels are not gated.
+This condition does not hold on your first attempt at a training level.
 Loading a model rehearses nothing: check plans in `sim` before you run them.
 
 <!-- section: model_gate_fit -->
@@ -209,7 +209,7 @@ Loading a model rehearses nothing: check plans in `sim` before you run them.
 On a test level, `skills_invoke` and `skills_execute_plan` refuse, charging nothing, until `./simulator.py` loads, declares `RESIDUAL_FEATURES` and, when it declares parameters, has been fitted with `sim.fit()` in its current form.
 Every edit needs a new fit, so finish editing first.
 The refusal names the unmet condition.
-Training levels are not gated.
+This condition does not hold on your first attempt at a training level.
 Loading a model rehearses nothing: check plans in `sim` before you run them.
 
 <!-- section: rehearsal_gate -->
@@ -354,7 +354,7 @@ Yield at most __LINES__ lines in one rollout, and bound each loop.
 <!-- section: training_ready_gate -->
 ### Leave a training level with a model that is ready
 
-A win ends a training level, and a test level allows no experiment.
+A test level allows no experiment.
 So the model you take to the test level must already predict your plans there.
 Once your model loads and has its values, a request with a motion line on a training level needs a rehearsal from the current observation first, as on a test level.
 A request whose rehearsal wins in some draws and in fewer than __WIN__ of them is refused, charging nothing.
@@ -374,8 +374,8 @@ The plan can be the lines you ran, joined together, or another plan, or a plan f
 Rehearse it with `print(sim.reset().run(plan))`; its draws vary the parameters and where the bodies start.
 When no plan passes, the level stays open and the win stays recorded: reset it, run experiments, improve your model and rehearse again.
 Each step still counts against the run's budget.
-No other way leads to the next level: when the run's steps or time run out first, the run ends here.
-So keep enough of both for the test level.
+No other way leads to the next level: when the run's budget runs out first, the run ends here.
+So keep enough of it for the test level.
 
 <!-- section: wait_check -->
 On a test level the harness rehearses a `Wait` request of __STEPS__ steps or more on your model when you did not, and checks the real outcome against that rehearsal in the same way.
@@ -893,7 +893,7 @@ On a new level the model's error is unknown until a step there has been checked 
 So make your first step on a new level one whose rehearsed outcome stays clear of every failure the level cannot undo by several times that spread, and choose it to exercise what this level combines that no training level showed.
 A step can lose a level without any failure event: on a level without resets, a step after which no plan your model allows can still win loses it.
 Make a measurement step only with parts some winning plan uses, and check first that each outcome its rehearsal allows still leaves a plan that can win.
-A training level ends when its goal holds, and a test level allows no resets: before you complete a training level, run on it the experiments your model needs for the tests, above all actions started from states that earlier actions produced.
+A test level allows no resets: before you complete a training level, run on it the experiments your model needs for the tests, above all actions started from states that earlier actions produced.
 A skill call that fails can still move what it touched: before you repeat it, compare where the target rests now with where it rested before, because a target pushed out of reach loses a test level.
 
 <!-- section: arm_from_assets_point_estimate -->
@@ -937,7 +937,7 @@ On a new level the model's error is unknown until a step there has been compared
 So make your first step on a new level one whose rollout stays clear of every failure the level cannot undo, and choose it to exercise what this level combines that no training level showed.
 A step can lose a level without any failure event: on a level without resets, a step after which no plan your model allows can still win loses it.
 Make a measurement step only with parts some winning plan uses, and check first that the outcome its rollout predicts still leaves a plan that can win.
-A training level ends when its goal holds, and a test level allows no resets: before you complete a training level, run on it the experiments your model needs for the tests, above all actions started from states that earlier actions produced.
+A test level allows no resets: before you complete a training level, run on it the experiments your model needs for the tests, above all actions started from states that earlier actions produced.
 A skill call that fails can still move what it touched: before you repeat it, compare where the target rests now with where it rested before, because a target pushed out of reach loses a test level.
 An observation gives poses and readings, and no speeds: a rollout from `sim.reset(current=True)` starts every body at rest, so rehearse from a scene at rest.
 
@@ -994,7 +994,7 @@ A rehearsal's draws spread only as far as your declared ranges let them, and on 
 So make your first step on a new level one whose rehearsed outcome stays clear of every failure the level cannot undo by several times that spread, and choose it to exercise what this level combines that no training level showed.
 A step can lose a level without any failure event: on a level without resets, a step after which no plan your model allows can still win loses it.
 Make a measurement step only with parts some winning plan uses, and check first that each outcome its rehearsal allows still leaves a plan that can win.
-A training level ends when its goal holds, and a test level allows no resets: before you complete a training level, run on it the experiments your model needs for the tests, above all actions started from states that earlier actions produced.
+A test level allows no resets: before you complete a training level, run on it the experiments your model needs for the tests, above all actions started from states that earlier actions produced.
 A skill call that fails can still move what it touched: before you repeat it, compare where the target rests now with where it rested before, because a target pushed out of reach loses a test level.
 
 <!-- section: sandbox_frozen_files -->
