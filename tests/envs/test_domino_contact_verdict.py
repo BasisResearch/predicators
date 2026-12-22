@@ -68,6 +68,8 @@ def test_the_goal_text_states_the_rule_in_force() -> None:
     utils.reset_config({"domino_contact_verdict": False})
     assert goal_text.configured(
         goal_text.MIN_BLOCK_GOAL_NL) == goal_text.MIN_BLOCK_GOAL_NL
+    for goal in (goal_text.MIN_BLOCK_GOAL_NL, goal_text.HEAVY_GOAL_NL):
+        assert "using AS FEW blue dominoes as possible. Only the" in goal
     utils.reset_config({"domino_contact_verdict": True})
     text = goal_text.configured(goal_text.MIN_BLOCK_GOAL_NL)
     assert goal_text.CONTACT_VERIFICATION_NL in text

@@ -186,7 +186,7 @@ class DominoTaskGenerator(TaskGenerator):
             target_word, target_verb = "the purple domino", "is"
         else:
             target_word, target_verb = "the purple dominoes", "are"
-        goal_nl = (f"Arrange the blue dominoes as needed (possibly none) such "
+        goal_nl = (f"Arrange the blue dominoes as needed such "
                    f"that when the green domino is pushed, {target_word} "
                    f"{target_verb} toppled. Only the blue dominoes may be "
                    f"rearranged: the green and purple dominoes must stay "
