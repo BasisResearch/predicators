@@ -411,8 +411,10 @@ class GlobalSettings:
     # measures error on the recordings it was fitted on; this measures it
     # on steps it had not seen.
     continual_predictive_check = False
-    # Active wall-clock cap per env run, in hours (6.5).
-    continual_wall_clock_hours = 48.0
+    # Active wall-clock cap per env run, in hours (6.5). 0 or None sets no
+    # limit, and then nothing an agent reads speaks of time; the run's
+    # active time is still recorded.
+    continual_wall_clock_hours: Optional[float] = 0.0
     # One directory per run (predicators/run/paths.py):
     # <continual_runs_dir>/<approach>/<experiment_id>/seed<k>/run_<stamp>/
     # holds the scorecard, the level recordings, the agent's files and

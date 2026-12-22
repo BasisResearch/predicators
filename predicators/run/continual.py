@@ -121,7 +121,9 @@ class Ledger:
     run_resets: int
     step_cap: int
     active_seconds: float
-    wall_clock_cap_seconds: float
+    # None when the run has no limit on its time; the footer then says
+    # nothing of time.
+    wall_clock_cap_seconds: Optional[float]
     # False on a level without resets (a test level, unless
     # continual_allow_test_resets): GAME_OVER ends it, lost.
     resets_allowed: bool = True
@@ -147,8 +149,11 @@ class Ledger:
 
     def footer(self) -> str:
         """One line for tool results."""
-        hours = self.active_seconds / 3600.0
-        cap_hours = self.wall_clock_cap_seconds / 3600.0
+        if self.wall_clock_cap_seconds is None:
+            active = ""
+        else:
+            active = (f"; active {self.active_seconds / 3600.0:.2f}/"
+                      f"{self.wall_clock_cap_seconds / 3600.0:.0f} h")
         if self.horizon is None:
             episode = ""
         else:
@@ -160,7 +165,13 @@ class Ledger:
                 f"this run, {self.steps_remaining} remaining; resets "
                 f"{self.level_resets} this level, {self.run_resets} this "
                 f"run{'' if self.resets_allowed else ' (none on this level)'}"
-                f"{episode}; active {hours:.2f}/{cap_hours:.0f} h")
+                f"{episode}{active}")
+
+
+def wall_clock_cap_seconds() -> Optional[float]:
+    """The run's limit on its active time, or None without one."""
+    hours = CFG.continual_wall_clock_hours
+    return float(hours) * 3600.0 if hours else None
 
 
 @dataclass(frozen=True)
@@ -786,8 +797,9 @@ class ContinualRun:
         """Play the levels in order until the run ends."""
         logging.info(
             "[Continual] run %s: %d levels, step cap %d, wall-clock cap "
-            "%.0f h, scorecard %s", self._run_id, len(self._levels),
-            self._card.step_cap, self._card.wall_clock_cap / 3600.0,
+            "%s, scorecard %s", self._run_id, len(self._levels),
+            self._card.step_cap, "none" if self._card.wall_clock_cap is None
+            else f"{self._card.wall_clock_cap / 3600.0:.0f} h",
             self._card_path)
         try:
             while True:
@@ -2166,7 +2178,8 @@ class ContinualRun:
         """Raise ``RunEnded`` once the run's steps or its time are used up."""
         if self._card.total_steps >= self._card.step_cap:
             raise RunEnded("step_cap")
-        if self._active_seconds() >= self._card.wall_clock_cap:
+        cap = self._card.wall_clock_cap
+        if cap is not None and self._active_seconds() >= cap:
             raise RunEnded("wall_clock_cap")
 
     def _require_level(self) -> Tuple[EpisodeRunner, LevelCard]:
@@ -2249,7 +2262,7 @@ class ContinualRun:
             arm=self._arm,
             levels=levels,
             step_cap=int(CFG.continual_steps_per_level * len(levels)),
-            wall_clock_cap=float(CFG.continual_wall_clock_hours * 3600.0),
+            wall_clock_cap=wall_clock_cap_seconds(),
             config=CFG.experiment_id,
             obs_noise_position=float(CFG.continual_obs_noise_position),
             obs_noise_orientation=float(CFG.continual_obs_noise_orientation),

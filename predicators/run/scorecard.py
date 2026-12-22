@@ -144,7 +144,8 @@ class RunCard:
     arm: str
     levels: List[LevelCard]
     step_cap: int
-    wall_clock_cap: float
+    # Seconds of active time; None without a limit.
+    wall_clock_cap: Optional[float]
     config: str = ""
     git_sha: str = field(default_factory=_git_sha)
     # Every Claude account the run's LLM calls were charged to, in the

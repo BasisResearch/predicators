@@ -7,7 +7,7 @@ so the counts are easy to pin exactly.
 import json
 import os
 import pickle
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pytest
@@ -403,6 +403,47 @@ def test_agent_ended_and_level_not_won(tmp_path: Any) -> None:
     assert card.end_reason == "level_not_won"
     assert card.levels[0].attempted and not card.levels[0].won
     assert not card.levels[1].attempted
+
+
+@pytest.mark.parametrize("hours", [0.0, None, 2.0])
+def test_a_run_without_a_time_limit_ends_by_its_steps(
+        tmp_path: Any, hours: Optional[float]) -> None:
+    """With no limit on its time a run goes on however long it was active, and
+    the ledger says nothing of time; the card still counts it.
+
+    With a limit both are as they were.
+    """
+    _config(tmp_path,
+            "oracle",
+            continual_wall_clock_hours=hours,
+            continual_steps_per_level=2)
+    env, approach = _make("oracle")
+    footers: List[str] = []
+
+    class _Slow:
+
+        def play_level(self, session: ProtocolSession) -> None:
+            """Let three hours pass, then step until the run ends."""
+            footers.append(session.observe().ledger.footer())
+            # pylint: disable-next=protected-access
+            session._run._tick -= 3 * 3600.0
+            zero = Action(np.zeros(env.action_space.shape, dtype=np.float32))
+            while True:
+                session.step(zero)
+                footers.append(session.observe().ledger.footer())
+
+    card = ContinualRun(env, approach, _Slow()).run()
+    assert card.total_wall_clock >= 3 * 3600.0
+    if hours:
+        assert card.end_reason == "wall_clock_cap"
+        assert card.wall_clock_cap == hours * 3600.0
+        assert footers == [footers[0]] and "; active 0.00/2 h" in footers[0]
+    else:
+        assert card.end_reason == "step_cap"
+        assert card.wall_clock_cap is None
+        assert RunCard.from_dict(card.to_dict()).wall_clock_cap is None
+        assert len(footers) == card.total_steps
+        assert not any("active" in f or " h" in f for f in footers)
 
 
 def test_session_protocol_errors(tmp_path: Any) -> None:

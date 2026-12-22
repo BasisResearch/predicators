@@ -14,7 +14,8 @@ from __future__ import annotations
 
 from typing import Dict, List, Mapping, Sequence, Tuple
 
-from predicators.agent_sdk.play_prompts import joint_order, render_tool_list
+from predicators.agent_sdk.play_prompts import joint_order, render_protocol, \
+    render_tool_list
 from predicators.agent_sdk.prompt_templates import render
 from predicators.agent_sdk.sandbox_prompts import build_claude_md
 from predicators.observation_noise import ObservationNoise
@@ -130,7 +131,9 @@ def build_scene_simulator_system_prompt(
     """
     sections = [
         render(_ARM, "identity"),
-        _shared("protocol"),
+        _reworded(render_protocol(),
+                  _SHARED_WORDING[("play_system", "protocol")],
+                  "play_system.md#protocol"),
         _shared("observations_model_free"),
     ]
     noise = ObservationNoise.from_cfg()

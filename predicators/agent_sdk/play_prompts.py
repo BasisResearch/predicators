@@ -98,11 +98,29 @@ _TOOL_BLURB_ADVICE = {
 _PROTOCOL_ADVICE = (" Recover in place when possible; inspect why an "
                     "attempt failed before resetting.")
 
+# What the run rules say of time, for a run with a limit on it.
+_PROTOCOL_TIME = (", but uses wall-clock time", " wall-clock time,")
+
 
 def _without(text: str, passage: str, replacement: str = "") -> str:
     """``text`` with ``passage`` replaced; a missing passage is an error."""
     assert text.count(passage) == 1, passage
     return text.replace(passage, replacement)
+
+
+def render_protocol(advice: bool = True) -> str:
+    """The run rules.
+
+    They leave out the ``advice`` for the direct agents, and the time
+    when the run has no limit on it.
+    """
+    text = render("play_system", "protocol")
+    if not advice:
+        text = _without(text, _PROTOCOL_ADVICE)
+    if not CFG.continual_wall_clock_hours:
+        for passage in _PROTOCOL_TIME:
+            text = _without(text, passage)
+    return text
 
 
 def render_tool_list(tool_names: Iterable[str],
@@ -241,8 +259,7 @@ def build_play_system_prompt(
                 if scene_built else "identity" if model else "identity_direct")
     sections = [
         render("play_system", identity),
-        render("play_system", "protocol") if model else _without(
-            render("play_system", "protocol"), _PROTOCOL_ADVICE),
+        render_protocol(advice=model),
         render("play_system", "observations" + variant),
     ]
     noise = ObservationNoise.from_cfg()

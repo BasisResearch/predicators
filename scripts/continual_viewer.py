@@ -2086,8 +2086,9 @@ def overview_fragment(key: str) -> Optional[str]:
         ("steps", f"{totals['total_steps']} of cap {esc(card.get('step_cap'))}"
          f" ({totals['total_resets']} resets, "
          f"{totals['total_skill_invocations']} skill invocations)"),
-        ("active", fmt_duration(totals["total_wall_clock"]) + " of cap " +
-         fmt_duration(float(card.get("wall_clock_cap") or 0))),
+        ("active", fmt_duration(totals["total_wall_clock"]) +
+         (" of cap " + fmt_duration(float(card["wall_clock_cap"]))
+          if card.get("wall_clock_cap") else "")),
         ("queue time", fmt_duration(totals["total_downtime"])),
         ("LLM cost", f"${float(totals['total_llm_cost']):.2f}"),
         ("started", esc(fmt_ts(card.get("started_at")))),
