@@ -14,8 +14,9 @@ from predicators import utils
 from predicators.code_sim_learning import rollout_objective
 from predicators.code_sim_learning.fit_space import ParamSpec
 from predicators.code_sim_learning.orchestrator import run_rollout_sysid
-from predicators.code_sim_learning.replay_reuse import TracedParams, \
-    active_store, reuse_replays
+from predicators.code_sim_learning.physics_reuse import PhysicsPlan, PhysicsUse
+from predicators.code_sim_learning.replay_reuse import SegmentPhysics, \
+    TracedParams, active_store, reuse_replays
 from predicators.code_sim_learning.rollout_env import num_rollouts_run
 from predicators.code_sim_learning.rollout_objective import \
     compute_rollout_sse, rollout_residuals_by_point
@@ -192,6 +193,52 @@ def test_physics_is_taken_from_a_recording(tmp_path: Any) -> None:
         assert store.replayed == len(_points()) * 3
     assert all(np.array_equal(a, b) for a, b in zip(plain, reused))
     utils.reset_config({})
+
+
+def test_recordings_are_made_where_they_can_be_followed(tmp_path: Any) -> None:
+    """A segment learns which parameters change its engine calls: points that
+    move one of those run plain until their motion is asked for again, and a
+    segment where every parameter does records nothing more."""
+    segment = SegmentPhysics(str(tmp_path))
+
+    def run(point: Dict[str, float], alone: bool = False) -> PhysicsPlan:
+        """Replay ``point`` in a segment where only ``mass`` moves things."""
+        plan = segment.plan(point, alone)
+        if plan.save is not None:
+            with open(plan.save, "wb"):
+                pass
+        followed = False
+        if plan.follow is not None:
+            at = next(a for a, f in segment._files.items() if f == plan.follow)
+            followed = dict(at)["mass"] == point["mass"]
+        segment.note(point, plan,
+                     PhysicsUse(followed, saved=plan.save is not None))
+        segment.begin_wave()
+        return plan
+
+    base = {"mass": 1.0, "rate": 1.0}
+    first = run(base)
+    assert first.save is not None
+    assert run({**base, "rate": 2.0}).follow == first.save
+    # Following in vain twice is enough to learn from.
+    for mass in (2.0, 3.0):
+        assert run({**base, "mass": mass}).follow == first.save
+    assert run({**base, "mass": 4.0}) == PhysicsPlan()
+    assert run({**base, "rate": 3.0}).follow == first.save
+    # The same motion asked for again, and a point scored on its own.
+    again = run({"mass": 4.0, "rate": 2.0})
+    assert again.save is not None
+    assert run({"mass": 4.0, "rate": 3.0}).follow == again.save
+    assert run({**base, "mass": 5.0}, alone=True).save is not None
+    # Two points of one wave do not both record their motion.
+    assert segment.plan({**base, "mass": 6.0}, alone=True).save is not None
+    assert segment.plan({"mass": 6.0, "rate": 2.0}, True) == PhysicsPlan()
+
+    segment = SegmentPhysics(str(tmp_path))
+    run({"mass": 1.0})
+    for mass in (2.0, 3.0):
+        run({"mass": mass})
+    assert run({"mass": 1.0}, alone=True) == PhysicsPlan()
 
 
 def test_a_fit_is_the_same_with_reuse(tmp_path: Any) -> None:
