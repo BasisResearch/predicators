@@ -112,6 +112,25 @@ def test_a_short_drop_does_not_break_a_jug() -> None:
     p.disconnect(env._physics_client_id)
 
 
+@pytest.mark.parametrize("limit", [0.05, 0.03])
+def test_the_goal_states_the_drop_that_breaks_a_jug(limit: float) -> None:
+    """Every level's goal gives the drop at which a jug breaks, and a jug let
+    go just above and just below that height above the table shows it."""
+    env = _make_env(boil_jug_breaks_on_fall=True, boil_jug_break_drop=limit)
+    for task in env.get_train_tasks() + env.get_test_tasks():
+        assert task.goal_nl is not None
+        assert f"breaks when it drops more than {limit:g} m" in task.goal_nl
+        assert "A broken jug loses the level." in task.goal_nl
+    for drop, broken in ((limit - 0.01, 0.0), (limit + 0.01, 1.0)):
+        state = env.reset("train", 0)
+        jug = next(o for o in state if o.type.name == "jug")
+        raised = state.copy()
+        raised.set(jug, "z", state.get(jug, "z") + drop)
+        env._set_state(raised)
+        assert _idle(env, 25).get(jug, "broken") == broken
+    p.disconnect(env._physics_client_id)
+
+
 def test_the_default_boil_has_no_shelf_and_no_broken_feature() -> None:
     """Both options are off by default."""
     env = _make_env()

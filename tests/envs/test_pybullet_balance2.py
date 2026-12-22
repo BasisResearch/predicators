@@ -17,8 +17,9 @@ from predicators.code_sim_learning.scene_loader import SceneLayout, load_scene
 from predicators.code_sim_learning.scene_manifest import GeneratedAsset, \
     build_scene_manifest
 from predicators.envs import create_new_env
-from predicators.envs.pybullet_balance2 import FALL_TILT, Balance2Evaluator, \
-    PyBulletBalance2Env, block_tilt, fallen_blocks
+from predicators.envs.pybullet_balance2 import FALL_MIN_CLEARANCE, FALL_TILT, \
+    Balance2Evaluator, PyBulletBalance2Env, block_tilt, fall_rule_text, \
+    fallen_blocks
 from predicators.ground_truth_models import get_gt_nsrts, get_gt_options
 from predicators.settings import CFG
 from predicators.structs import Action, Object, State
@@ -528,6 +529,20 @@ def test_beam_of_rolled_blocks_rests_like_a_level_one(env, rolls):
     assert max(block_tilt(states[-1], b) for b in _spans(states[-1])) < 0.05
     assert env._Balanced_holds(states[-1], [env._fixed_leg])
     assert task.evaluator.terminated_trajectory(states)
+
+
+def test_the_test_goal_states_the_fall_rule(env):
+    """The test goal says which block has fallen, with the numbers of
+    ``fallen_blocks``; a fall in training loses nothing, and its goal does not
+    speak of one."""
+    goal = env.get_test_tasks()[0].goal_nl
+    assert fall_rule_text() in goal
+    assert f"tilted more than {FALL_TILT:g} rad" in goal
+    assert f"more than {FALL_MIN_CLEARANCE:g} m higher" in goal
+    assert goal.count("the level is lost") == 1
+    assert fall_rule_text() in Balance2Evaluator(
+        set(), lose_on_fall=True).objective_description()
+    assert "fallen" not in env.get_train_tasks()[0].goal_nl
 
 
 def test_what_counts_as_a_fall(env):
