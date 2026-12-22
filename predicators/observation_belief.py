@@ -29,6 +29,10 @@ Two ways of judging how long an object has rested:
   a window of frames when the means of the window's two halves differ by
   less than a few standard errors of that difference on every noisy
   feature.
+
+Both read an object's frames through :func:`_readings`: a grasp or a
+release starts a new run, and the hand carries a held object's readings
+with it.
 """
 
 from __future__ import annotations
@@ -39,6 +43,7 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 import numpy as np
 # SciPy exports ndtr and ndtri through compiled ufuncs.
 # pylint: disable=no-name-in-module
+from scipy.spatial.transform import Rotation
 from scipy.special import ndtr, ndtri
 from scipy.stats import chi2
 
@@ -47,6 +52,7 @@ from predicators import utils
 from predicators.observation_noise import EXACT_TYPES, ObservationNoise
 from predicators.structs import GroundAtom, Object, Predicate, State
 
+_POSITION = ("x", "y", "z")
 # A feature's recorded (lo, hi) range.
 Range = Tuple[float, float]
 
@@ -153,6 +159,87 @@ def _rest_window(series: Dict[str, np.ndarray], sigmas_by_feat: Dict[str,
     return best
 
 
+# The hand turned about the vertical alone when its own axes lean apart by
+# at most this many radians: then a held object's yaw turns with it.
+_LEAN_TOL = 0.02
+_YAWS = frozenset({"rot", "yaw"})
+
+
+def _hand_pose(state: State) -> Optional[Tuple[np.ndarray, Rotation]]:
+    """The hand's position and orientation in ``state``, or None without a
+    robot whose features give its position."""
+    for obj in state:
+        names = obj.type.feature_names
+        if obj.type.name in EXACT_TYPES and set(_POSITION) <= set(names):
+            angles = [
+                float(state.get(obj, f)) if f in names else 0.0
+                for f in ("roll", "tilt", "wrist")
+            ]
+            return (np.array([float(state.get(obj, f)) for f in _POSITION]),
+                    Rotation.from_euler("xyz", angles))
+    return None
+
+
+def _readings(frames: Sequence[State], name: str,
+              noisy: Dict[str, float]) -> Dict[str, np.ndarray]:
+    """The readings of object ``name``'s ``noisy`` features that say where it
+    is at the last of ``frames``, oldest first.
+
+    Who holds an object is observed exactly, and a grasp or a release
+    moves it, so the readings before the latest of either are left out:
+    a lift of a few noise sigmas is otherwise taken for noise about the
+    place the object was picked from. The hand's pose is exact too, so
+    each reading of an object in the hand is carried to where the hand
+    has moved it since; it is left out, with those before it, when the
+    hand has tipped the object, whose own angles do not follow then.
+    """
+    own = []
+    for state in frames:
+        match = [o for o in state if o.name == name]
+        if match:
+            own.append((state, match[0]))
+    state, obj = own[-1]
+    if "is_held" in obj.type.feature_names:
+        gripped = [s.get(o, "is_held") > 0.5 for s, o in own]
+        start = len(own) - 1
+        while start > 0 and gripped[start - 1] == gripped[-1]:
+            start -= 1
+        own = own[start:]
+        hand = _hand_pose(state)
+        if gripped[-1] and hand is not None and set(_POSITION) <= set(noisy):
+            return _carried_readings(own, noisy, hand)
+    return {
+        feat: np.array([float(s.get(o, feat)) for s, o in own])
+        for feat in noisy
+    }
+
+
+def _carried_readings(own: Sequence[Tuple[State, Object]],
+                      noisy: Dict[str, float],
+                      hand: Tuple[np.ndarray, Rotation]) \
+        -> Dict[str, np.ndarray]:
+    """The readings ``own`` of an object the hand has held throughout, each
+    carried by the hand's motion since then to its latest pose ``hand``."""
+    rows: List[Dict[str, float]] = []
+    for state, obj in reversed(own):
+        then = _hand_pose(state)
+        if then is None:
+            break
+        turn = hand[1] * then[1].inv()
+        matrix = turn.as_matrix()
+        if np.linalg.norm(matrix[:2, 2]) > _LEAN_TOL or matrix[2, 2] < 0.0:
+            break
+        row = {feat: float(state.get(obj, feat)) for feat in noisy}
+        carried = hand[0] + turn.apply([row[f] for f in _POSITION] - then[0])
+        row.update(zip(_POSITION, map(float, carried)))
+        yaw = float(np.arctan2(matrix[1, 0], matrix[0, 0]))
+        for feat in _YAWS & set(noisy):
+            row[feat] = float(_wrap(np.asarray(row[feat] + yaw)))
+        rows.append(row)
+    rows.reverse()
+    return {feat: np.array([row[feat] for row in rows]) for feat in noisy}
+
+
 def smooth_frames(frames: Sequence[State], noise: ObservationNoise,
                   window: int, sigmas: float) -> BeliefFrame:
     """The belief over the latest of ``frames`` (the observed views of one
@@ -170,7 +257,6 @@ def smooth_frames(frames: Sequence[State], noise: ObservationNoise,
     spread: Dict[Tuple[str, str], float] = {}
     frames_used: Dict[str, int] = {}
     recent = list(frames[-max(int(window), 1):])
-    by_name = [{o.name: o for o in s} for s in recent]
     for obj in latest:
         if obj.type.name in EXACT_TYPES:
             continue
@@ -181,18 +267,7 @@ def smooth_frames(frames: Sequence[State], noise: ObservationNoise,
         }
         if not noisy:
             continue
-        # Only the frames that carry this object, contiguous at the end.
-        present = [m for m in by_name if obj.name in m]
-        held = [s for s, m in zip(recent, by_name)
-                if obj.name in m][-len(present):]
-        series = {
-            feat: np.array([
-                s.get(m[obj.name], feat)
-                for s, m in zip(held, [{o.name: o
-                                        for o in s} for s in held])
-            ])
-            for feat in noisy
-        }
+        series = _readings(recent, obj.name, noisy)
         angular = set(getattr(obj.type, "angular_features", ()))
         n = _rest_window(series, noisy, angular, window, sigmas)
         frames_used[obj.name] = n
@@ -315,7 +390,6 @@ def change_point_belief(
     belief = latest.copy()
     out = BeliefFrame(frame=belief)
     recent = list(frames[-max(int(window), 1):])
-    by_name = [{o.name: o for o in s} for s in recent]
     for obj in latest:
         if obj.type.name in EXACT_TYPES:
             continue
@@ -326,13 +400,7 @@ def change_point_belief(
         }
         if not noisy:
             continue
-        held = [(s, m[obj.name]) for s, m in zip(recent, by_name)
-                if obj.name in m]
-        # Only the frames that carry this object, contiguous at the end.
-        series = {
-            feat: np.array([float(s.get(o, feat)) for s, o in held])
-            for feat in noisy
-        }
+        series = _readings(recent, obj.name, noisy)
         angular = set(getattr(obj.type, "angular_features", ())) | {
             f
             for f in noisy if ranges.get(f, (0.0, 0.0)) == (-np.pi, np.pi)
@@ -436,7 +504,6 @@ def initial_frame_belief(episodes: Sequence[Sequence[State]],
 _MOTION_P = 1e-4
 _SPANS = 2
 _LINE_FIT_P = 0.01
-_POSITION = ("x", "y", "z")
 
 
 def _line_velocity(
