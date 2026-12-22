@@ -479,12 +479,12 @@ class GlobalSettings:
     # model tools know nothing about it either.
     continual_obs_noise_declared = True
     # The first observation of every episode (a level's start, and again
-    # after each reset) gives every object's exact pose; the later ones
-    # carry the noise. Scalar readings keep their noise, and what no
-    # observation shows stays hidden. The state belief keeps an object at
-    # that exact pose until something may have moved it
-    # (predicators/start_poses.py). For the state-based setting: a camera's
-    # first image is no exact pose.
+    # after each reset) is exact in every feature it shows; the later ones
+    # carry the noise, and what no observation shows stays hidden. The
+    # state belief keeps an object at that exact pose until something may
+    # have moved it, and a noisy reading that is no pose, such as a level,
+    # until the next observation (predicators/start_poses.py). For the
+    # state-based setting: a camera's first image is no exact pose.
     continual_exact_first_observation = False
     # The execution-time belief (docs/uncertainty/design.md, sections
     # 3.3 and 3.6; predicators/observation_belief.py). Under a declared

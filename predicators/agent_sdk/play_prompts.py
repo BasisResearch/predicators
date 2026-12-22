@@ -390,13 +390,16 @@ def build_play_system_prompt(
                         "rehearsal_game_over_gate",
                         share=f"{CFG.continual_rehearsal_game_over_gate:.0%}"))
             if CFG.continual_rehearsal_safe_plan:
+                spread = render(
+                    "play_system", "start_spread_exact"
+                    if noise.exact_first else "start_spread_noisy").strip()
+                if noise.exact_first and noise.scalar > 0.0:
+                    spread += "\n" + render(
+                        "play_system", "start_spread_exact_readings").strip()
                 sections.append(
                     render("play_system",
                            "rehearsal_safe_plan",
-                           start_spread=render(
-                               "play_system",
-                               "start_spread_exact" if noise.exact_first else
-                               "start_spread_noisy").strip()))
+                           start_spread=spread))
             if CFG.belief_keep_cut_ranges:
                 sections.append(render("play_system", "cut_ranges"))
             if CFG.continual_rehearsal_still_start:

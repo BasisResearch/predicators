@@ -1,7 +1,7 @@
 """Which bodies still stand where an exact first observation showed them.
 
 Under ``continual_exact_first_observation`` the first observation of an
-episode gives every object's exact pose, and the later ones carry noise.
+episode is exact, and the later ones carry noise.
 A body that nothing has moved is still at that pose, so the state belief
 keeps it there without spread. :class:`StartPoses` reads an episode's
 observations in order and drops a body as soon as it may have moved. It
@@ -26,6 +26,10 @@ A body is dropped when
 
 A dropped body stays dropped until the next episode. The belief then
 rests on its readings, which are many by the time a hand arrives.
+
+A noisy reading that is no pose, such as a level, is known exactly at the
+first observation alone. Nothing need touch a body to change one, so no
+observation shows that it still has its first value after a step.
 """
 
 from __future__ import annotations
@@ -129,6 +133,9 @@ class StartPoses:
         # The bodies that were held or have shifted: they can push others.
         self._movers: Set[str] = set()
         self._started = False
+        # The first observation's readings that are no poses, by object and
+        # feature; none from the next observation on.
+        self._readings: Dict[str, Dict[str, float]] = {}
         self._poses: Dict[str, Dict[str, float]] = {}
 
     def fork(self) -> "StartPoses":
@@ -137,7 +144,8 @@ class StartPoses:
 
     def poses(self) -> Dict[str, Dict[str, float]]:
         """Object name -> the exact value of each of its noisy pose features,
-        for the bodies that have not moved."""
+        for the bodies that have not moved; at the first observation, of every
+        noisy feature of every object."""
         return self._poses
 
     def step(self, view: State) -> None:
@@ -153,19 +161,22 @@ class StartPoses:
         self._started = True
         self._hand = self._hand_of(view)
         for obj in view:
-            sigmas = {
-                feat: self._noise.feature_sigma(obj.type, feat)
-                for feat in obj.type.feature_names
-                if self._noise.is_pose(obj.type, feat)
-                and self._noise.feature_sigma(obj.type, feat) > 0.0
-            }
+            sigmas = {}
+            for feat in obj.type.feature_names:
+                sigma = self._noise.feature_sigma(obj.type, feat)
+                if sigma <= 0.0:
+                    continue
+                if self._noise.is_pose(obj.type, feat):
+                    sigmas[feat] = sigma
+                else:
+                    self._readings.setdefault(obj.name, {})[feat] = float(
+                        view.get(obj, feat))
             if not sigmas:
                 continue
             self._bodies[obj.name] = _Body(view, obj, sigmas)
+            self._unmoved.add(obj.name)
             if self._held(view, obj):
                 self._movers.add(obj.name)
-            else:
-                self._unmoved.add(obj.name)
         self._switches = self._switches_of(view)
         self._publish()
 
@@ -188,8 +199,9 @@ class StartPoses:
             name
             for name in still if not self._near(self._bodies[name], pushers)
         }
-        if still != self._unmoved:
+        if still != self._unmoved or self._readings:
             self._unmoved = still
+            self._readings = {}
             self._publish()
 
     def _pushers(self, view: State,
@@ -221,6 +233,8 @@ class StartPoses:
                     map(float, self._bodies[name].pose)))
             for name in sorted(self._unmoved)
         }
+        for name, readings in self._readings.items():
+            self._poses.setdefault(name, {}).update(readings)
 
     def _switched(self, view: State) -> bool:
         """Whether a noise-free reading that is no pose has changed."""

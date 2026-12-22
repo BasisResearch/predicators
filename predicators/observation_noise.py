@@ -53,7 +53,7 @@ class ObservationNoise:
     # Whether the agent's contract states the sigmas (the base case) or
     # the agent has to find the noise itself (the harder ablation).
     declared: bool = True
-    # Whether an episode's first observation gives the exact poses.
+    # Whether an episode's first observation is exact.
     exact_first: bool = False
 
     @classmethod
@@ -121,7 +121,9 @@ class ObservationNoise:
             parts.append(f"orientation sigma {self.orientation:g} rad")
         if self.scalar > 0.0:
             parts.append(f"reading sigma {self.scalar:g}")
-        first = ("; exact poses in the first observation of each attempt"
+        exact = "exact poses and readings" if self.scalar > 0.0 else \
+            "exact poses"
+        first = (f"; {exact} in the first observation of each attempt"
                  if self.exact_first else "")
         return (", ".join(parts) +
                 " on object features (robot exact; one draw per step" + first +
@@ -152,12 +154,13 @@ class ObservationNoise:
     def _first_line(self) -> str:
         """What the first observation of an attempt shows, as a sentence that
         follows :meth:`describe`'s; empty when it is noisy as well."""
-        if not self.exact_first or (self.position <= 0.0
-                                    and self.orientation <= 0.0):
+        if not self.exact_first or not self.enabled:
             return ""
+        readings = (" and the exact value of every reading"
+                    if self.scalar > 0.0 else "")
         return (". The first observation of each level, and the first after "
-                "each reset, gives the exact pose of every object; later "
-                "ones have noise")
+                f"each reset, gives the exact pose of every object{readings}; "
+                "later ones have noise")
 
     def perturb(self,
                 state: State,
@@ -166,8 +169,7 @@ class ObservationNoise:
         """A copy of ``state`` as the agent observes it.
 
         ``first`` says that ``state`` opens an episode: under
-        ``exact_first`` its poses stay exact, and only scalar readings
-        get noise.
+        ``exact_first`` it gets no noise at all.
 
         Noisy features get one fresh draw each; the rest of ``data`` and
         the ``latent`` block are copied unchanged. The copy is the
@@ -179,13 +181,12 @@ class ObservationNoise:
         reads can carry the true state under the view.
         """
         view = sanitize_state(state)
+        exact = first and self.exact_first
         for obj, arr in view.data.items():
-            if obj.type.name in EXACT_TYPES:
+            if exact or obj.type.name in EXACT_TYPES:
                 continue
             for i, feat in enumerate(obj.type.feature_names):
                 sigma = self.feature_sigma(obj.type, feat)
-                if first and self.exact_first and self.is_pose(obj.type, feat):
-                    continue
                 if sigma > 0.0:
                     arr[i] += rng.normal(0.0, sigma)
         if state.latent is not None:

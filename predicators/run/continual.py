@@ -1012,7 +1012,7 @@ class ContinualRun:
 
     def _starts_level(self, state: State) -> bool:
         """Whether ``state`` has every body where the exact first observation
-        of the level in progress shows it."""
+        of the level in progress shows it, with the same readings."""
         if self._noise is None or not self._noise.exact_first or \
                 not self._level_episodes:
             return False
@@ -1025,7 +1025,8 @@ class ContinualRun:
             float(first.get(obj, feat)) -
             float(state.get(by_name[obj.name], feat))) <= 1e-6 for obj in first
                    for feat in obj.type.feature_names
-                   if self._noise.is_pose(obj.type, feat))
+                   if self._noise.is_pose(obj.type, feat)
+                   or self._noise.feature_sigma(obj.type, feat) > 0.0)
 
     def level_initial_frame(self, level: int,
                             episodes: Sequence[Sequence[State]]) -> State:

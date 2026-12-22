@@ -242,6 +242,9 @@ Few frames of the scene spread the start poses of its movable objects too: `Wait
 An object that nothing has moved since the first observation stands at its exact pose in every draw, so a level's start needs no `Wait` to sharpen it.
 The poses of an object that has moved spread over the draws: `Wait` lines while the scene rests narrow that spread, and a note of the rehearsal says how many frames the belief has of it and how much a Wait helps.
 
+<!-- section: start_spread_exact_readings -->
+The noisy readings, such as a level, are exact in the first observation only: from the next observation on they spread over the draws too.
+
 <!-- section: cut_ranges -->
 A smaller declared range is no evidence.
 When a parameter's range in `simulator.py` is smaller than in an earlier version, or moved, the fit tries the values taken out and reports which of them the recordings exclude and which they STILL ALLOW.

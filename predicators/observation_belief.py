@@ -98,6 +98,9 @@ class BeliefFrame:
     # The objects nothing has moved since the episode's exact first
     # observation, at the pose it gave (:func:`stand_unmoved`).
     unmoved: Set[str] = field(default_factory=set)
+    # The (object name, feature) readings that are no poses and that the
+    # exact first observation gives, at that observation alone.
+    exact_readings: Set[Tuple[str, str]] = field(default_factory=set)
 
     def max_spread(self) -> float:
         """The largest standard error in the frame, 0 when exact."""
@@ -125,8 +128,13 @@ class BeliefFrame:
                              if feat in obj.type.feature_names and (
                                  obj.name, feat) not in self.spread)
             parts.insert(0, f"{pose} ({why}, exact)")
+            readings = ", ".join(f"{feat} {self.frame.get(obj, feat):.4f}"
+                                 for feat in obj.type.feature_names
+                                 if (obj.name, feat) in self.exact_readings)
+            if readings:
+                parts.insert(1, f"{readings} (first observation, exact)")
             if obj.name not in self.frames_used:
-                return f"{obj.name}: {parts[0]}"
+                return f"{obj.name}: " + ", ".join(parts)
         n = self.frames_used.get(obj.name, 1)
         return (f"{obj.name}: " + ", ".join(parts) +
                 f" ({n} frame{'s' if n != 1 else ''})")
@@ -564,20 +572,33 @@ def stand_fixed(belief: BeliefFrame, poses: Mapping[str, Mapping[str, float]],
 
 def stand_unmoved(belief: BeliefFrame,
                   poses: Mapping[str, Mapping[str, float]]) -> BeliefFrame:
-    """``belief`` with each object of ``poses`` (object name -> pose features)
-    at the exact pose the episode's first observation gave it, without spread.
+    """``belief`` with each object of ``poses`` (object name -> features) at
+    the exact values the episode's first observation gave it, without spread.
 
-    ``poses`` holds the objects nothing has moved since
+    ``poses`` holds the pose of the objects nothing has moved since, and at
+    the first observation itself the other noisy readings too
     (:class:`start_poses.StartPoses`, which judges that). An object the
-    scene's file has fixed keeps that label.
+    scene's file has fixed keeps that label, and what the file gives.
     """
-    placed = {
-        name: pose
-        for name, pose in poses.items() if name not in belief.fixed
-    }
+    placed: Dict[str, Dict[str, float]] = {}
+    for name, values in poses.items():
+        known = {
+            feat: value
+            for feat, value in values.items()
+            if name not in belief.fixed or (name, feat) in belief.spread
+        }
+        if known:
+            placed[name] = known
     if not placed:
         return belief
-    return replace(_pin(belief, placed), unmoved=set(placed))
+    readings = {
+        (name, feat)
+        for name, values in placed.items() for feat in values
+        if feat not in POSE_FEATURES and (name, feat) not in belief.angular
+    }
+    return replace(_pin(belief, placed),
+                   unmoved=set(placed) - belief.fixed,
+                   exact_readings=readings)
 
 
 def _pin(belief: BeliefFrame,

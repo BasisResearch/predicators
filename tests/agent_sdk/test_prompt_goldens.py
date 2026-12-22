@@ -511,13 +511,15 @@ def test_golden_continual_system_ablation(arm):
 
 @pytest.mark.parametrize("arm", ["empiric", "direct", "scene"])
 @pytest.mark.parametrize("exact", [True, False])
+@pytest.mark.parametrize("scalar", [0.0, 0.07])
 def test_the_prompt_says_when_the_first_observation_is_exact(
-        arm: str, exact: bool) -> None:
+        arm: str, scalar: float, exact: bool) -> None:
     """Every arm's prompt has the one line, once, and only under the flag; and
     then no rehearsal advice asks for frames of a level's untouched start."""
     utils.reset_config({
         "continual_obs_noise_position": 0.01,
         "continual_obs_noise_orientation": 0.02,
+        "continual_obs_noise_scalar": scalar,
         "belief_joint_draws": 16,
         "continual_rehearsal_gate": True,
         "continual_rehearsal_safe_plan": True,
@@ -534,14 +536,17 @@ def test_the_prompt_says_when_the_first_observation_is_exact(
                 partially_observable=True))
     else:
         text = build_scene_simulator_system_prompt(["run_python"] + tools, [])
+    readings = " and the exact value of every reading" if scalar else ""
     line = ("The first observation of each level, and the first after each "
-            "reset, gives the exact pose of every object; later ones have "
-            "noise")
+            f"reset, gives the exact pose of every object{readings}; later "
+            "ones have noise")
     assert text.count(line) == int(exact)
     if arm == "empiric":
         assert ("so a level's start needs no `Wait`" in text) == exact
         assert ("Few frames of the scene spread the start poses" in text) == \
             (not exact)
+        assert ("are exact in the first observation only" in text) == \
+            (exact and bool(scalar))
     utils.reset_config({})
 
 

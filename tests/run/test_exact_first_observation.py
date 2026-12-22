@@ -9,25 +9,28 @@ import pytest
 
 from predicators import observation_noise, utils
 from predicators.envs import create_new_env
+from predicators.observation_belief import belief_draw, change_point_belief, \
+    stand_unmoved
 from predicators.run.continual import ContinualRun
 from predicators.settings import CFG
+from predicators.start_poses import StartPoses
 from predicators.structs import Action
 from scripts.cluster_utils import generate_run_configs
 from tests.run.test_continual import _config, _make, _Preempted
 
 _ENVS = [
     "domino_turn_v2_general", "balance2_v2_general", "balloons_general",
-    "boil_v5_general", "fan_v3_general"
+    "boil_v5_general", "fan_v3_general", "bridge_general",
+    "domino_high_friction_turn"
 ]
 
 
 def _poses(state: Any) -> Dict[Any, float]:
-    """Every pose reading of every object, by object and feature."""
+    """Every noisy value of every object, by object and feature."""
     noise = observation_noise.ObservationNoise.from_cfg()
     return {(obj.name, feat): float(state.get(obj, feat))
             for obj in state for feat in obj.type.feature_names
-            if noise.is_pose(obj.type, feat)
-            and noise.feature_sigma(obj.type, feat) > 0.0}
+            if noise.feature_sigma(obj.type, feat) > 0.0}
 
 
 def _zero(env: Any) -> Action:
@@ -180,8 +183,12 @@ def test_a_branch_from_the_start_opens_exact(tmp_path: Any,
 def test_every_launch_setting_opens_exact(name: str, arm: str,
                                           tmp_path: Any) -> None:
     """In each benchmark setting, for EMPIRIC and Direct, the first frame of
-    both levels holds the true poses and later ones do not, and readings that
-    carry sensor noise keep it."""
+    both levels is the truth in every noisy feature, later ones are not, and
+    the belief at the first one draws it alone.
+
+    The first frame shows no feature or memory that a later one does
+    not.
+    """
     config = next(
         iter(
             generate_run_configs("empiric/benchmark.yaml",
@@ -217,6 +224,18 @@ def test_every_launch_setting_opens_exact(name: str, arm: str,
                       if noise.feature_sigma(obj.type, feat) > 0.0
                       and not noise.is_pose(obj.type, feat)]
             assert bool(gauges) == (noise.scalar > 0.0)
-            assert all(first.get(o, f) != truth.get(o, f) for o, f in gauges)
+            assert first.allclose(truth)
+            assert set(first) == set(later) and vars(first).keys() == \
+                vars(later).keys() and first.latent == later.latent
+            assert getattr(first, "privileged", None) is None
+            reader = StartPoses(noise)
+            reader.step(first)
+            belief = stand_unmoved(
+                change_point_belief([first], noise, 64, 0.01), reader.poses())
+            assert belief.max_spread() == 0.0
+            assert _poses(belief_draw(belief, rng)) == _poses(truth)
+            reader.step(later)
+            assert all(feat not in reader.poses().get(obj.name, {})
+                       for obj, feat in gauges)
     finally:
         p.disconnect(env._physics_client_id)

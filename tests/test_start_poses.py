@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from predicators.observation_belief import belief_draw, change_point_belief, \
-    stand_unmoved
+    stand_fixed, stand_unmoved
 from predicators.observation_noise import ObservationNoise
 from predicators.start_poses import StartPoses
 from predicators.structs import Object, State, Type
@@ -52,15 +52,62 @@ def test_the_first_observation_is_exact_and_the_next_is_not():
         assert views[1].get(obj, "x") != _scene().get(obj, "x")
 
 
-def test_scalar_readings_stay_noisy_in_the_first_observation():
-    """Only poses are exact: a gauge keeps its noise."""
-    jug = Type("jug", ["x", "y", "z", "heat"], sensor_features=["heat"])
-    obj = Object("jug", jug)
-    truth = State({obj: np.array([0.1, 0.2, 0.3, 0.5])})
-    noise = ObservationNoise(position=0.01, scalar=0.07, exact_first=True)
-    view = noise.perturb(truth, np.random.default_rng(0), first=True)
-    assert view[obj][:3] == pytest.approx(truth[obj][:3], abs=0.0)
-    assert view.get(obj, "heat") != 0.5
+_JUG = Type("jug", ["x", "y", "z", "heat", "is_held"],
+            sensor_features=["heat"])
+_jug, _still = Object("jug", _JUG), Object("still", _JUG)
+_GAUGED = ObservationNoise(position=0.01, scalar=0.07, exact_first=True)
+
+
+def _gauged(held=0.0):
+    return State({
+        _hand: np.array([0.0, 0.0, 1.0, 0.04]),
+        _jug: np.array([0.5, 0.0, 0.4, 0.5, held]),
+        _still: np.array([2.0, 0.0, 0.4, 0.0, 0.0]),
+    })
+
+
+@pytest.mark.parametrize("held", [0.0, 1.0])
+def test_a_reading_is_known_exactly_at_the_first_observation_alone(held):
+    """A level can change with no touch, so the next observation ends what the
+    first one told of it, while the pose of a body at rest stays."""
+    reader, views = _watch([_gauged(held)], noise=_GAUGED)
+    assert views[0].allclose(_gauged(held))
+    belief = stand_unmoved(change_point_belief(views, _GAUGED, 64, 0.01),
+                           reader.poses())
+    assert belief.max_spread() == 0.0
+    rng = np.random.default_rng(0)
+    for _ in range(4):
+        assert belief_draw(belief, rng).allclose(_gauged(held))
+    assert "heat 0.5000 (first observation, exact)" in belief.object_line(_jug)
+
+    reader, views = _watch([_gauged(held)] * 2, noise=_GAUGED)
+    belief = stand_unmoved(change_point_belief(views, _GAUGED, 64, 0.01),
+                           reader.poses())
+    assert ("still", "x") not in belief.spread
+    assert (("jug", "x") in belief.spread) == bool(held)
+    for obj in (_jug, _still):
+        assert belief.spread[(obj.name, "heat")] > 0.0
+        assert "(first observation" not in belief.object_line(obj)
+        assert len(
+            {belief_draw(belief, rng).get(obj, "heat")
+             for _ in range(4)}) == 4
+
+
+def test_a_fixed_object_has_exact_readings_too():
+    """The scene's file gives a fixed object's pose, never its readings."""
+    reader, views = _watch([_gauged()], noise=_GAUGED)
+    belief = change_point_belief(views, _GAUGED, 64, 0.01)
+    belief = stand_fixed(belief, {"still": {
+        "x": 2.0,
+        "y": 0.0,
+        "z": 0.4
+    }}, _GAUGED)
+    assert belief.spread[("still", "heat")] > 0.0
+    belief = stand_unmoved(belief, reader.poses())
+    assert belief.max_spread() == 0.0
+    assert belief.fixed == {"still"} and belief.unmoved == {"jug"}
+    line = belief.object_line(_still)
+    assert "fixed in the scene" in line and "heat 0.0000" in line
 
 
 @pytest.mark.parametrize("seed", range(5))
@@ -166,6 +213,10 @@ def test_the_declared_text_says_what_is_exact():
     """Every prompt and the noise footer build on these two texts."""
     line = "The first observation of each level"
     assert line in _NOISE.describe() and "exact poses" in _NOISE.summary()
+    assert "every reading" not in _NOISE.describe()
+    assert "and readings" not in _NOISE.summary()
+    assert "exact value of every reading" in _GAUGED.describe()
+    assert "exact poses and readings" in _GAUGED.summary()
     noisy = ObservationNoise(position=0.01, orientation=0.05)
     assert line not in noisy.describe()
     assert "exact poses" not in noisy.summary()
