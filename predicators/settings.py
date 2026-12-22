@@ -1446,8 +1446,15 @@ class GlobalSettings:
     # Any other contact leaves the verdict to the replay. A knife-edge
     # link flips on the solver noise the replay's collision masks add:
     # round 31's seed 4 was rejected as "owed to the robot's body" though
-    # only a fingertip touched the green. Rehearsals always replay.
+    # only a fingertip touched the green. Rehearsals always replay, unless
+    # rehearsal_contact_verdict is on.
     domino_contact_verdict = False
+    # Whether a rollout in the agent's scene-built model gets the same rule
+    # under domino_contact_verdict: the model notes what its robot touched
+    # in each action, and a clean push needs no replay there either. Off:
+    # a rehearsal always replays, and with the general skill library it
+    # replays the canonical push, not the agent's.
+    rehearsal_contact_verdict = False
     # Whether the Domino goal text under domino_contact_verdict adds that
     # a rehearsal always makes the replay. An arm with no rehearsal of the
     # harness turns it off, and its goal text states the rule alone.

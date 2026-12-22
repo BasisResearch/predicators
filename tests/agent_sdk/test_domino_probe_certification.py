@@ -217,6 +217,76 @@ def test_subclass_trials_have_real_evaluator_verdicts(
         real.dispose()
 
 
+@pytest.mark.parametrize("same_rule", [False, True])
+def test_a_clean_push_in_a_scene_model_needs_no_replay(
+        same_rule: bool, monkeypatch: Any) -> None:
+    """A fingertip push that wins in the agent's model is replayed only while
+    rehearsals do not follow the real level's contact rule; one that an arm
+    link helped is replayed under both."""
+    utils.reset_config({
+        "env": "pybullet_domino",
+        "seed": 0,
+        "num_train_tasks": 0,
+        "num_test_tasks": 1,
+        "domino_initialize_at_finished_state": True,
+        "domino_use_domino_blocks_as_target": True,
+        "domino_use_continuous_place": True,
+        "domino_has_glued_dominos": False,
+        "domino_test_turn_ratio": 0.0,
+        "domino_true_friction": 0.1,
+        "domino_planning_friction": 0.1,
+        "domino_contact_verdict": True,
+        "rehearsal_contact_verdict": same_rule,
+    })
+    real: Any = create_new_env("pybullet_domino",
+                               do_cache=False,
+                               use_gui=False)
+    task = real.get_test_tasks()[0].task
+    candidate = _scene_class(real, task.init)(use_gui=False)
+    task = dataclasses.replace(task, init=sanitize_state(task.init))
+    replays: List[Any] = []
+
+    def replay(*args: Any, **kwargs: Any) -> Tuple[bool, str]:
+        replays.append((args, kwargs))
+        return False, "a replay: refused"
+
+    monkeypatch.setattr(cascade_probe, "run_model_cascade_probe", replay)
+    try:
+        options = get_gt_options("pybullet_domino", skill_library="composite")
+        push = next(o for o in options if o.name == "Push")
+        start = next(o for o in task.init if o.type.name == "domino"
+                     and DominoComponent._StartBlock_holds(task.init, [o]))
+        robot = next(o for o in task.init if o.type.name == "robot")
+        option = push.ground([robot, start], np.array([0.04, 0.05]))
+        model = _OracleOptionModel(options, candidate.simulate)
+        model.get_next_state_and_num_actions(task.init, option)
+        assert model.last_trajectory is not None
+        states = list(model.last_trajectory.states)
+        labels = [("Push", (robot.name, start.name),
+                   (0.04, 0.05))] * (len(states) - 1)
+        hold = model.last_trajectory.actions[-1]
+        for _ in range(100):
+            states.append(candidate.simulate(states[-1], hold))
+            labels.append(labels[0])
+        assert all(atom.holds(states[-1]) for atom in task.goal)
+        sim_states: List[Any] = [s.simulator_state for s in states[1:]]
+        carried = [c.get("robot_touches") for c in sim_states]
+        assert all((c is not None) is same_rule for c in carried)
+        assert task.evaluator.solved(states, labels,
+                                     sim_env=candidate) is same_rule
+        assert bool(replays) is not same_rule
+        if same_rule:
+            assert (start.name, True) in {t for c in carried for t in c}
+            helped: Any = states[-1].copy()
+            helped.simulator_state["robot_touches"] = ((start.name, False), )
+            assert not task.evaluator.solved(
+                states + [helped], labels + labels[:1], sim_env=candidate)
+            assert replays
+    finally:
+        candidate.dispose()
+        real.dispose()
+
+
 def test_joint_rehearsal_settles_noisy_draws_and_certifies_them() -> None:
     """On the Domino engine under observation noise, each joint draw's rollout
     starts from its settled state, with every domino back on the table, and the

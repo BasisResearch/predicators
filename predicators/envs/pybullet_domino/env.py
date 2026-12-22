@@ -48,6 +48,28 @@ from predicators.structs import Action, EnvironmentTask, GroundAtom, Object, \
     Observation, ParameterizedOption, Predicate, State, TaskEvaluator
 
 
+def clean_push_in_states(states: Sequence[State], first_action: int,
+                         greens: Sequence[Object]) -> bool:
+    """Whether the contacts that ``states`` carry show a clean push.
+
+    The rule of ``PyBulletDominoComposedEnv.clean_push_contacts`` for a
+    rollout in an agent's model, whose states each say what the
+    robot touched in the action that led to them. A state without that
+    record (one of the real episode, or a hand-made one) proves nothing.
+    """
+    dominoes = {obj.name for obj in states[0] if obj.type.name == "domino"}
+    allowed = {green.name for green in greens}
+    reached = states[first_action + 1:]
+    for state in reached:
+        carried = getattr(state, "simulator_state", None)
+        if not isinstance(carried, dict) or "robot_touches" not in carried:
+            return False
+        for name, by_fingertip in carried["robot_touches"]:
+            if name in dominoes and not (by_fingertip and name in allowed):
+                return False
+    return bool(reached)
+
+
 class DominoEvaluator(TaskEvaluator):
     """Task evaluator for min-block / system-ID tasks.
 
@@ -157,10 +179,15 @@ class DominoEvaluator(TaskEvaluator):
             return ok, detail
 
         def clean_push(first_action: int, greens: Sequence[Object]) -> bool:
-            return bool(
-                CFG.domino_contact_verdict and sim_env is not None
-                and hasattr(sim_env, "clean_push_contacts")
-                and sim_env.clean_push_contacts(states, first_action, greens))
+            if not CFG.domino_contact_verdict or sim_env is None:
+                return False
+            if hasattr(sim_env, "clean_push_contacts") and \
+                    sim_env.clean_push_contacts(states, first_action, greens):
+                return True
+            # An agent's model is not the world of the episode: the states
+            # of its rollouts carry what the robot touched.
+            return CFG.rehearsal_contact_verdict and \
+                clean_push_in_states(states, first_action, greens)
 
         verdict = check_cascade_legitimacy(
             states,

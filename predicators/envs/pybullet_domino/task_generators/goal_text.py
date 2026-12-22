@@ -32,7 +32,8 @@ CONTACT_VERIFICATION_NL = (
     "arm's body earn nothing.")
 
 # What that rule adds for an agent that rehearses its plans
-# (CFG.domino_goal_names_rehearsal).
+# (CFG.domino_goal_names_rehearsal), unless its rehearsals follow the same
+# rule (CFG.rehearsal_contact_verdict).
 REHEARSAL_REPLAY_NL = " A rehearsal always makes that replay."
 
 # What a solve that the evaluator rejects does to the level, and what a
@@ -54,7 +55,8 @@ def configured(goal_nl: str) -> str:
     """``goal_nl`` with the verification rule this run enforces."""
     if CFG.domino_contact_verdict:
         rule = CONTACT_VERIFICATION_NL
-        if CFG.domino_goal_names_rehearsal:
+        if CFG.domino_goal_names_rehearsal and \
+                not CFG.rehearsal_contact_verdict:
             rule += REHEARSAL_REPLAY_NL
         return goal_nl.replace(CASCADE_VERIFICATION_NL, rule)
     return goal_nl
