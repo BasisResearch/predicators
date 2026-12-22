@@ -231,6 +231,7 @@ Rehearse another step whose draws avoid it, or, if your model is wrong there, re
 <!-- section: rehearsal_safe_plan -->
 A rehearsed request is refused too, charging nothing, when any draw of its rehearsal ends the episode in GAME_OVER at any line of the plan: a lost draw is a world the data still allow.
 Find a plan that no draw loses, or settle what separates the lost draws: repair the model if it is wrong there, or collect data that rules their parameters out.
+Few frames of the scene spread the draws' start poses too: `Wait` lines while the scene rests narrow that spread, and a note of the rehearsal says how many frames the belief has and how much a Wait helps.
 While the scene moves, a plan that loses fewer draws than `Wait` lines alone from the same observation passes.
 
 <!-- section: rehearsal_still_start -->

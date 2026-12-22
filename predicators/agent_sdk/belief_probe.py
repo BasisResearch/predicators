@@ -937,7 +937,8 @@ def _belief_frames_note(ctx: Any, grounded: Sequence[Any]) -> Optional[str]:
         return None
     bodies, fewest = found
     window = max(int(CFG.continual_belief_window), 1)
-    sigma = ObservationNoise.from_cfg().position
+    noise = ObservationNoise.from_cfg()
+    sigma = noise.position
     if fewest >= window or sigma <= 0.0:
         return None
     count = f"{fewest} frame{'s' if fewest != 1 else ''}"
@@ -945,8 +946,12 @@ def _belief_frames_note(ctx: Any, grounded: Sequence[Any]) -> Optional[str]:
     # Four times the frames halve the spread.
     halve = (f" (a Wait of {3 * fewest} steps halves the spread)"
              if 4 * fewest <= window else "")
+    turn = (f" and {their} orientation spread "
+            f"{noise.orientation / fewest**0.5:.2g} rad"
+            if noise.orientation > 0.0 else "")
     return (f"The state belief has {count} of {', '.join(bodies)}, so "
-            f"{their} position spread is {sigma / fewest**0.5:.2g} m. While a "
+            f"{their} position spread is {sigma / fewest**0.5:.2g} m{turn}. "
+            "While a "
             "body stays at rest, each new frame narrows that spread as 1 / "
             f"sqrt(frames), to {sigma / window**0.5:.2g} m at {window} "
             "frames, so a Wait before this request makes these rollouts plan "
@@ -1680,14 +1685,21 @@ class _ProbeCore(_RolloutCore):
                 f"{len(over)} successful draw(s) exceeded the remaining "
                 f"execution step budget ({budget} low-level steps) - the "
                 "real executor would run out of steps.")
+        # What a Wait would narrow in the draws' start, for a rehearsal some
+        # draw does not win.
+        frames = (_belief_frames_note(ctx, grounded) if from_observation
+                  and not CFG.continual_point_values_only else None)
         stalled = _motion_failures([d["failure"] for d in results])
+        missed = sum(not d["success"] for d in results)
+        if frames is not None and missed and not stalled:
+            notices.append(
+                f"{missed} of the {n} draws did not win. Each draw starts "
+                f"from its own draw of the observed poses. {frames}")
         if stalled:
             motion = _motion_failure_note(
                 f"In {stalled} of the {n} draws a skill's controller failed.",
                 _failed_skills([d["failure"] for d in results]),
-                _skill_record(ctx),
-                _belief_frames_note(ctx, grounded)
-                if from_observation else None,
+                _skill_record(ctx), frames,
                 _belief_spread(ctx, grounded) if from_observation else None)
             if motion is not None:
                 notices.append(motion)
