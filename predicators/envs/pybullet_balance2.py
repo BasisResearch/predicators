@@ -97,12 +97,9 @@ def fallen_blocks(state: State) -> List[Object]:
     ]
 
 
-def fall_rule_text() -> str:
-    """The fall rule of a test level in words (see ``fallen_blocks``)."""
-    return ("While the robot holds no block, a span block that is tilted "
-            f"more than {FALL_TILT:g} rad from level with its centre more "
-            f"than {FALL_MIN_CLEARANCE:g} m higher than when it lies on the "
-            "table has fallen, and the level is lost.")
+# The fall rule of a test level in words. ``fallen_blocks`` is what counts.
+FALL_RULE_TEXT = ("If the beam tips off the leg, or a span block falls, the "
+                  "level is lost.")
 
 
 class Balance2Evaluator(TaskEvaluator):
@@ -202,7 +199,7 @@ class Balance2Evaluator(TaskEvaluator):
                      ", ".join(self.required_order) +
                      ". The reverse order is the same beam.")
         if self.lose_on_fall:
-            text += " " + fall_rule_text()
+            text += " " + FALL_RULE_TEXT
         return text
 
 
@@ -791,7 +788,7 @@ class PyBulletBalance2Env(PyBulletBalance2BaseEnv, PyBulletBridgeEnv):
                             f"{CFG.balance2_goal_robot_clearance:g} m away "
                             "from every block.")
             if test:
-                goal_nl += " " + fall_rule_text()
+                goal_nl += " " + FALL_RULE_TEXT
             tasks.append(
                 EnvironmentTask(init_state,
                                 goal_atoms,

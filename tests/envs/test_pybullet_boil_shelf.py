@@ -119,8 +119,10 @@ def test_the_goal_states_the_drop_that_breaks_a_jug(limit: float) -> None:
     env = _make_env(boil_jug_breaks_on_fall=True, boil_jug_break_drop=limit)
     for task in env.get_train_tasks() + env.get_test_tasks():
         assert task.goal_nl is not None
-        assert f"breaks when it drops more than {limit:g} m" in task.goal_nl
-        assert "A broken jug loses the level." in task.goal_nl
+        assert task.goal_nl.endswith(
+            "The jugs are glass. A jug that falls more than "
+            f"{'5' if limit == 0.05 else '3'} cm breaks, and a broken jug "
+            "loses the level.")
     for drop, broken in ((limit - 0.01, 0.0), (limit + 0.01, 1.0)):
         state = env.reset("train", 0)
         jug = next(o for o in state if o.type.name == "jug")

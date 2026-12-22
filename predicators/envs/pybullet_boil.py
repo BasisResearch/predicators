@@ -55,10 +55,9 @@ class BoilJugEvaluator(TaskEvaluator):
         return True, ""
 
     def objective_description(self) -> str:
-        return ("The jugs are glass. A jug breaks when it drops more than "
-                f"{CFG.boil_jug_break_drop:g} m while the robot does not hold "
-                "it, measured from the height at which it was last held or "
-                "at rest. A broken jug loses the level.")
+        return ("The jugs are glass. A jug that falls more than "
+                f"{100 * CFG.boil_jug_break_drop:g} cm breaks, and a broken "
+                "jug loses the level.")
 
 
 class PyBulletBoilEnv(PyBulletBoilBaseEnv):
