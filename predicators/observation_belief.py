@@ -95,6 +95,9 @@ class BeliefFrame:
     # The objects the scene's file has fixed in place, at the pose it gives
     # (:func:`stand_fixed`): no spread, and no draw moves them.
     fixed: Set[str] = field(default_factory=set)
+    # The objects nothing has moved since the episode's exact first
+    # observation, at the pose it gave (:func:`stand_unmoved`).
+    unmoved: Set[str] = field(default_factory=set)
 
     def max_spread(self) -> float:
         """The largest standard error in the frame, 0 when exact."""
@@ -102,7 +105,8 @@ class BeliefFrame:
 
     def shows(self, obj: Object) -> bool:
         """Whether the belief says more of ``obj`` than the latest frame."""
-        return obj.name in self.frames_used or obj.name in self.fixed
+        return (obj.name in self.frames_used or obj.name in self.fixed
+                or obj.name in self.unmoved)
 
     def object_line(self, obj: Object) -> str:
         """One object's belief in words: each noisy feature as ``value +-
@@ -113,12 +117,14 @@ class BeliefFrame:
             if key in self.spread:
                 parts.append(f"{feat} {self.frame.get(obj, feat):.4f}+-"
                              f"{self.spread[key]:.4f}")
-        if obj.name in self.fixed:
+        if obj.name in self.fixed or obj.name in self.unmoved:
+            why = ("fixed in the scene" if obj.name in self.fixed else
+                   "not moved since the first observation")
             pose = ", ".join(f"{feat} {self.frame.get(obj, feat):.4f}"
                              for feat in POSE_FEATURES
                              if feat in obj.type.feature_names and (
                                  obj.name, feat) not in self.spread)
-            parts.insert(0, f"{pose} (fixed in the scene, exact)")
+            parts.insert(0, f"{pose} ({why}, exact)")
             if obj.name not in self.frames_used:
                 return f"{obj.name}: {parts[0]}"
         n = self.frames_used.get(obj.name, 1)
@@ -537,30 +543,56 @@ def stand_fixed(belief: BeliefFrame, poses: Mapping[str, Mapping[str, float]],
     on the belief, never on a draw: a draw adds its own noise to the
     frame's, and would show fixed objects as moved that nothing moved.
     """
-    frame = belief.frame.copy()
-    fixed: Set[str] = set()
-    pinned: Set[Tuple[str, str]] = set()
-    for obj in frame:
+    placed: Dict[str, Dict[str, float]] = {}
+    for obj in belief.frame:
         stands = {
             feat: value
             for feat, value in poses.get(obj.name, {}).items()
             if feat in POSE_FEATURES and feat in obj.type.feature_names
         }
         if not stands or any(
-                _feature_gap(float(frame.get(obj, feat)), value) > max(
+                _feature_gap(float(belief.frame.get(obj, feat)), value) > max(
                     _MOVED_ATOL,
                     _MOVED_SIGMAS * noise.feature_sigma(obj.type, feat))
                 for feat, value in stands.items()):
             continue
-        fixed.add(obj.name)
-        for feat, value in stands.items():
+        placed[obj.name] = stands
+    if not placed:
+        return belief
+    return replace(_pin(belief, placed), fixed=set(placed))
+
+
+def stand_unmoved(belief: BeliefFrame,
+                  poses: Mapping[str, Mapping[str, float]]) -> BeliefFrame:
+    """``belief`` with each object of ``poses`` (object name -> pose features)
+    at the exact pose the episode's first observation gave it, without spread.
+
+    ``poses`` holds the objects nothing has moved since
+    (:class:`start_poses.StartPoses`, which judges that). An object the
+    scene's file has fixed keeps that label.
+    """
+    placed = {
+        name: pose
+        for name, pose in poses.items() if name not in belief.fixed
+    }
+    if not placed:
+        return belief
+    return replace(_pin(belief, placed), unmoved=set(placed))
+
+
+def _pin(belief: BeliefFrame,
+         placed: Mapping[str, Mapping[str, float]]) -> BeliefFrame:
+    """``belief`` with each named feature of each named object at the given
+    value, known exactly: no spread, and no draw moves it."""
+    frame = belief.frame.copy()
+    pinned: Set[Tuple[str, str]] = set()
+    for obj in frame:
+        for feat, value in placed.get(obj.name, {}).items():
             frame.set(obj, feat, value)
             pinned.add((obj.name, feat))
-    if not fixed:
-        return belief
     spread = {k: v for k, v in belief.spread.items() if k not in pinned}
     # An object left without a noisy feature needs no frames.
-    exact = fixed - {name for name, _ in spread}
+    exact = set(placed) - {name for name, _ in spread}
 
     def _noisy(names: Iterable[str]) -> List[str]:
         return [name for name in names if name not in exact]
@@ -585,8 +617,7 @@ def stand_fixed(belief: BeliefFrame, poses: Mapping[str, Mapping[str, float]],
                 for k, v in belief.sigmas.items() if k not in pinned},
         ranges={k: v
                 for k, v in belief.ranges.items() if k not in pinned},
-        angular=belief.angular - pinned,
-        fixed=fixed)
+        angular=belief.angular - pinned)
 
 
 # A body moves at the frame when a line through its recent readings has a

@@ -22,7 +22,7 @@ The evaluator judges the true state; a predicate on one noisy frame can disagree
 
 ## Oracle dynamics comparison
 
-The supplied simulator, which runs inside `sim` and is not exposed as source, contains the environment's mechanism dynamics and correct parameter values. The model is fixed for the entire run; do not edit it, fit parameters, or route predictions through another dynamics model. Current observations remain noisy and hidden execution state is not handed to you. You still choose experiments and actions, plan, rehearse, infer current state, and invent predicates. An oracle dynamics model does not supply an oracle controller or guarantee a successful plan from an uncertain current state.
+The supplied simulator, which runs inside `sim` and is not exposed as source, contains the environment's mechanism dynamics and correct parameter values. The model is fixed for the entire run; do not edit it, fit parameters, or route predictions through another dynamics model. Observations carry the declared noise, and hidden execution state is not handed to you. You still choose experiments and actions, plan, rehearse, infer current state, and invent predicates. An oracle dynamics model does not supply an oracle controller or guarantee a successful plan from an uncertain current state.
 
 ## Decision workflow
 

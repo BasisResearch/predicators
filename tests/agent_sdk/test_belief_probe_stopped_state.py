@@ -289,6 +289,16 @@ def test_a_motion_failure_says_how_few_frames_its_start_rests_on():
     assert ("estimates from noisy frames (0.01 m, 0.02 rad of noise each) to "
             "within about 0.01 m and 0.02 rad for the bodies this plan acts "
             "on") in res.text
+    # Nothing has moved the block since the exact first observation: neither
+    # its frames nor a Wait explain the failure.
+    ctx.current_belief = BeliefFrame(frame=ctx.current_observation.copy(),
+                                     frames_used={"block1": 1},
+                                     unmoved={"block0"})
+    _on_observation(sim, ctx)
+    res = sim.run("Move(block0:block)[0.95]", render=False)
+    assert "These rollouts plan on the exact poses of the first " in res.text
+    assert "The state belief has" not in res.text
+    assert "noisy frames" not in res.text
     # Four frames: a Wait can still narrow them, but no Wait within the
     # window halves the spread.
     ctx.current_belief = BeliefFrame(frame=ctx.current_observation.copy(),

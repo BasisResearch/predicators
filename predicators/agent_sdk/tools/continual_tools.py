@@ -3,9 +3,10 @@ session (docs/protocol/design.md, section 5.1).
 
 The tools translate agent commands into typed requests for the run's
 ``InteractionExecutor`` and format its results. The driver owns physical
-execution, including the inner skill-plan and primitive-policy loops. The
-protocol counts, records and enforces caps. Every tool result carries the
-ledger. Give-up is deferred until the conversation has saved its notes.
+execution, including the inner skill-plan and primitive-policy loops.
+The protocol counts, records and enforces caps. Every tool result
+carries the ledger. Give-up is deferred until the conversation has saved
+its notes.
 """
 from __future__ import annotations
 
@@ -119,10 +120,11 @@ class PlayState:
 def visible_atoms(ctx: ToolContext, frame: State) -> Set[GroundAtom]:
     """The atoms of ``frame`` under the arm's predicate vocabulary.
 
-    Under the protocol an arm starts with no env predicate (the allowlist
-    ``agent_sim_learn_kept_predicates_names`` can hand it some) and must not
-    see the env's full atom set through the observation; the protocol's own
-    view of the env atoms stays in the recording for analysis.
+    Under the protocol an arm starts with no env predicate (the
+    allowlist ``agent_sim_learn_kept_predicates_names`` can hand it
+    some) and must not see the env's full atom set through the
+    observation; the protocol's own view of the env atoms stays in the
+    recording for analysis.
     """
     return utils.abstract(frame, set(ctx.predicates))
 
@@ -130,13 +132,13 @@ def visible_atoms(ctx: ToolContext, frame: State) -> Set[GroundAtom]:
 def _identities(predicates: Iterable[Predicate]) -> Set[int]:
     """The predicate objects themselves, for membership by identity.
 
-    ``Predicate`` compares by name and argument types, so a predicate the arm
-    invents under an env predicate's name would otherwise pass as the env's:
-    the goal atoms would surface the moment the arm guessed the name (domino
-    m3, 2026-09-05, invented ``Toppled`` and was shown ``Toppled(domino_1)``
-    from then on) and its own classifier would be listed as the environment's.
-    An env predicate the allowlist keeps is the env's own object, so identity
-    keeps it env-origin.
+    ``Predicate`` compares by name and argument types, so a predicate
+    the arm invents under an env predicate's name would otherwise pass
+    as the env's: the goal atoms would surface the moment the arm
+    guessed the name (domino m3, 2026-09-05, invented ``Toppled`` and
+    was shown ``Toppled(domino_1)`` from then on) and its own classifier
+    would be listed as the environment's. An env predicate the allowlist
+    keeps is the env's own object, so identity keeps it env-origin.
     """
     return {id(p) for p in predicates}
 
@@ -167,8 +169,9 @@ def visible_goal(ctx: ToolContext, task: Task) -> List[str]:
     """The goal atoms the arm's vocabulary can express, as strings.
 
     Expressible means the goal atom's predicate object is in the arm's
-    vocabulary (an env predicate the allowlist kept), never a predicate of the
-    arm's own that shares the name: the goal stays its description until then.
+    vocabulary (an env predicate the allowlist kept), never a predicate
+    of the arm's own that shares the name: the goal stays its
+    description until then.
     """
     own = _identities(ctx.predicates)
     return sorted(str(a) for a in task.goal if id(a.predicate) in own)
@@ -177,8 +180,8 @@ def visible_goal(ctx: ToolContext, task: Task) -> List[str]:
 def context_status(ctx: ToolContext) -> str:
     """The ``[context]`` line: what the run's conversation holds.
 
-    Shown next to the ledger on every tool result and in every query, so the
-    agent can journal ahead of a compaction instead of after one.
+    Shown next to the ledger on every tool result and in every query, so
+    the agent can journal ahead of a compaction instead of after one.
     """
     if ctx.context_tokens is None:
         size = "size not reported yet"
@@ -281,10 +284,13 @@ def format_observation(obs: "ProtocolObservation",
     if with_state:
         lines.append("[objects]")
         lines.append(obs.frame.dict_str(indent=2, num_decimal_points=4))
-        if (obs.belief is not None and obs.belief.frames_used
+        if (obs.belief is not None
+                and (obs.belief.frames_used or obs.belief.unmoved)
                 and CFG.continual_uncertainty_decisions):
+            kept = (", or at its exact first pose until something may have "
+                    "moved it" if obs.belief.unmoved else "")
             lines.append("[belief] each object smoothed over the frames it "
-                         "rested through (value+-spread):")
+                         f"rested through{kept} (value+-spread):")
             lines.extend(belief_object_lines(obs.frame, obs.belief))
     if render_path:
         lines.append(f"[render] {render_path}")
@@ -417,9 +423,9 @@ def _motion_lines(
     """How many leading lines of a parsed request a rehearsal must repeat:
     every line up to its last line other than Wait.
 
-    Wait commands no motion, so the request runs as those lines and then a
-    request of Wait lines alone, which passes the rehearsal gate. A request of
-    Wait lines alone needs no rehearsal (0).
+    Wait commands no motion, so the request runs as those lines and then
+    a request of Wait lines alone, which passes the rehearsal gate. A
+    request of Wait lines alone needs no rehearsal (0).
     """
     for index in range(len(parsed), 0, -1):
         if parsed[index - 1][0].name != "Wait":
@@ -480,11 +486,11 @@ def build_continual_tools(
 ) -> List[Any]:
     """The ``SdkMcpTool`` instances of a play session.
 
-    ``save_render(tag)`` saves a render of the current state into the sandbox
-    and returns its sandbox-relative path, or ``None``. The model tools
-    (``run_python`` with the ``sim`` probe) are attached by the arm, not built
-    here. ``advice`` False leaves the advice on when to call a tool out of the
-    descriptions, for the direct agents.
+    ``save_render(tag)`` saves a render of the current state into the
+    sandbox and returns its sandbox-relative path, or ``None``. The
+    model tools (``run_python`` with the ``sim`` probe) are attached by
+    the arm, not built here. ``advice`` False leaves the advice on when
+    to call a tool out of the descriptions, for the direct agents.
     """
     # pylint: disable=import-outside-toplevel
     from claude_agent_sdk import tool
@@ -574,8 +580,8 @@ def build_continual_tools(
         request repeats its next lines (a Wait that lets a released body
         settle, say).
 
-        The request is then scored against that rehearsal's draws at the line
-        it reaches, as if the plan had run as one request.
+        The request is then scored against that rehearsal's draws at the
+        line it reaches, as if the plan had run as one request.
         """
         previous = plan_cursor.match
         if previous is None or plan_cursor.position is None:
@@ -617,9 +623,10 @@ def build_continual_tools(
         from the current observation began with the request's lines up to its
         last line other than Wait (``match``).
 
-        A request of Wait lines alone commands no motion and passes. Under
-        ``continual_training_ready_gate`` a training level asks for the same
-        once the model can rehearse (``training_rehearsal_gate``).
+        A request of Wait lines alone commands no motion and passes.
+        Under ``continual_training_ready_gate`` a training level asks
+        for the same once the model can rehearse
+        (``training_rehearsal_gate``).
         """
         if _motion_lines(parsed) == 0 or match is not None:
             return None
@@ -653,8 +660,8 @@ def build_continual_tools(
         refusal that charges nothing when the request's rehearsed plan wins in
         some draws and in too few of them.
 
-        A plan no draw wins is an experiment and passes. So does a request of
-        Wait lines alone, and any plan once the run has used
+        A plan no draw wins is an experiment and passes. So does a
+        request of Wait lines alone, and any plan once the run has used
         ``continual_training_ready_step_share`` of its steps.
         """
         if (not CFG.continual_training_ready_gate or match is None
@@ -703,10 +710,11 @@ def build_continual_tools(
         in the rehearsed plan, where the scene moves on its own, or, with the
         draws whose scene was still moving when those lines ended, could.
 
-        Those Wait lines must cover the request's own: a request that waits
-        longer than its rehearsal did is refused, since the draws say nothing
-        about the steps beyond. A request of Wait lines alone commands no
-        motion and passes: what it waits through is already under way.
+        Those Wait lines must cover the request's own: a request that
+        waits longer than its rehearsal did is refused, since the draws
+        say nothing about the steps beyond. A request of Wait lines
+        alone commands no motion and passes: what it waits through is
+        already under way.
         """
         limit = float(CFG.continual_rehearsal_game_over_gate)
         if (limit <= 0.0 or match is None or ctx.rehearsal_gate is None
@@ -867,9 +875,9 @@ def build_continual_tools(
         stopped more than half of the draws of the request's rehearsal at its
         next line or later, so the model did not run the plan.
 
-        A request of Wait lines alone commands no motion and passes. So does a
-        request whose own rehearsal ends before the failing line: the lines the
-        model can run stay open.
+        A request of Wait lines alone commands no motion and passes. So
+        does a request whose own rehearsal ends before the failing line:
+        the lines the model can run stay open.
         """
         if (not CFG.continual_rehearsal_runnable_plan or match is None
                 or ctx.rehearsal_gate is None or not ctx.rehearsal_gate()
@@ -1415,8 +1423,8 @@ def build_continual_tools(
         the rehearsal that scores a request of Wait lines alone, run by the
         harness on the joint belief when the agent ran none.
 
-        Returns ``scored`` unchanged for any other request, and None when the
-        model cannot rehearse the Wait.
+        Returns ``scored`` unchanged for any other request, and None
+        when the model cannot rehearse the Wait.
         """
         if (not CFG.continual_wait_check or scored is not None
                 or _motion_lines(parsed) != 0

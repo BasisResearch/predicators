@@ -47,6 +47,8 @@ FLAGS:
   continual_obs_noise_position: 0.01
   continual_obs_noise_orientation: 0.02
   continual_obs_noise_scalar: 0.0
+  # The first observation of each attempt gives the exact poses, for every arm.
+  continual_exact_first_observation: true
   agent_sdk_model_name: claude-opus-5
   agent_sdk_use_local_sandbox: true
   partially_observable: true

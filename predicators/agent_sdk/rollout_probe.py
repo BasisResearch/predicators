@@ -1,12 +1,12 @@
 """The rollout core of the probe classes: one deterministic rollout.
 
-``_RolloutCore`` holds a current state and runs a skill plan from it once, on
-the session's option model. It owns the state control (reset, snapshots), the
-readers (``state``, ``atoms``, ``render``), the plan parser and the forked
-single rollouts (``run_async``, ``gather``). It has no belief, no draw, no
-trial, no sweep and no plan search: ``belief_probe._ProbeCore`` adds those on
-top of it, and the supplied base simulator (``base_simulator_probe``) builds on
-this class alone.
+``_RolloutCore`` holds a current state and runs a skill plan from it
+once, on the session's option model. It owns the state control (reset,
+snapshots), the readers (``state``, ``atoms``, ``render``), the plan
+parser and the forked single rollouts (``run_async``, ``gather``). It
+has no belief, no draw, no trial, no sweep and no plan search:
+``belief_probe._ProbeCore`` adds those on top of it, and the supplied
+base simulator (``base_simulator_probe``) builds on this class alone.
 """
 
 from __future__ import annotations
@@ -106,14 +106,15 @@ def _attach_step_contacts(events: List[Dict[str, Any]],
                           step_dicts: List[Dict[str, Any]]) -> None:
     """Bucket recorded contact events into per-option-step summaries.
 
-    ``events`` come from ``stop_contact_recording`` (step-ordered, one env step
-    per low-level action, so cumulative ``num_actions`` gives the option-step
-    boundaries). Each step dict gains ``contacts``: one line per contact pair
-    with its 0-based action span within the step, robot links listed first. The
-    LAST step's bucket absorbs any events past the counted boundary: a
-    partially-executed failing option reports ``num_actions=0`` while the env
-    genuinely stepped, and dropping those events would blank the contacts of
-    exactly the step under diagnosis.
+    ``events`` come from ``stop_contact_recording`` (step-ordered, one
+    env step per low-level action, so cumulative ``num_actions`` gives
+    the option-step boundaries). Each step dict gains ``contacts``: one
+    line per contact pair with its 0-based action span within the step,
+    robot links listed first. The LAST step's bucket absorbs any events
+    past the counted boundary: a partially-executed failing option
+    reports ``num_actions=0`` while the env genuinely stepped, and
+    dropping those events would blank the contacts of exactly the step
+    under diagnosis.
     """
     idx = 0
     start = 0
@@ -237,9 +238,9 @@ def moved_before(start: State, end: State, limit: int = 3) -> str:
     ``_MOVED_BEFORE_FAILURE`` from where they started, farthest first, at most
     ``limit`` of them, as text; "" when none moved.
 
-    A skill that fails in the model often fails because the model put a body
-    somewhere else before the skill reached it (a part it did not hold attached
-    fell), so a failure says what had moved.
+    A skill that fails in the model often fails because the model put a
+    body somewhere else before the skill reached it (a part it did not
+    hold attached fell), so a failure says what had moved.
     """
     names = {obj.name: obj for obj in start}
     moved: List[Tuple[float, str]] = []
@@ -295,7 +296,8 @@ def _motion_failure_note(
     :func:`_belief_frames_note`) says how a Wait would sharpen the start, and
     ``spread`` (see :func:`_belief_spread`) how near the state belief puts the
     plan's bodies, which is far nearer than one frame's noise once they have
-    rested a while.
+    rested a while. A spread of zero says that they start from exact poses, so
+    the note then blames no noise.
 
     None when the observations are exact. Under
     ``continual_point_values_only`` the note is ``lead`` with the real
@@ -317,6 +319,10 @@ def _motion_failure_note(
                ". " if real else "")
     if CFG.continual_point_values_only:
         return f"{lead} {history}".rstrip() if real else None
+    if spread == (0.0, 0.0):
+        return (f"{lead} These rollouts plan on the exact poses of the first "
+                "observation: nothing has moved the bodies since. "
+                f"{history}").rstrip()
     sharpen = f"{frames} " if frames else ""
     if spread is None:
         start = ("these rollouts planned on positions with the observation "
@@ -354,9 +360,9 @@ _Probe = TypeVar("_Probe", bound="_RolloutCore")
 class _RolloutCore:
     """A current state and single rollouts of skill plans from it.
 
-    The "current state" is just a ``State`` object; ``run`` executes from it
-    (the option model resets the sim env from that state) and advances it to
-    the rollout's final state.
+    The "current state" is just a ``State`` object; ``run`` executes
+    from it (the option model resets the sim env from that state) and
+    advances it to the rollout's final state.
     """
 
     def __init__(self, ctx: "ToolContext"):
@@ -426,15 +432,15 @@ class _RolloutCore:
         """Set the current state to a task's initial state, optionally with
         object-feature overrides applied to a copy.
 
-        ``task_idx`` indexes ``train_tasks``, the levels reached so far (0 is
-        the first, the last is the current level); ``None`` uses the current
-        level. ``current=True`` starts instead from the last real observation
-        the session recorded (every env tool result refreshes it), with
-        inferred memory refreshed for the current model, so a rollout begins
-        where the environment is now; the level's goal stays the task, and
-        evaluator-scored modes (``solved``, ``require_solved``) are off, since
-        they reference the task's true initial state. Returns ``self`` so calls
-        chain.
+        ``task_idx`` indexes ``train_tasks``, the levels reached so far
+        (0 is the first, the last is the current level); ``None`` uses
+        the current level. ``current=True`` starts instead from the last
+        real observation the session recorded (every env tool result
+        refreshes it), with inferred memory refreshed for the current
+        model, so a rollout begins where the environment is now; the
+        level's goal stays the task, and evaluator-scored modes
+        (``solved``, ``require_solved``) are off, since they reference
+        the task's true initial state. Returns ``self`` so calls chain.
         """
         ctx = self._ctx
         _check_time_budget(ctx)
@@ -494,12 +500,13 @@ class _RolloutCore:
     def snapshot(self) -> int:
         """Bank a copy of the current state; returns an id for restore.
 
-        Snapshots rewind the ABSTRACT state only: replays from a restored
-        snapshot still share the session env's solver state and velocity
-        residuals, so repeated restore-and-run trials are correlated with each
-        other (and read optimistic vs. a fresh env). For honest reliability
-        estimates pass ``trials=N`` to ``run``, which uses a fresh physics env
-        per trial when the session provides one.
+        Snapshots rewind the ABSTRACT state only: replays from a
+        restored snapshot still share the session env's solver state and
+        velocity residuals, so repeated restore-and-run trials are
+        correlated with each other (and read optimistic vs. a fresh
+        env). For honest reliability estimates pass ``trials=N`` to
+        ``run``, which uses a fresh physics env per trial when the
+        session provides one.
         """
         sid = self._next_snapshot_id
         self._next_snapshot_id += 1
@@ -633,8 +640,8 @@ class _RolloutCore:
     def _sketch_scope(self) -> Any:
         """What plan text is parsed against at the current state:
 
-        ``(probe_task, options, predicates, types)``; the probe task starts at
-        the current state and carries no evaluator.
+        ``(probe_task, options, predicates, types)``; the probe task
+        starts at the current state and carries no evaluator.
         """
         ctx = self._ctx
         cur = self._require_state()
@@ -655,11 +662,12 @@ class _RolloutCore:
     def _parse_sketch(self, plan_text: str) -> Any:
         """Parse ``plan_text`` against the current state.
 
-        Returns ``(probe_task, sketch_steps, all_predicates, notices)``; the
-        probe task starts at the current state and carries no evaluator, and
-        ``notices`` lists parse caveats to surface (e.g. region annotations
-        ignored because ground samplers are off). Same grammar and parser as
-        ``skills_execute_plan``, plus ``~ [w]`` search regions.
+        Returns ``(probe_task, sketch_steps, all_predicates, notices)``;
+        the probe task starts at the current state and carries no
+        evaluator, and ``notices`` lists parse caveats to surface (e.g.
+        region annotations ignored because ground samplers are off).
+        Same grammar and parser as ``skills_execute_plan``, plus ``~
+        [w]`` search regions.
         """
         # pylint: disable=import-outside-toplevel
         from predicators.agent_sdk import bilevel_sketch
@@ -972,8 +980,9 @@ class _RolloutCore:
     def _model_tag(self) -> Optional[str]:
         """Identity of the current belief model, stamped on handles.
 
-        The sandbox ``simulator.py`` mtime: cheap, monotone under the agent's
-        edits, and enough to flag results that predate the current file.
+        The sandbox ``simulator.py`` mtime: cheap, monotone under the
+        agent's edits, and enough to flag results that predate the
+        current file.
         """
         sandbox = getattr(self._ctx, "sandbox_dir", None)
         if not sandbox:
@@ -1072,12 +1081,13 @@ class _RolloutCore:
     def _require_state(self) -> State:
         """Current state, following the harness's task pointer.
 
-        The probe instance outlives individual solve queries while the harness
-        re-points ``ctx.current_task`` per task; silently probing the PREVIOUS
-        task's layout (identical object names, so plans would parse and run) is
-        the stale-current-task bug class. When the tracked current task
-        changes, reset to the new task's init and drop the old task's snapshots
-        (restoring one would mix tasks).
+        The probe instance outlives individual solve queries while the
+        harness re-points ``ctx.current_task`` per task; silently
+        probing the PREVIOUS task's layout (identical object names, so
+        plans would parse and run) is the stale-current-task bug class.
+        When the tracked current task changes, reset to the new task's
+        init and drop the old task's snapshots (restoring one would mix
+        tasks).
         """
         if self._state is None:
             self.reset()

@@ -231,9 +231,16 @@ Rehearse another step whose draws avoid it, or, if your model is wrong there, re
 <!-- section: rehearsal_safe_plan -->
 A rehearsed request is refused too, charging nothing, when any draw of its rehearsal ends the episode in GAME_OVER at any line of the plan: a lost draw is a world the data still allow.
 Find a plan that no draw loses, or settle what separates the lost draws: repair the model if it is wrong there, or collect data that rules their parameters out.
-Few frames of the scene spread the start poses of its movable objects too: `Wait` lines while the scene rests narrow that spread, and a note of the rehearsal says how many frames the belief has of them and how much a Wait helps.
+__START_SPREAD__
 An object the scene file has fixed in place stands at its exact pose in every draw.
 While the scene moves, a plan that loses fewer draws than `Wait` lines alone from the same observation passes.
+
+<!-- section: start_spread_noisy -->
+Few frames of the scene spread the start poses of its movable objects too: `Wait` lines while the scene rests narrow that spread, and a note of the rehearsal says how many frames the belief has of them and how much a Wait helps.
+
+<!-- section: start_spread_exact -->
+An object that nothing has moved since the first observation stands at its exact pose in every draw, so a level's start needs no `Wait` to sharpen it.
+The poses of an object that has moved spread over the draws: `Wait` lines while the scene rests narrow that spread, and a note of the rehearsal says how many frames the belief has of it and how much a Wait helps.
 
 <!-- section: cut_ranges -->
 A smaller declared range is no evidence.

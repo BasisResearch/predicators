@@ -20,7 +20,8 @@ import math
 import os
 import time
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, \
+    Set, Tuple
 
 import numpy as np
 from gym.spaces import Box
@@ -32,7 +33,7 @@ from predicators.code_sim_learning.model_state import memory_noise_note
 from predicators.envs import BaseEnv
 from predicators.observation_belief import BeliefFrame, atom_fractions, \
     belief_draw, change_point_belief, initial_frame_belief, likely_atoms, \
-    smooth_frames, stand_fixed, with_motion
+    smooth_frames, stand_fixed, stand_unmoved, with_motion
 from predicators.observation_noise import ObservationNoise, noise_or_none, \
     step_rng
 from predicators.run import paths
@@ -47,6 +48,7 @@ from predicators.run.recording import LevelRecording, restore_actions, \
 from predicators.run.scorecard import EpisodeRecord, LevelCard, RunCard, \
     launch_claude_account
 from predicators.settings import CFG
+from predicators.start_poses import StartPoses
 from predicators.structs import Action, Dataset, EnvironmentTask, \
     EpisodeEvaluation, GroundAtom, ParameterizedOption, Predicate, State, \
     Task, _Option, step_option_labels
@@ -651,6 +653,12 @@ class ContinualRun:
         # atoms and the data file all show the one draw of that step.
         self._noise = noise_or_none(ObservationNoise.from_cfg())
         self._observed_views: Dict[Tuple[int, int, int], State] = {}
+        # What nothing has moved since the exact first observation
+        # (continual_exact_first_observation): the reader of the current
+        # episode's observations, and the poses it kept after each step.
+        self._start_poses_key: Optional[Tuple[int, int]] = None
+        self._start_poses: Optional[StartPoses] = None
+        self._start_poses_at: List[Dict[str, Dict[str, float]]] = []
         self._model_state_key: Optional[Any] = None
         self._model_state_tracker: Optional[Any] = None
         self._model_state_count = 0
@@ -854,7 +862,8 @@ class ContinualRun:
         if not self._belief_on or not self._level_episodes:
             return None
         _, lv = self._require_level()
-        belief = self._belief_over(self._latest_views(), lv.index)
+        belief = self._belief_over(self._latest_views(), lv.index,
+                                   self._unmoved_poses())
         return replace(belief, frame=self._execution_frame(belief.frame))
 
     @staticmethod
@@ -877,9 +886,43 @@ class ContinualRun:
             for k, s in enumerate(states)
         ]
 
-    def _belief_over(self, views: Sequence[State], level: int) -> BeliefFrame:
+    def _read_start_poses(self) -> Optional[StartPoses]:
+        """The reader of which bodies nothing has moved since the current
+        episode's exact first observation, brought up to its latest one; None
+        without that observation."""
+        if self._noise is None or not self._noise.exact_first or \
+                not self._level_episodes:
+            return None
+        _, lv = self._require_level()
+        episode = self._level_episodes[-1]
+        key = (lv.index, episode["episode"])
+        if key != self._start_poses_key or self._start_poses is None:
+            self._start_poses_key = key
+            self._start_poses = StartPoses(self._noise)
+            self._start_poses_at = []
+        states = episode["states"]
+        for index in range(len(self._start_poses_at), len(states)):
+            self._start_poses.step(
+                self._observed(states[index], lv.index, episode["episode"],
+                               index))
+            self._start_poses_at.append(self._start_poses.poses())
+        return self._start_poses
+
+    def _unmoved_poses(self, step: int = -1) -> Dict[str, Dict[str, float]]:
+        """The exact poses of the bodies nothing had moved by ``step`` of the
+        current episode (default: its latest)."""
+        if self._read_start_poses() is None or not self._start_poses_at:
+            return {}
+        return self._start_poses_at[step]
+
+    def _belief_over(
+            self, views: Sequence[State], level: int,
+            unmoved: Mapping[str, Mapping[str, float]]) -> BeliefFrame:
         """The belief over the last of ``views``, the latest observed views of
-        an episode on ``level``, oldest first; without the model's memory."""
+        an episode on ``level``, oldest first; without the model's memory.
+
+        ``unmoved`` gives the bodies known to stand at an exact pose.
+        """
         assert self._noise is not None
         window = max(int(CFG.continual_belief_window), 1)
         frames = list(views)[-window:]
@@ -892,6 +935,7 @@ class ContinualRun:
                                    float(CFG.continual_belief_sigmas))
         belief = stand_fixed(belief, self._approach.fixed_object_poses(level),
                              self._noise)
+        belief = stand_unmoved(belief, unmoved)
         if CFG.continual_belief_velocities:
             count = max(int(CFG.continual_belief_velocity_frames), 1)
             belief = with_motion(belief,
@@ -915,16 +959,32 @@ class ContinualRun:
         level, episode, now = lv.index, self._episode_index(), runner.num_steps
         deployed = self._approach.rule_parameter_values()
 
+        # A draw from the current step goes on with what the episode's
+        # frames say of the bodies that have not moved. One from the level's
+        # start opens an episode, so its first view is exact.
+        reader = self._read_start_poses() if from_observation else None
+        unmoved = reader.fork() if reader is not None else None
+        opens = not from_observation and self._starts_level(start)
+        if opens and self._noise is not None:
+            unmoved = StartPoses(self._noise)
+
         def observe(state: State, step: int) -> State:
             bare = copy.copy(state)
             bare.latent = None
-            return self._view_of(
-                bare, step_rng(CFG.seed, level, episode, now, (6, draw, step)))
+            view = self._view_of(bare,
+                                 step_rng(CFG.seed, level, episode, now,
+                                          (6, draw, step)),
+                                 first=opens and step == 0)
+            if unmoved is not None:
+                unmoved.step(view)
+            return view
 
         def believe(views: List[State]) -> State:
             if not self._belief_on:
                 return views[-1]
-            return self._belief_over(views, level).frame
+            return self._belief_over(
+                views, level,
+                unmoved.poses() if unmoved is not None else {}).frame
 
         views: List[State] = []
         tracker = None
@@ -945,6 +1005,23 @@ class ContinualRun:
             if tracker is not None and start.latent is not None:
                 tracker.resume(start.latent)
         return observer
+
+    def _starts_level(self, state: State) -> bool:
+        """Whether ``state`` has every body where the exact first observation
+        of the level in progress shows it."""
+        if self._noise is None or not self._noise.exact_first or \
+                not self._level_episodes:
+            return False
+        _, lv = self._require_level()
+        episode = self._level_episodes[-1]
+        first = self._observed(episode["states"][0], lv.index,
+                               episode["episode"], 0)
+        by_name = {obj.name: obj for obj in state}
+        return all(obj.name in by_name and abs(
+            float(first.get(obj, feat)) -
+            float(state.get(by_name[obj.name], feat))) <= 1e-6 for obj in first
+                   for feat in obj.type.feature_names
+                   if self._noise.is_pose(obj.type, feat))
 
     def level_initial_frame(self, level: int,
                             episodes: Sequence[Sequence[State]]) -> State:
@@ -970,8 +1047,12 @@ class ContinualRun:
                 episodes, self._noise, window,
                 float(CFG.continual_belief_motion_hazard))
             self._initial_cache[key] = cached
-        return stand_fixed(cached, self._approach.fixed_object_poses(level),
-                           self._noise)
+        belief = stand_fixed(cached, self._approach.fixed_object_poses(level),
+                             self._noise)
+        # The first observation gives the exact start.
+        start = StartPoses(self._noise)
+        start.step(episodes[0][0])
+        return stand_unmoved(belief, start.poses())
 
     def start_draws(self, num: int) -> List[State]:
         """Draws of the initial state of the level in progress, from the pooled
@@ -1187,10 +1268,11 @@ class ContinualRun:
             for k, tracker in enumerate(self._redraw_trackers):
                 if tracker is None or tracker.failed:
                     continue
-                view = self._noise.perturb(
-                    states[index],
-                    step_rng(CFG.seed, lv.index, episode["episode"], index,
-                             (7, k)))
+                view = self._noise.perturb(states[index],
+                                           step_rng(CFG.seed, lv.index,
+                                                    episode["episode"], index,
+                                                    (7, k)),
+                                           first=index == 0)
                 if CFG.continual_belief_velocities:
                     sim_state = getattr(view, "simulator_state", None)
                     if isinstance(sim_state, dict):
@@ -1233,10 +1315,11 @@ class ContinualRun:
             smooth: List[State] = []
             for k in range(len(frames)):
                 if k not in cache:
-                    cache[k] = change_point_belief(
-                        frames[max(0, k - window + 1):k + 1],
-                        self._noise, window,
-                        float(CFG.continual_belief_motion_hazard)).frame
+                    cache[k] = stand_unmoved(
+                        change_point_belief(
+                            frames[max(0, k - window + 1):k + 1], self._noise,
+                            window, float(CFG.continual_belief_motion_hazard)),
+                        self._unmoved_poses(k)).frame
                 smooth.append(cache[k])
             frames = smooth
         return frames, list(step_option_labels(actions))
@@ -1455,17 +1538,21 @@ class ContinualRun:
         key = (level, episode, step)
         view = self._observed_views.get(key)
         if view is None:
-            view = self._view_of(state, step_rng(CFG.seed, level, episode,
-                                                 step))
+            view = self._view_of(state,
+                                 step_rng(CFG.seed, level, episode, step),
+                                 first=step == 0)
             self._observed_views[key] = view
         return view
 
-    def _view_of(self, state: State, rng: np.random.Generator) -> State:
+    def _view_of(self,
+                 state: State,
+                 rng: np.random.Generator,
+                 first: bool = False) -> State:
         """What the agent observes of ``state``, with the channel's noise drawn
-        from ``rng``."""
+        from ``rng``; ``first`` for the observation that opens an episode."""
         if self._noise is None:
             return sanitize_state(state)
-        view = self._noise.perturb(state, rng)
+        view = self._noise.perturb(state, rng, first)
         if CFG.continual_belief_velocities:
             # No reading shows a body's velocity.
             sim_state = getattr(view, "simulator_state", None)
@@ -1919,6 +2006,7 @@ class ContinualRun:
                 "orientation": self._noise.orientation,
                 "scalar": self._noise.scalar,
                 "declared": self._noise.declared,
+                "exact_first": self._noise.exact_first,
             }),
         })
         self._flush()

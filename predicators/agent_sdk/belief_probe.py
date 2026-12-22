@@ -980,9 +980,14 @@ def _belief_frames_note(ctx: Any, grounded: Sequence[Any]) -> Optional[str]:
     turn = (f" and {their} orientation spread "
             f"{noise.orientation / fewest**0.5:.2g} rad"
             if noise.orientation > 0.0 else "")
-    exact = (" The objects fixed in the scene stand at their exact poses in "
-             "every draw."
-             if getattr(ctx.current_belief, "fixed", None) else "")
+    stands = [
+        text for name, text in (
+            ("fixed", "fixed in the scene"),
+            ("unmoved", "not moved since the first observation"),
+        ) if getattr(ctx.current_belief, name, None)
+    ]
+    exact = (f" The objects {' or '.join(stands)} stand at their exact poses "
+             "in every draw." if stands else "")
     return (f"The state belief has {count} of {', '.join(bodies)}, so "
             f"{their} position spread is {sigma / fewest**0.5:.2g} m{turn}. "
             "While a "
@@ -997,13 +1002,18 @@ def _fewest_frames(ctx: Any,
     """The bodies a plan acts on (its steps' objects, else every noisy body)
     that the state belief has the fewest frames of, and how many; None without
     the belief the last observation showed."""
-    used = getattr(getattr(ctx, "current_belief", None), "frames_used", None)
+    belief = getattr(ctx, "current_belief", None)
+    used = getattr(belief, "frames_used", None)
     if not used:
         return None
-    names = [
-        obj.name for option in grounded
-        for obj in getattr(option, "objects", ()) if obj.name in used
-    ] or list(used)
+    named = {
+        obj.name
+        for option in grounded for obj in getattr(option, "objects", ())
+    }
+    names = [name for name in used if name in named]
+    if not names and named & set(getattr(belief, "unmoved", None) or ()):
+        return None
+    names = names or list(used)
     fewest = min(used[name] for name in names)
     return sorted({n for n in names if used[n] == fewest}), fewest
 
@@ -1014,7 +1024,8 @@ def _belief_spread(ctx: Any,
     a plan acts on: one frame's noise over the square root of the fewest frames
     it has of them, up to ``continual_belief_window``.
 
-    None without the belief the last observation showed.
+    None without the belief the last observation showed, and zeros when
+    nothing has moved those bodies since the exact first observation.
     """
     # pylint: disable=import-outside-toplevel
     from predicators.observation_noise import ObservationNoise
@@ -1023,7 +1034,9 @@ def _belief_spread(ctx: Any,
     # pylint: enable=import-outside-toplevel
     found = _fewest_frames(ctx, grounded)
     if found is None:
-        return None
+        unmoved = getattr(getattr(ctx, "current_belief", None), "unmoved",
+                          None)
+        return (0.0, 0.0) if unmoved else None
     frames = max(1, min(found[1], max(int(CFG.continual_belief_window), 1)))
     noise = ObservationNoise.from_cfg()
     return noise.position / frames**0.5, noise.orientation / frames**0.5
@@ -1246,7 +1259,7 @@ class _ProbeCore(_RolloutCore):
         import numpy as np
 
         from predicators.observation_belief import BeliefFrame, \
-            atom_fractions, smooth_frames, stand_fixed
+            atom_fractions, smooth_frames, stand_fixed, stand_unmoved
         from predicators.observation_noise import ObservationNoise
         from predicators.settings import CFG
 
@@ -1272,6 +1285,7 @@ class _ProbeCore(_RolloutCore):
         assert isinstance(belief, BeliefFrame)
         if not from_observation:
             belief = stand_fixed(belief, _fixed_poses(shown, current), noise)
+            belief = stand_unmoved(belief, self._exact_start(current, noise))
         num_draws = int(
             draws if draws is not None else CFG.continual_belief_draws)
         self._belief_draw_calls += 1
@@ -1289,6 +1303,18 @@ class _ProbeCore(_RolloutCore):
                                 {str(a): f
                                  for a, f in fractions.items()},
                                 from_observation, num_draws)
+
+    def _exact_start(self, current: State,
+                     noise: Any) -> Dict[str, Dict[str, float]]:
+        """The poses the first observation gave exactly, when ``current`` is a
+        level's unchanged start; else none."""
+        # pylint: disable-next=import-outside-toplevel
+        from predicators.start_poses import StartPoses
+        if not self._pristine:
+            return {}
+        start = StartPoses(noise)
+        start.step(current)
+        return start.poses()
 
     def _run_belief_draws(self, probe_task: Task, grounded: List[Any],
                           sketch_steps: Any, all_predicates: Any,
@@ -1327,7 +1353,10 @@ class _ProbeCore(_RolloutCore):
                                     (self._instance_id + 1) +
                                     self._belief_draw_calls)
         starts: List[State] = []
-        fixed = _fixed_poses(belief, current)
+        fixed = {
+            **_fixed_poses(belief, current),
+            **self._exact_start(current, noise)
+        }
         for _ in range(num_draws):
             if from_belief:
                 assert isinstance(belief, BeliefFrame)

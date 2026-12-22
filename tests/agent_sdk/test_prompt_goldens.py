@@ -23,6 +23,8 @@ from predicators.agent_sdk import play_prompts
 from predicators.agent_sdk.prompt_templates import _PROMPTS_DIR, \
     load_sections, placeholders, render
 from predicators.agent_sdk.sandbox_prompts import build_claude_md
+from predicators.agent_sdk.scene_simulator_prompts import \
+    build_scene_simulator_system_prompt
 from predicators.agent_sdk.tools.continual_tools import CONTINUAL_TOOL_NAMES, \
     play_tool_names
 from predicators.approaches.agent_continual_frozen_approach import \
@@ -504,6 +506,42 @@ def test_golden_continual_system_ablation(arm):
         assert "tests physical-parameter uncertainty" not in text
         assert "margin across models" not in text
         assert "what uncertainty could change" not in text
+    utils.reset_config({})
+
+
+@pytest.mark.parametrize("arm", ["empiric", "direct", "scene"])
+@pytest.mark.parametrize("exact", [True, False])
+def test_the_prompt_says_when_the_first_observation_is_exact(
+        arm: str, exact: bool) -> None:
+    """Every arm's prompt has the one line, once, and only under the flag; and
+    then no rehearsal advice asks for frames of a level's untouched start."""
+    utils.reset_config({
+        "continual_obs_noise_position": 0.01,
+        "continual_obs_noise_orientation": 0.02,
+        "belief_joint_draws": 16,
+        "continual_rehearsal_gate": True,
+        "continual_rehearsal_safe_plan": True,
+        "continual_exact_first_observation": exact,
+    })
+    tools = play_tool_names(CONTINUAL_TOOL_NAMES)
+    if arm == "direct":
+        text = play_prompts.build_play_system_prompt(tools, model_contract="")
+    elif arm == "empiric":
+        tools = ["run_python"] + tools
+        text = play_prompts.build_play_system_prompt(
+            tools,
+            model_contract=play_prompts.build_model_contract(
+                partially_observable=True))
+    else:
+        text = build_scene_simulator_system_prompt(["run_python"] + tools, [])
+    line = ("The first observation of each level, and the first after each "
+            "reset, gives the exact pose of every object; later ones have "
+            "noise")
+    assert text.count(line) == int(exact)
+    if arm == "empiric":
+        assert ("so a level's start needs no `Wait`" in text) == exact
+        assert ("Few frames of the scene spread the start poses" in text) == \
+            (not exact)
     utils.reset_config({})
 
 

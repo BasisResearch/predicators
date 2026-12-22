@@ -1,6 +1,7 @@
 """Contains global, immutable settings.
 
-Anything that varies between runs should be a command-line arg (args.py).
+Anything that varies between runs should be a command-line arg
+(args.py).
 """
 
 import os
@@ -470,6 +471,14 @@ class GlobalSettings:
     # where the agent has to find the noise itself and the harness's
     # model tools know nothing about it either.
     continual_obs_noise_declared = True
+    # The first observation of every episode (a level's start, and again
+    # after each reset) gives every object's exact pose; the later ones
+    # carry the noise. Scalar readings keep their noise, and what no
+    # observation shows stays hidden. The state belief keeps an object at
+    # that exact pose until something may have moved it
+    # (predicators/start_poses.py). For the state-based setting: a camera's
+    # first image is no exact pose.
+    continual_exact_first_observation = False
     # The execution-time belief (docs/uncertainty/design.md, sections
     # 3.3 and 3.6; predicators/observation_belief.py). Under a declared
     # channel the observation carries, beside the raw frame, the
@@ -3328,8 +3337,8 @@ class GlobalSettings:
 def arm_settings(approach: str) -> Dict[str, Any]:
     """The settings that make ``approach`` its benchmark arm, or none.
 
-    The tables live in ``agent_sdk/arms.py``, which the sandbox's python may
-    not import; there the settings keep their defaults.
+    The tables live in ``agent_sdk/arms.py``, which the sandbox's python
+    may not import; there the settings keep their defaults.
     """
     try:
         # pylint: disable-next=import-outside-toplevel
