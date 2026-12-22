@@ -21,6 +21,7 @@ from predicators.code_sim_learning.utils import stamp_physical_spec_scales
 from predicators.envs import create_new_env
 from predicators.envs.pybullet_env import PyBulletEnv
 from predicators.ground_truth_models import get_gt_options
+from predicators.observation_belief import POSE_FEATURES
 from predicators.pybullet_helpers import studio_visuals
 from predicators.run.continual import ContinualRun
 from predicators.run.level_players import create_level_player
@@ -797,3 +798,64 @@ def test_manifest_lists_visual_only_bodies(tmp_path: Any) -> None:
             assert all(
                 max(abs(a - b) for a, b in zip(position, center)) > 1e-6
                 for center in walls)
+
+
+def test_a_rehearsal_s_draws_keep_the_scene_s_fixed_objects(
+        tmp_path: Any, monkeypatch: Any) -> None:
+    """At the first frame of a level, every joint draw has each object with a
+    static base at the exact pose the level's scene file gives, and still
+    spreads the ball; the observation text says which poses are exact."""
+    flags = _bare_arm_flags("agent_continual_from_assets")
+    flags.update(_benchmark_flags("pybullet_fan"))
+    flags.update(FROM_ASSETS_FLAGS,
+                 approach="agent_continual_from_assets",
+                 env="pybullet_fan",
+                 scene_manifest_loader=True,
+                 belief_joint_draws=16,
+                 continual_render=False,
+                 continual_make_video=False)
+    _config(tmp_path, **flags)
+    env = create_new_env("pybullet_fan", do_cache=False, use_gui=False)
+    approach: Any = create_approach("agent_continual_from_assets",
+                                    env.predicates,
+                                    get_gt_options(env.get_name()), env.types,
+                                    env.action_space,
+                                    [t.task for t in env.get_train_tasks()])
+    ran: List[int] = []
+
+    def query(message: str, **kwargs: Any) -> List[Dict[str, Any]]:
+        del message, kwargs
+        ctx = approach._tool_context
+        scene = json.loads(
+            (Path(ctx.sandbox_dir) /
+             "reference/scene/levels/level_01.json").read_text("utf-8"))
+        fixed = {
+            name: {f: v
+                   for f, v in features.items() if f in POSE_FEATURES}
+            for name, features in scene["signature"].items()
+        }
+        assert fixed and "ball" not in fixed
+        shown = _call(approach, "env_observe")
+        assert "(fixed in the scene, exact)" in shown, shown
+        assert ctx.joint_draws_provider is not None
+        states = [s for _, s in ctx.joint_draws_provider(16)]
+        for state in states + [ctx.current_belief.frame]:
+            for obj in state:
+                for feat, value in fixed.get(obj.name, {}).items():
+                    assert state.get(obj, feat) == pytest.approx(
+                        value, abs=1e-9), (obj.name, feat)
+        ball, = [o for o in states[0] if o.name == "ball"]
+        assert np.std([s.get(ball, "x") for s in states]) > 0.001
+        # The raw reading is off the scene's pose; only the belief is exact.
+        raw = ctx.current_observation
+        assert any(
+            abs(raw.get(o, f) - v) > 1e-4 for o in raw
+            for f, v in fixed.get(o.name, {}).items())
+        ran.append(1)
+        assert "Give-up recorded" in _call(approach, "give_up", note="done")
+        return _result()
+
+    monkeypatch.setattr(approach, "_query_agent_sync", query)
+    approach.prepare_for_continual(Dataset([]))
+    ContinualRun(env, approach, create_level_player(env, approach)).run()
+    assert ran

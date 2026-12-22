@@ -7,7 +7,7 @@ import pytest
 from predicators.observation_belief import _prefix_sums, _run_length_weights, \
     _run_means, _truncated_normal, atom_fractions, belief_draw, \
     change_point_belief, describe_fractions, initial_frame_belief, \
-    likely_atoms, smooth_frames, uncertain_atoms, with_motion
+    likely_atoms, smooth_frames, stand_fixed, uncertain_atoms, with_motion
 from predicators.observation_noise import ObservationNoise
 from predicators.structs import GroundAtom, Object, Predicate, State, Type
 from predicators.utils import PyBulletState
@@ -454,3 +454,51 @@ def test_a_bobbing_or_stopped_body_stays_at_rest():
         frames = _ball_frames(xs)
         belief = change_point_belief(frames[-8:], noise, window=8, hazard=0.02)
         assert "ball" not in with_motion(belief, frames, dt).velocities
+
+
+def test_fixed_objects_stand_at_the_scene_s_pose_in_every_draw():
+    """An object the scene's file has fixed keeps its exact pose in the belief
+    and in every draw, however far the one noisy frame reads it.
+
+    A movable object keeps its noise, and so does a fixed one whose
+    observations put it farther off than the noise explains.
+    """
+    noise = ObservationNoise(position=0.005, orientation=0.02)
+    kind = Type("body", ["x", "y", "rot", "lit"], angular_features=["rot"])
+    wall, moved, ball = (Object(n, kind) for n in ("wall", "moved", "ball"))
+    stand = {"x": 0.5, "y": 1.2, "rot": 3.14, "lit": 1.0}
+    poses = {"wall": stand, "moved": stand}
+    # The frame reads the wall 3 sigmas off, across the turn of its angle.
+    frame = State({
+        wall: np.array([0.515, 1.2, -3.13, 0.0]),
+        moved: np.array([0.55, 1.2, 3.14, 1.0]),
+        ball: np.array([0.7, 1.3, 0.0, 1.0]),
+    })
+    for raw in (change_point_belief([frame], noise, 64, 0.01),
+                smooth_frames([frame], noise, 64, 3.0)):
+        # Without the scene's poses the draws move the wall, and some move
+        # it more than 4 sigmas from where it stands.
+        rng = np.random.default_rng(0)
+        free = [belief_draw(raw, rng) for _ in range(200)]
+        assert any(abs(d.get(wall, "x") - 0.5) > 0.02 for d in free)
+
+        belief = stand_fixed(raw, poses, noise)
+        assert belief.fixed == {"wall"}
+        rng = np.random.default_rng(0)
+        draws = [belief_draw(belief, rng) for _ in range(200)]
+        for draw in [belief.frame] + draws:
+            assert [draw.get(wall, f) for f in ("x", "y", "rot")] == \
+                [0.5, 1.2, 3.14]
+            # Only the pose is the scene's: a reading of its state stays.
+            assert draw.get(wall, "lit") == 0.0
+        for obj, x in ((moved, 0.55), (ball, 0.7)):
+            values = [d.get(obj, "x") for d in draws]
+            assert np.std(values) == pytest.approx(0.005, rel=0.3)
+            assert np.mean(values) == pytest.approx(x, abs=0.002)
+        assert set(belief.frames_used) == {"moved", "ball"}
+        assert belief.object_line(wall) == (
+            "wall: x 0.5000, y 1.2000, rot 3.1400 (fixed in the scene, exact)")
+        assert belief.shows(wall) and belief.shows(ball)
+        # The belief it came from is untouched.
+        assert raw.frame.get(wall, "x") == pytest.approx(0.515)
+    assert stand_fixed(raw, {}, noise) is raw

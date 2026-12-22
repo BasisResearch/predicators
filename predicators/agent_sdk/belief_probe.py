@@ -927,9 +927,27 @@ class ProbeSuggestResult(_StrLikeResult):
         return "\n".join(lines)
 
 
+def _fixed_poses(belief: Any, state: State) -> Dict[str, Dict[str, float]]:
+    """The pose ``state`` gives each object that ``belief``, the last
+    observation's, has fixed in the scene."""
+    # pylint: disable-next=import-outside-toplevel
+    from predicators.observation_belief import POSE_FEATURES
+    names = getattr(belief, "fixed", None) or ()
+    return {
+        obj.name: {
+            feat: float(state.get(obj, feat))
+            for feat in POSE_FEATURES if feat in obj.type.feature_names
+        }
+        for obj in state if obj.name in names
+    }
+
+
 def _belief_frames_note(ctx: Any, grounded: Sequence[Any]) -> Optional[str]:
     """How few frames the state belief has of the bodies a plan acts on (its
     steps' objects, else every noisy body), when fewer than its window.
+
+    Objects fixed in the scene have an exact pose and count no frames
+    (:func:`observation_belief.stand_fixed`), so the note never names one.
 
     Each frame is a fresh noise draw, so a body that stays at rest
     narrows as sigma / sqrt(frames), up to ``continual_belief_window``
@@ -961,13 +979,16 @@ def _belief_frames_note(ctx: Any, grounded: Sequence[Any]) -> Optional[str]:
     turn = (f" and {their} orientation spread "
             f"{noise.orientation / fewest**0.5:.2g} rad"
             if noise.orientation > 0.0 else "")
+    exact = (" The objects fixed in the scene stand at their exact poses in "
+             "every draw."
+             if getattr(ctx.current_belief, "fixed", None) else "")
     return (f"The state belief has {count} of {', '.join(bodies)}, so "
             f"{their} position spread is {sigma / fewest**0.5:.2g} m{turn}. "
             "While a "
             "body stays at rest, each new frame narrows that spread as 1 / "
             f"sqrt(frames), to {sigma / window**0.5:.2g} m at {window} "
             "frames, so a Wait before this request makes these rollouts plan "
-            f"on positions nearer the true ones{halve}.")
+            f"on positions nearer the true ones{halve}.{exact}")
 
 
 def _fewest_frames(ctx: Any,
@@ -1224,7 +1245,7 @@ class _ProbeCore(_RolloutCore):
         import numpy as np
 
         from predicators.observation_belief import BeliefFrame, \
-            atom_fractions, smooth_frames
+            atom_fractions, smooth_frames, stand_fixed
         from predicators.observation_noise import ObservationNoise
         from predicators.settings import CFG
 
@@ -1248,6 +1269,8 @@ class _ProbeCore(_RolloutCore):
         belief = shown if from_observation else smooth_frames(
             [current], noise, 1, float(CFG.continual_belief_sigmas))
         assert isinstance(belief, BeliefFrame)
+        if not from_observation:
+            belief = stand_fixed(belief, _fixed_poses(shown, current), noise)
         num_draws = int(
             draws if draws is not None else CFG.continual_belief_draws)
         self._belief_draw_calls += 1
@@ -1259,7 +1282,7 @@ class _ProbeCore(_RolloutCore):
         objects = [
             belief.object_line(obj)
             for obj in sorted(belief.frame, key=lambda o: o.name)
-            if obj.name in belief.frames_used and obj.type.name not in hidden
+            if belief.shows(obj) and obj.type.name not in hidden
         ]
         return ProbeBeliefState(objects,
                                 {str(a): f
@@ -1303,12 +1326,17 @@ class _ProbeCore(_RolloutCore):
                                     (self._instance_id + 1) +
                                     self._belief_draw_calls)
         starts: List[State] = []
+        fixed = _fixed_poses(belief, current)
         for _ in range(num_draws):
             if from_belief:
                 assert isinstance(belief, BeliefFrame)
                 starts.append(belief_draw(belief, rng))
             else:
-                starts.append(noise.perturb(current, rng))
+                start = noise.perturb(current, rng)
+                for obj in start:
+                    for feat, value in fixed.get(obj.name, {}).items():
+                        start.set(obj, feat, value)
+                starts.append(start)
 
         def _shift(start: State) -> float:
             by_name = {o.name: o for o in current}

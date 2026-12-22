@@ -86,6 +86,13 @@ class BaseApproach(abc.ABC):
         the approach has no learned parameters."""
         return None
 
+    def fixed_object_poses(self, level: int) -> Dict[str, Dict[str, float]]:
+        """The pose features of each object that the scene the agent was given
+        for ``level`` has fixed in place, by object name; empty without such a
+        scene."""
+        del level
+        return {}
+
     def joint_draw_scope(self, params: Dict[str,
                                             float]) -> ContextManager[None]:
         """A scope in which learned predicates and rules read ``params`` over

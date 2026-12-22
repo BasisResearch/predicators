@@ -231,7 +231,8 @@ Rehearse another step whose draws avoid it, or, if your model is wrong there, re
 <!-- section: rehearsal_safe_plan -->
 A rehearsed request is refused too, charging nothing, when any draw of its rehearsal ends the episode in GAME_OVER at any line of the plan: a lost draw is a world the data still allow.
 Find a plan that no draw loses, or settle what separates the lost draws: repair the model if it is wrong there, or collect data that rules their parameters out.
-Few frames of the scene spread the draws' start poses too: `Wait` lines while the scene rests narrow that spread, and a note of the rehearsal says how many frames the belief has and how much a Wait helps.
+Few frames of the scene spread the start poses of its movable objects too: `Wait` lines while the scene rests narrow that spread, and a note of the rehearsal says how many frames the belief has of them and how much a Wait helps.
+An object the scene file has fixed in place stands at its exact pose in every draw.
 While the scene moves, a plan that loses fewer draws than `Wait` lines alone from the same observation passes.
 
 <!-- section: cut_ranges -->
@@ -862,6 +863,7 @@ Build a task-relevant predictive model: it must predict failed action outcomes a
 
 Write each mechanism as the force, torque or constraint it applies as a function of the current state, and let the engine produce the motion.
 A model that sets a measured rest position, displacement or delay predicts nothing for a combination the recordings did not show, and test levels can combine what training levels showed in new ways.
+Compute a limit that the scene's geometry sets, such as where two bodies first touch, from their poses and sizes: declare no parameter for it and do not fit it.
 Give each parameter to the part that owns it: a part's force stays the same whatever it acts on, and each body has its own mass.
 A force written as the acceleration of one body does not carry over to a body of another mass.
 When training showed each part on one body only, the recordings may fix only the ratio of the part's force to that body's mass: declare each body's mass with the range its material and size allow, so the belief keeps every ratio they leave open.
@@ -905,6 +907,7 @@ Build a task-relevant predictive model: it must predict failed action outcomes a
 
 Write each mechanism as the force, torque or constraint it applies as a function of the current state, and let the engine produce the motion.
 A model that sets a measured rest position, displacement or delay predicts nothing for a combination the recordings did not show, and test levels can combine what training levels showed in new ways.
+Compute a limit that the scene's geometry sets, such as where two bodies first touch, from their poses and sizes: declare no parameter for it and do not fit it.
 Give each parameter to the part that owns it: a part's force stays the same whatever it acts on, and each body has its own mass.
 A force written as the acceleration of one body does not carry over to a body of another mass.
 When training showed each part on one body only, the recordings may fix only the ratio of the part's force to that body's mass: declare each body's mass with the range its material and size allow, and give it the value you judge most likely, since the fit cannot tell the two apart.
@@ -961,6 +964,7 @@ Build a task-relevant predictive model: it must predict failed action outcomes a
 
 Write each mechanism as the force, torque or constraint it applies as a function of the current state, and let the engine produce the motion.
 A model that sets a measured rest position, displacement or delay predicts nothing for a combination the recordings did not show, and test levels can combine what training levels showed in new ways.
+Compute a limit that the scene's geometry sets, such as where two bodies first touch, from their poses and sizes: declare no parameter for it.
 Give each parameter to the part that owns it: a part's force stays the same whatever it acts on, and each body has its own mass.
 A force written as the acceleration of one body does not carry over to a body of another mass.
 When training showed each part on one body only, the recordings may fix only the ratio of the part's force to that body's mass: declare each body's mass with the range its material and size allow, so the draws keep every ratio they leave open.

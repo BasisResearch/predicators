@@ -12,7 +12,7 @@ import numpy as np
 import pybullet as p
 import pytest
 
-from predicators import observation_noise, utils
+from predicators import observation_belief, observation_noise, utils
 from predicators.approaches import create_approach
 from predicators.code_sim_learning.latent_tracker import \
     make_subclass_latent_tracker
@@ -277,3 +277,57 @@ def test_memory_noise_note_names_the_entry_the_noise_decides(
 
     with pytest.raises(_Preempted):
         ContinualRun(env, approach, Controller()).run()
+
+
+def test_no_draw_moves_an_object_the_scene_has_fixed(tmp_path, monkeypatch):
+    """The session's belief, its joint draws and its draws of the level's start
+    all keep the objects fixed in the level's scene at their exact poses, from
+    the first frame on; the movable ones keep their noise."""
+    monkeypatch.setattr(observation_noise, "POSITION_FEATURES",
+                        frozenset({"pose"}))
+    monkeypatch.setattr(observation_belief, "POSE_FEATURES", ("pose", ))
+    _config(tmp_path,
+            "oracle",
+            continual_obs_noise_position=.01,
+            continual_belief_frame=True,
+            continual_pooled_level_init=True,
+            belief_joint_draws=8,
+            num_test_tasks=1)
+    env, approach = _make("oracle")
+    seen = []
+
+    class Controller:
+        """Read every kind of draw at the first frame of each level."""
+
+        def play_level(self, session):
+            """The first block is fixed; the others are not."""
+            truth = session.observe_truth().frame
+            blocks = [o for o in truth if o.type.name == "block"]
+            fixed, free = blocks[0], blocks[1]
+            pose = truth.get(fixed, "pose")
+
+            def spread(states, obj):
+                return np.ptp([s.get(obj, "pose") for s in states])
+
+            def states():
+                return [s for _, s in session.joint_draws(8)]
+
+            assert spread(states(), fixed) > 0.0
+            monkeypatch.setattr(approach, "fixed_object_poses",
+                                lambda level: {fixed.name: {
+                                    "pose": pose
+                                }})
+            for draws in (states(), session.start_draws(8)):
+                assert len(draws) == 8
+                assert all(s.get(fixed, "pose") == pose for s in draws)
+                assert spread(draws, free) > 0.0
+            belief = session.observe().belief
+            assert belief.fixed == {fixed.name}
+            assert belief.frame.get(fixed, "pose") == pose
+            assert fixed.name not in belief.frames_used
+            seen.append(session.level_index)
+            raise _Preempted()
+
+    with pytest.raises(_Preempted):
+        ContinualRun(env, approach, Controller()).run()
+    assert seen == [0]

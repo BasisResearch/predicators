@@ -32,7 +32,7 @@ from predicators.code_sim_learning.model_state import memory_noise_note
 from predicators.envs import BaseEnv
 from predicators.observation_belief import BeliefFrame, atom_fractions, \
     belief_draw, change_point_belief, initial_frame_belief, likely_atoms, \
-    smooth_frames, with_motion
+    smooth_frames, stand_fixed, with_motion
 from predicators.observation_noise import ObservationNoise, noise_or_none, \
     step_rng
 from predicators.run import paths
@@ -847,6 +847,9 @@ class ContinualRun:
         else:
             belief = smooth_frames(frames, self._noise, window,
                                    float(CFG.continual_belief_sigmas))
+        belief = stand_fixed(belief,
+                             self._approach.fixed_object_poses(lv.index),
+                             self._noise)
         if CFG.continual_belief_velocities:
             states = episode["states"][
                 -max(int(CFG.continual_belief_velocity_frames), 1):]
@@ -882,7 +885,8 @@ class ContinualRun:
                 episodes, self._noise, window,
                 float(CFG.continual_belief_motion_hazard))
             self._initial_cache[key] = cached
-        return cached
+        return stand_fixed(cached, self._approach.fixed_object_poses(level),
+                           self._noise)
 
     def start_draws(self, num: int) -> List[State]:
         """Draws of the initial state of the level in progress, from the pooled

@@ -302,7 +302,7 @@ def belief_object_lines(frame: State, belief: Any) -> List[str]:
     return [
         "  " + belief.object_line(obj)
         for obj in sorted(frame, key=lambda o: o.name)
-        if obj.name in belief.frames_used and obj.type.name not in hidden
+        if belief.shows(obj) and obj.type.name not in hidden
     ]
 
 
