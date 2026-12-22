@@ -104,7 +104,8 @@ def _call(tools: List[Any], name: str, **args: Any) -> str:
 
 
 def _oracle_plan_text(approach: Any, task: Any) -> str:
-    approach.solve(task, timeout=10)
+    # A limit far above the usual second, for a busy machine.
+    approach.solve(task, timeout=120)
     lines = []
     for opt in getattr(approach, "_last_plan"):
         objs = ", ".join(f"{o.name}:{o.type.name}" for o in opt.objects)

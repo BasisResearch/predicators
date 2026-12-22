@@ -8,9 +8,11 @@ from predicators.agent_sdk.account_limits import ACCOUNT_ENV_VAR, \
     note_query_limited, note_query_went_through, read_limits
 
 
-def test_marker_roundtrip_keeps_the_later_reset(tmp_path) -> None:
+def test_marker_roundtrip_keeps_the_later_reset(tmp_path, monkeypatch) -> None:
     """A marker records the reset time with private permissions, an earlier
     reset never shortens it, and an expired one reads as free."""
+    # A batch job's own marker directory would win over the one given here.
+    monkeypatch.delenv(LIMIT_DIR_ENV_VAR, raising=False)
     assert limited_until("a", tmp_path) is None
     mark_limited("a", 1000.0, tmp_path)
     path = tmp_path / "a"

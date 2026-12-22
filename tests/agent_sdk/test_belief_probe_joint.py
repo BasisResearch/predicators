@@ -10,7 +10,7 @@ Sections 3.3 and 3.4, Appendix B.4).
 import contextlib
 import re
 from types import SimpleNamespace
-from typing import List
+from typing import Any, List
 
 import numpy as np
 import pytest
@@ -940,7 +940,7 @@ def test_a_single_run_repeats_whatever_ran_before_it():
         """One env, with the leftovers of the rollouts it has run."""
 
         def __init__(self) -> None:
-            self.used = False
+            self.runs: List[Any] = []
             self.recorded = 0
 
         def start_contact_recording(self) -> None:
@@ -958,9 +958,9 @@ def test_a_single_run_repeats_whatever_ran_before_it():
 
     def worn(state, option):
         world, new = model.sim_env, simulate(state, option)
-        if world.used:
+        if world.runs:
             return state.copy(), new[1]
-        world.used = True
+        world.runs.append(option)
         return new
 
     model.get_next_state_and_num_actions = worn
@@ -985,7 +985,7 @@ def test_a_single_run_repeats_whatever_ran_before_it():
         ends.append(single.final_state.get(_block, "x"))
         assert sim._require_state().allclose(single.final_state)
     assert ends == [pytest.approx(0.95)] * 3
-    assert not warm.used and not warm.recorded
+    assert not warm.runs and not warm.recorded
     assert [w.recorded for w in fresh_worlds] == [1] * 3
     utils.reset_config({"belief_joint_draws": 0})
 
