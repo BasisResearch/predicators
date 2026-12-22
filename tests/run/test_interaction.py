@@ -32,6 +32,8 @@ def _setup(path: Path, **flags: Any) -> Any:
         "cover_initial_holding_prob": 0.0,
         "experiment_protocol": "continual",
         "continual_render": False,
+        # The requests under test are raw joint commands.
+        "continual_raw_control_disallowed": "off",
         "continual_runs_dir": str(path),
         "continual_steps_per_level": 100,
         **flags,
