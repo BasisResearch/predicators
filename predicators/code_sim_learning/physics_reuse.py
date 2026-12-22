@@ -6,27 +6,29 @@ of a model's parameters only change what its own code computes: how fast a jug
 fills changes no motion. The engine is deterministic, so a replay that makes
 the same engine calls as an earlier one gets the same answers.
 
-A replay therefore records every engine call it makes and the answer. A later
-replay of the same segment runs the model's code as usual but takes the
+A replay can therefore record every engine call it makes and the answer. A
+later replay of the same segment runs the model's code as usual but takes the
 engine's answers from the recording, for as long as its calls are the recorded
 ones, to the bit. At its first other call, the recorded calls up to there are
 made on its own untouched world, which brings that world to the same state, and
 the replay goes on with the engine. Its result is the one it would have had
 without the recording.
+
+Recordings are files. A forked child writes and reads them itself, so that the
+fit's one parent process, which starts every child, never handles their
+megabytes. Which replays record and which follow is the fit's choice
+(:class:`~predicators.code_sim_learning.replay_reuse.ReplayStore`).
 """
 from __future__ import annotations
 
 import contextlib
-import logging
 import marshal
 import pickle
 from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, \
-    Tuple
+    Tuple, Union
 
 import numpy as np
 import pybullet as p
-
-logger = logging.getLogger(__name__)
 
 # Engine functions that neither read nor change a world: called directly.
 _PURE = frozenset({
@@ -69,52 +71,74 @@ def _plain(value: Any) -> Any:
     raise TypeError(f"cannot record an engine argument of {type(value)}")
 
 
-class _Session:
+class _Recorder:
+    """One replay's engine calls and their answers."""
+
+    def __init__(self, client: int) -> None:
+        self.client = client
+        self.calls: List[_Call] = []
+        self.complete = True
+
+    def call(self, name: str, engine: Callable, args: Tuple,
+             kwargs: Dict[str, Any]) -> Any:
+        """The engine's answer to one call, recorded."""
+        if not self.complete or \
+                kwargs.get("physicsClientId", self.client) != self.client:
+            # Another world (a planner's), whose state is not recorded.
+            return engine(*args, **kwargs)
+        try:
+            made = _as_bytes(args, kwargs)
+        except (TypeError, ValueError):
+            self.complete = False
+            self.calls = []
+            return engine(*args, **kwargs)
+        answer = _ask(engine, args, kwargs)
+        self.calls.append((name, made, answer))
+        return _answered(answer)
+
+
+class _Follower:
     """One replay's engine calls, answered from ``recording`` while they
     match."""
 
     def __init__(self, client: int, recording: List[_Call]) -> None:
         self.client = client
         self.recording = recording
-        self.calls: List[_Call] = []
-        self.following = bool(recording)
-        self.recordable = True
+        self.at = 0
+        self.following = True
 
     def call(self, name: str, engine: Callable, args: Tuple,
              kwargs: Dict[str, Any]) -> Any:
         """The answer to one call."""
-        if kwargs.get("physicsClientId", self.client) != self.client:
-            # Another world (a planner's), whose state is not recorded.
+        if not self.following or \
+                kwargs.get("physicsClientId", self.client) != self.client:
             return engine(*args, **kwargs)
-        try:
-            made = marshal.dumps(
-                (_plain(args), {k: _plain(v)
-                                for k, v in kwargs.items()}), 2)
-        except (TypeError, ValueError):
-            self.leave()
-            self.recordable = False
-            return engine(*args, **kwargs)
-        if self.following:
-            at = len(self.calls)
-            if at < len(self.recording):
-                recorded = self.recording[at]
-                if recorded[0] == name and recorded[1] == made:
-                    self.calls.append(recorded)
-                    return _answered(recorded[2])
-            self.leave()
-        answer = _ask(engine, args, kwargs)
-        if self.recordable:
-            self.calls.append((name, made, answer))
-        return _answered(answer)
+        if self.at < len(self.recording):
+            recorded = self.recording[self.at]
+            try:
+                same = recorded[0] == name and \
+                    recorded[1] == _as_bytes(args, kwargs)
+            except (TypeError, ValueError):
+                same = False
+            if same:
+                self.at += 1
+                return _answered(recorded[2])
+        self._leave()
+        return engine(*args, **kwargs)
 
-    def leave(self) -> None:
+    def _leave(self) -> None:
         """Bring the world to where the recording has been followed to."""
-        if not self.following:
-            return
         self.following = False
-        for name, made, _answer in self.calls:
+        for name, made, _answer in self.recording[:self.at]:
             args, kwargs = marshal.loads(made)
             _ask(_ENGINE[name], args, kwargs)
+
+
+def _as_bytes(args: Tuple, kwargs: Dict[str, Any]) -> bytes:
+    """A call's arguments, equal only for arguments equal to the bit."""
+    return marshal.dumps(
+        (_plain(args), {k: _plain(v)
+                        for k, v in kwargs.items()}), 2)
 
 
 def _ask(engine: Callable, args: Any, kwargs: Dict[str, Any]) -> Any:
@@ -137,40 +161,53 @@ _ENGINE: Dict[str, Callable] = {
 }
 
 
-class PhysicsRecord(NamedTuple):
-    """What a replay did with the engine."""
-    # Its calls, pickled; None when every one came from the recording.
-    calls: Optional[bytes]
+class PhysicsPlan(NamedTuple):
+    """How a replay uses recordings: it follows one, makes one, or neither."""
+    follow: Optional[str] = None
+    save: Optional[str] = None
 
 
-# What the replay in progress may follow, and what it did.
-_FOLLOW: Optional[bytes] = None
-_ACTIVE = False
-_RECORD: Optional[PhysicsRecord] = None
+class PhysicsUse(NamedTuple):
+    """What a replay did with its plan."""
+    # Every engine answer came from the recording.
+    followed: bool = False
+    # Its recording is whole and on disk.
+    saved: bool = False
 
 
-def recorded_replay(job: Callable[[], Any],
-                    follow: Optional[bytes]) -> Tuple[Any, PhysicsRecord]:
-    """``job()``, a replay in a fresh world, with its physics recorded and
-    taken from the recording ``follow`` where it can be."""
-    global _ACTIVE, _FOLLOW, _RECORD  # pylint: disable=global-statement
-    _ACTIVE, _FOLLOW, _RECORD = True, follow, None
+# The plan of the replay in progress, and what it did.
+_PLAN = PhysicsPlan()
+_USE = PhysicsUse()
+
+
+def planned_replay(job: Callable[[], Any],
+                   plan: PhysicsPlan) -> Tuple[Any, PhysicsUse]:
+    """``job()``, a replay in a fresh world, with its physics recorded to or
+    taken from the file ``plan`` names."""
+    global _PLAN, _USE  # pylint: disable=global-statement
+    _PLAN, _USE = plan, PhysicsUse()
     try:
         out = job()
-        return out, _RECORD or PhysicsRecord(None)
+        return out, _USE
     finally:
-        _ACTIVE, _FOLLOW, _RECORD = False, None, None
+        _PLAN, _USE = PhysicsPlan(), PhysicsUse()
 
 
 @contextlib.contextmanager
 def replay_physics(client: int) -> Iterator[None]:
-    """Record the engine calls made inside on the fresh world ``client``;
-    nothing outside :func:`recorded_replay`."""
-    global _RECORD  # pylint: disable=global-statement
-    if not _ACTIVE:
+    """Record or follow the engine calls made inside on the fresh world
+    ``client``, as the replay in progress plans; else nothing."""
+    global _USE  # pylint: disable=global-statement
+    plan = _PLAN
+    session: Union[_Recorder, _Follower]
+    if plan.follow is not None:
+        with open(plan.follow, "rb") as f:
+            session = _Follower(client, pickle.load(f))
+    elif plan.save is not None:
+        session = _Recorder(client)
+    else:
         yield
         return
-    session = _Session(client, pickle.loads(_FOLLOW) if _FOLLOW else [])
 
     def stand_in(name: str, engine: Callable) -> Callable:
         return lambda *args, **kwargs: session.call(name, engine, args, kwargs)
@@ -182,5 +219,10 @@ def replay_physics(client: int) -> Iterator[None]:
     finally:
         for name, engine in _ENGINE.items():
             setattr(p, name, engine)
-    if not session.following and session.recordable:
-        _RECORD = PhysicsRecord(pickle.dumps(session.calls, protocol=4))
+    if isinstance(session, _Follower):
+        _USE = PhysicsUse(followed=session.following)
+    elif session.complete:
+        assert plan.save is not None
+        with open(plan.save, "wb") as out:
+            pickle.dump(session.calls, out, protocol=4)
+        _USE = PhysicsUse(saved=True)
