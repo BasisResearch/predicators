@@ -108,15 +108,15 @@ def test_a_held_body_adds_its_weight_however_hard_the_grip(
         for span in spans[:2]:
             env._set_state(env.get_test_tasks()[0].init)
             state = env._get_state()
-            pick = options["Pick"].ground([robot],
-                                          np.array([
-                                              state.get(span, "x"),
-                                              state.get(span, "y"),
-                                              state.get(span, "z") + 0.035,
-                                              state.get(span, "yaw"), 0.65,
-                                              0.04
-                                          ],
-                                                   dtype=np.float32))
+            pick = options["Pick"].ground(
+                [robot],
+                np.array([
+                    state.get(span, "x"),
+                    state.get(span, "y"),
+                    state.get(span, "z") + 0.035,
+                    state.get(span, "yaw"), 0.65, 0.04
+                ],
+                         dtype=np.float32))
             assert pick.initiable(state)
             while not pick.terminal(state):
                 state = env._step_once(pick.policy(state))

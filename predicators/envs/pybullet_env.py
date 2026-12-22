@@ -2763,8 +2763,8 @@ class PyBulletEnv(BaseEnv):
                            physicsClientId=self._physics_client_id)[16])
 
     def _hand_links(self) -> List[int]:
-        """The links the hand joint carries: the hand, the fingers and
-        whatever else hangs from them."""
+        """The links the hand joint carries: the hand, the fingers and whatever
+        else hangs from them."""
         robot_id = self._pybullet_robot.robot_id
         links = [self._hand_joint()]
         # A child link has a higher index than its parent.
@@ -2772,9 +2772,8 @@ class PyBulletEnv(BaseEnv):
                 links[0] + 1,
                 p.getNumJoints(robot_id,
                                physicsClientId=self._physics_client_id)):
-            parent = p.getJointInfo(robot_id,
-                                    link,
-                                    physicsClientId=self._physics_client_id)[16]
+            parent = p.getJointInfo(
+                robot_id, link, physicsClientId=self._physics_client_id)[16]
             if parent in links:
                 links.append(link)
         return links
@@ -2801,9 +2800,8 @@ class PyBulletEnv(BaseEnv):
         put on the hand in the last physics step."""
         robot_id = self._pybullet_robot.robot_id
         force = np.array(
-            p.getConstraintState(
-                self._held_constraint_id,
-                physicsClientId=self._physics_client_id)[:3])
+            p.getConstraintState(self._held_constraint_id,
+                                 physicsClientId=self._physics_client_id)[:3])
         links = set(self._hand_links())
         for contact in p.getContactPoints(
                 bodyA=robot_id, physicsClientId=self._physics_client_id):
@@ -2840,9 +2838,9 @@ class PyBulletEnv(BaseEnv):
         and of what it holds; a contact that pushes the hand up lowers
         it. While a grasp constraint holds a body, ``step`` takes the
         force from the hand's own balance instead (see
-        :meth:`_held_wrist_force`). The engine reports the joint's reaction in the frame of the
-        hand link, so it is rotated here. The same function reads the
-        real environment and a model of it.
+        :meth:`_held_wrist_force`). The engine reports the joint's
+        reaction in the frame of the hand link, so it is rotated here.
+        The same function reads the real environment and a model of it.
         """
         robot = self._pybullet_robot
         joint = self._enable_wrist_sensor()
@@ -2866,14 +2864,13 @@ class PyBulletEnv(BaseEnv):
         The engine's joint reaction leaves part of the grasp
         constraint's force out. The fingers squeeze the body against
         that constraint, so the reaction showed the squeeze: the same
-        block read between 0.6 and 5 times its weight.
-        The torques stay the engine's, squeeze included.
+        block read between 0.6 and 5 times its weight. The torques stay
+        the engine's, squeeze included.
         """
         params = p.getPhysicsEngineParameters(
             physicsClientId=self._physics_client_id)
-        gravity = np.array([
-            params[f"gravityAcceleration{axis}"] for axis in ("X", "Y", "Z")
-        ])
+        gravity = np.array(
+            [params[f"gravityAcceleration{axis}"] for axis in ("X", "Y", "Z")])
         mass, after = self._hand_momentum()
         seconds = len(loads) * params["fixedTimeStep"]
         return ((after - before) / seconds - mass * gravity -

@@ -484,10 +484,10 @@ def with_motion(belief: BeliefFrame, frames: Sequence[State],
     velocity, since no reading shows it, so a rolling body starts
     sliding), and :func:`belief_draw` draws around it. Every other body
     stays at rest, including one that bobs or has just stopped, whose
-    velocity at the frame no line through its readings gives.
-    So does the body in the hand: it moves only with the hand, which a
-    skill leaves at rest, so the line through its readings is the
-    motion of the skill before.
+    velocity at the frame no line through its readings gives. So does
+    the body in the hand: it moves only with the hand, which a skill
+    leaves at rest, so the line through its readings is the motion of
+    the skill before.
     """
     if not frames or seconds_per_step <= 0.0 or not isinstance(
             getattr(belief.frame, "simulator_state", None), dict):

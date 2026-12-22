@@ -22,6 +22,7 @@ from predicators.envs.pybullet_balance2 import FALL_TILT, Balance2Evaluator, \
 from predicators.ground_truth_models import get_gt_nsrts, get_gt_options
 from predicators.settings import CFG
 from predicators.structs import Action, Object, State
+from predicators.utils import PyBulletState
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _BASE_FILE = _REPO_ROOT / "predicators" / "envs" / "pybullet_balance2_base.py"
@@ -655,6 +656,7 @@ def test_a_skill_keeps_a_wide_block_in_the_hand(skill: str) -> None:
     # The same grasp with the fingers just past the middle of their range.
     arm = env._pybullet_robot
     wide = (arm.open_fingers + arm.closed_fingers) / 2 + 6e-4
+    assert isinstance(state, PyBulletState)
     for joint in (arm.left_finger_joint_idx, arm.right_finger_joint_idx):
         state.joint_positions[joint] = wide
     state.set(robot, "fingers", env._fingers_joint_to_state(arm, wide))

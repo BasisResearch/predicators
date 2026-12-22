@@ -276,8 +276,8 @@ def create_place_skill(
             "param_defs must start with (x, y, release_z, yaw)"
 
     def _yaw(params: Array) -> float:
-        """The yaw parameter, wrapped to -pi..pi when a caller's wider
-        range (see ``param_defs``) lets it lie outside."""
+        """The yaw parameter, wrapped to -pi..pi when a caller's wider range
+        (see ``param_defs``) lets it lie outside."""
         yaw = float(params[3])
         if abs(yaw) > np.pi:
             yaw = float(np.arctan2(np.sin(yaw), np.cos(yaw)))

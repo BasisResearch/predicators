@@ -272,7 +272,8 @@ def test_a_motion_failure_says_how_few_frames_its_start_rests_on():
     ctx.current_belief = BeliefFrame(frame=ctx.current_observation.copy(),
                                      frames_used={"block0": 1})
     hint = ("The state belief has 1 frame of block0, so its position "
-            "spread is 0.01 m and its orientation spread 0.02 rad. While a body stays at rest, each new frame "
+            "spread is 0.01 m and its orientation spread 0.02 rad. While a "
+            "body stays at rest, each new frame "
             "narrows that spread as 1 / sqrt(frames), to 0.0035 m at 8 "
             "frames, so a Wait before this request makes these rollouts plan "
             "on positions nearer the true ones (a Wait of 3 steps halves the "
@@ -323,7 +324,7 @@ def test_a_motion_failure_says_how_few_frames_its_start_rests_on():
     utils.reset_config({})
 
 
-def test_missing_draws_say_how_few_frames_the_start_has() -> None:
+def test_missing_draws_say_how_few_frames_the_start_has():
     """A rehearsal whose draws run and miss names the frames behind its start,
     the spread they leave and the Wait that narrows it; one whose draws all win
     does not, and neither does one on a full window or from a staged start."""
