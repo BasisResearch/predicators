@@ -37,8 +37,8 @@ REHEARSAL_REPLAY_NL = " A rehearsal always makes that replay."
 
 # What a solve that the evaluator rejects does to the level. A test level
 # has no resets.
-_REJECTED_NL = (" If the purple domino topples in a way that breaks these "
-                "rules, ")
+_REJECTED_NL = (" If the purple domino topples after any of these rules is "
+                "broken, ")
 REJECTED_IN_TRAINING_NL = (_REJECTED_NL +
                            "the attempt ends and does not count.")
 REJECTED_IN_TEST_NL = _REJECTED_NL + "the level is lost."

@@ -109,7 +109,7 @@ def test_the_goal_says_what_a_rejected_solve_does(monkeypatch: Any,
     monkeypatch.setattr(env, "_test_rng", None, raising=False)
     tasks = getattr(env, generate)()
     assert [t.goal_nl for t in tasks] == [
-        "Topple it. If the purple domino topples in a way that breaks these "
-        f"rules, {ending}", "Topple it."
+        "Topple it. If the purple domino topples after any of these rules is "
+        f"broken, {ending}", "Topple it."
     ]
     assert tasks[0].evaluator is ruled.evaluator
