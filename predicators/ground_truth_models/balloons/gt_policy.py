@@ -109,9 +109,13 @@ class BalloonsGroundTruthPolicy(GroundTruthPolicy):
                         [pulls[i] for i in order], [sizes[i] for i in order])
                     if best is None or clearance > best.clearance:
                         best = _Plan(order, waits, clearance)
-            if best is not None:
+            # A box that rests close to an edge of the band is better than
+            # one that goes up into the ceiling.
+            if best is not None and best.clearance > 0:
                 return best
-        raise PolicyStuck("no set of balloons holds the box in the band")
+        if best is None:
+            raise PolicyStuck("no set of balloons holds the box in the band")
+        return best
 
     @staticmethod
     def _pulls(state: State) -> Tuple[List[float], List[int]]:
