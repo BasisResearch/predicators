@@ -496,6 +496,33 @@ class GlobalSettings:
     # until the next observation (predicators/start_poses.py). For the
     # state-based setting: a camera's first image is no exact pose.
     continual_exact_first_observation = False
+    # RGB-D and segmentation observations (docs/protocol/rgbd.md,
+    # predicators/rgbd). The agent's state gives each object one feature,
+    # its id in the mask images, and calibrated cameras give the rest as
+    # colour, depth and mask images. The robot's own state stays. The
+    # masks are the simulator's. The feature noise above does not apply;
+    # the depth images have their own. Skills and evaluators keep the true
+    # state. Supports the Direct arm only.
+    continual_rgbd_observation = False
+    continual_rgbd_num_cameras = 3
+    continual_rgbd_width = 640
+    continual_rgbd_height = 480
+    # The fixed cameras stand evenly around the scene, this far (metres)
+    # from its centre, and look down at it.
+    continual_rgbd_camera_distance = 1.2
+    continual_rgbd_camera_fov = 45.0
+    continual_rgbd_camera_pitch = -35.0
+    # One more camera that moves with the hand. Its pose is in each frame.
+    continual_rgbd_wrist_camera = True
+    continual_rgbd_wrist_camera_fov = 58.0
+    # A frame is stored every this many steps, and whenever a skill ends.
+    continual_rgbd_frame_stride = 5
+    # Depth noise in metres at one metre; it grows with the square of the
+    # distance, as a stereo camera's does. Pixels at a depth jump of at
+    # least edge_jump metres lose their reading with chance edge_dropout.
+    continual_rgbd_depth_noise = 0.0027
+    continual_rgbd_edge_dropout = 0.5
+    continual_rgbd_edge_jump = 0.02
     # The execution-time belief (docs/uncertainty/design.md, sections
     # 3.3 and 3.6; predicators/observation_belief.py). Under a declared
     # channel the observation carries, beside the raw frame, the

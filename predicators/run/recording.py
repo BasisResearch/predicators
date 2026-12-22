@@ -18,6 +18,8 @@ One directory per level holds:
 * ``checkpoint.pkl``: the last observed state and the flush time, used
   to verify a replay and to measure downtime.
 * ``renders/``: PNG renders at invocation boundaries.
+* ``rgbd/``: under ``continual_rgbd_observation``, the camera frames the
+  agent observes.
 """
 from __future__ import annotations
 
@@ -42,6 +44,7 @@ INDEX_FILENAME = "index.jsonl"
 EPISODES_FILENAME = "episodes.pkl"
 CHECKPOINT_FILENAME = "checkpoint.pkl"
 RENDERS_DIRNAME = "renders"
+RGBD_DIRNAME = "rgbd"
 
 
 def option_label(action: Action) -> Optional[str]:
