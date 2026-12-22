@@ -2065,6 +2065,147 @@ def test_training_plan_waits_until_most_draws_win(tmp_path: Any) -> None:
     ContinualRun(env, approach, driver).run()
 
 
+def _placing_wait(actions: List[Any]) -> utils.SingletonParameterizedOption:
+    """A Wait during which the scene goes on by itself: in the cover env the
+    held block lands on its target, as a rolling ball reaches one."""
+    return utils.SingletonParameterizedOption(
+        "Wait",
+        lambda s, m, o, p:
+        (actions[0] if actions else Action(np.zeros(1, dtype=np.float32))),
+        params_space=Box(0.0, 1000.0, (1, )))
+
+
+class _WaitingProbe:
+    """Stands in for the probe: only a rehearsal that ends in a Wait wins, in
+    ``wins`` of 16 draws."""
+    wins = 0
+    rehearsed: List[str] = []
+    broken = False
+
+    def __init__(self, context: Any) -> None:
+        self._ctx = context
+
+    def reset(self, current: bool = False) -> "_WaitingProbe":
+        """Start from the current observation."""
+        assert current
+        return self
+
+    def run(self, text: str, render: bool = True) -> None:
+        """File the rehearsal of ``text``."""
+        assert not render
+        self.rehearsed.append(text)
+        if self.broken:
+            raise ValueError("the model cannot run this")
+        won = self.wins if "Wait" in text.splitlines()[-1] else 0
+        self._ctx.live_rehearsals.append(
+            _rehearsal_of_16(self._ctx.current_observation, text, won))
+
+
+def _rehearsal_of_16(observation: State, text: str, won: int) -> LiveRehearsal:
+    return LiveRehearsal(observation,
+                         text,
+                         won / 16,
+                         wins=[index < won for index in range(16)],
+                         lost_lines=[None] * 16,
+                         failed_lines=[None] * 16,
+                         draw_params=[{
+                             "mass": 1.0 + index
+                         } for index in range(16)])
+
+
+@pytest.mark.parametrize("checked", [False, True])
+def test_a_training_win_during_the_wait_after_a_push_is_seen(
+        tmp_path: Any, monkeypatch: Any, checked: bool) -> None:
+    """A push that wins in no draw passes as an experiment, and a Wait always
+    passes, so a level can be won during the Wait after it with no share of
+    wins ever read (Fan seeds 1 and 2 of round es1).
+
+    Under continual_training_ready_after_wait the harness rehearses the
+    push with a Wait after it: one that then wins in some draws and in
+    too few is refused; an experiment, a ready plan, a request the model
+    cannot rehearse and any request after enough learning pass.
+    """
+    env, approach, ctx = _setup(tmp_path)
+    task = env.get_train_tasks()[0].task
+    *before, place = _oracle_plan_text(approach, task).splitlines()
+    pick = "\n".join(before)
+    actions: List[Any] = []
+    ctx.options = set(ctx.options) | {_placing_wait(actions)}
+    monkeypatch.setattr("predicators.agent_sdk.belief_probe.BeliefProbe",
+                        _WaitingProbe)
+    monkeypatch.setattr(_WaitingProbe, "rehearsed", [])
+    driver = _Driver()
+    seen: Dict[str, Any] = {}
+
+    def body(session: ProtocolSession) -> None:
+        if session.observe().level.split != "train":
+            session.end_run("checked")
+            return
+        utils.update_config({
+            "continual_training_ready_gate": True,
+            "continual_training_ready_after_wait": checked,
+            "continual_training_wait_steps": 40,
+        })
+        knowledge = ["model 1"]
+        ctx.knowledge_provider = lambda: knowledge[0]
+        ctx.training_rehearsal_gate = lambda: True
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+        level = session.level_index
+
+        def push(wins: int) -> str:
+            monkeypatch.setattr(_WaitingProbe, "wins", wins)
+            ctx.current_observation = session.observe().frame
+            ctx.live_rehearsals.clear()
+            ctx.live_rehearsals.append(
+                _rehearsal_of_16(ctx.current_observation, pick, 0))
+            return _call(tools, "skills_execute_plan", plan=pick)
+
+        if checked:
+            steps = session.observe().ledger.level_steps
+            out = push(11)
+            assert _WaitingProbe.rehearsed == [pick + "\nWait()[40]"]
+            assert "11 of the 16 draws win" in out
+            assert "draw 12 (mass=12)" in out
+            assert "Nothing was charged" in out
+            assert session.observe().ledger.level_steps == steps
+            # The harness's rehearsal covers no request of the agent's, and
+            # asking again costs no second one.
+            assert len(ctx.live_rehearsals) == 1
+            _call(tools, "skills_execute_plan", plan=pick)
+            assert len(_WaitingProbe.rehearsed) == 1
+            # A model that cannot rehearse the Wait blocks nothing, nor does
+            # a push that wins by accident in one draw, nor a ready one.
+            monkeypatch.setattr(_WaitingProbe, "broken", True)
+            assert "Nothing was charged" not in push(11)
+            session.reset()
+            monkeypatch.setattr(_WaitingProbe, "broken", False)
+            assert "Nothing was charged" not in push(1)
+            session.reset()
+            assert "Nothing was charged" not in push(15)
+            session.reset()
+            # Three rounds of new steps and a new model end the check.
+            for turn in range(3):
+                assert "Nothing was charged" in push(11)
+                knowledge[0] = f"model {turn + 2}"
+                _call(tools, "skills_execute_plan", plan="Wait()[1]")
+        out = push(11)
+        assert "Nothing was charged" not in out
+        assert session.level_index == level
+        place_option = parse_plan_lines(place, ctx, task)[0][0]
+        frame = session.observe().frame
+        assert place_option.initiable(frame)
+        actions.append(place_option.policy(frame))
+        seen["wait"] = _call(tools, "skills_execute_plan", plan="Wait()[5]")
+
+    driver.body = body
+    card = ContinualRun(env, approach, driver).run()
+    assert "Nothing was charged" not in seen["wait"]
+    assert card.levels[0].won
+
+
 def test_strict_conditions_gate_a_motion_request(tmp_path: Any) -> None:
     """Under continual_plan_conditions_strict a motion request needs a during-
     condition and an expected outcome, each kept by enough draws; an outcome

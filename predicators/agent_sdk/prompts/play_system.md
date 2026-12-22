@@ -353,6 +353,12 @@ Then update the model and rehearse the winning plan again.
 The test level is harder than the training level, so a plan that barely passes here will not pass there.
 After __SPENT__ of the run's steps any plan passes.
 
+<!-- section: training_ready_after_wait -->
+A win that comes while you wait ends the level too.
+So when no draw of a request's rehearsal wins, the harness rehearses the request again with a `Wait` of __WAIT__ steps after it.
+If it then wins in more than __FEW__ and in fewer than __WIN__ of the draws, it is refused, charging nothing.
+Rehearse a push together with the `Wait` you plan after it, and make an experiment one that cannot win.
+
 <!-- section: wait_check -->
 On a test level the harness rehearses a `Wait` request of __STEPS__ steps or more on your model when you did not, and checks the real outcome against that rehearsal in the same way.
 The model must also predict a scene that the robot only watches.

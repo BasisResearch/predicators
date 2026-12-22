@@ -167,6 +167,12 @@ class ToolContext:
     # be rehearsed in the same way (the model is ready to rehearse and the
     # run has steps left to learn with), or None when they never must.
     training_rehearsal_gate: Optional[Callable[[], bool]] = None
+    # Installed with it: what the model rests on now, the level, the digest
+    # of its simulator.py and how many recorded steps its last fit read. A
+    # change says that the run has learned something.
+    knowledge_provider: Optional[Callable[[], Any]] = None
+    # The checks of training_readiness.py, kept from round to round.
+    training_readiness: Any = None
     # Installed by the model arm under continual_practise_after_reset:
     # whether the level in progress is a training level with a reset and
     # no win, where skill requests wait as they do on a test level.

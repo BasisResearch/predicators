@@ -384,6 +384,7 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
             session, paths.simulator_file,
             trajectories) if (CFG.continual_training_ready_gate
                               and ctx.rehearsal_gate is not None) else None)
+        ctx.knowledge_provider = lambda: self._knowledge(session)
         # The predictive check scores a request's outcome on the features
         # the current model scores, against draws whose program and
         # temperature each rehearsal records.
@@ -546,6 +547,7 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
         ctx.skill_gate = None
         ctx.rehearsal_gate = None
         ctx.training_rehearsal_gate = None
+        ctx.knowledge_provider = None
         ctx.scored_features_provider = None
         ctx.feature_width_provider = None
         ctx.recorded_ranges_provider = None
@@ -651,6 +653,20 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
             return self._model_readiness(simulator_file, trajectories) is None
 
         return applies
+
+    def _knowledge(
+            self, session: ProtocolSession
+    ) -> Tuple[int, Optional[str], Optional[int]]:
+        """What the model rests on now (``ToolContext.knowledge_provider``):
+
+        the level, the digest of its file, and the recorded steps its
+        last fit read.
+        """
+        state = self._probe_fit_state()
+        digest = self._current_simulator_digest()
+        fitted = (state.get("recorded_steps")
+                  if state.get("digest") == digest else None)
+        return session.level_index, digest, fitted
 
     def _scored_features(self) -> Optional[Dict[str, List[str]]]:
         """The features the loaded model's fit scores (its RESIDUAL_FEATURES),

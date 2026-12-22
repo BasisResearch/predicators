@@ -31,6 +31,7 @@ from predicators.agent_sdk.tools.python_exec import _resolve_sandbox_file
 from predicators.agent_sdk.tools.results import _error_result, _text_result
 from predicators.agent_sdk.tools.reward_model import PREDICTION_STARTS, \
     level_task, load_prediction_file, score_prediction
+from predicators.agent_sdk.training_readiness import TrainingReadiness
 from predicators.observation_belief import atom_fractions, \
     describe_fractions, uncertain_atoms
 from predicators.observation_noise import ObservationNoise
@@ -427,6 +428,36 @@ def _wait_steps(
     return total
 
 
+def _wait_line(ctx: ToolContext, frame: State, steps: int) -> Optional[str]:
+    """A plan line that waits ``steps`` steps, or None when the session has no
+    Wait skill that takes a step count."""
+    wait = next((o for o in ctx.options if o.name == "Wait"), None)
+    if wait is None or int(np.prod(wait.params_space.shape)) != 1:
+        return None
+    args = []
+    for kind in wait.types:
+        actor = next((obj for obj in frame if obj.type == kind), None)
+        if actor is None:
+            return None
+        args.append(f"{actor.name}:{actor.type.name}")
+    return f"Wait({', '.join(args)})[{steps}]"
+
+
+def _motion_text(parsed: List[Tuple[_Option, Set[GroundAtom],
+                                    Set[GroundAtom]]], text: str) -> List[str]:
+    """The lines of the request ``text`` up to its last motion line, without
+    their annotations when other lines stand between them."""
+    lines = [line for line in text.splitlines() if line.strip()]
+    if len(lines) != len(parsed):
+        lines = [
+            f"{option.name}("
+            f"{', '.join(f'{o.name}:{o.type.name}' for o in option.objects)})"
+            f"[{', '.join(repr(float(p)) for p in option.params)}]"
+            for option, _, _ in parsed
+        ]
+    return lines[:_motion_lines(parsed)]
+
+
 class _RehearsalMatch(NamedTuple):
     """A rehearsal that let a request through, and how many of the request's
     leading lines its plan repeated, from its line ``start`` on (0 for a
@@ -630,16 +661,74 @@ def build_continual_tools(
             "plan's; runs at the point estimate (draws=0) and runs from "
             "staged states do not count. Nothing was charged." + _footer())
 
+    def _readiness() -> Optional[TrainingReadiness]:
+        """The further checks of a training win, or None once they have asked
+        for enough on this level."""
+        if ctx.training_readiness is None:
+            ctx.training_readiness = TrainingReadiness(ctx)
+        checks: TrainingReadiness = ctx.training_readiness
+        ledger = session.observe().ledger
+        released = checks.released(ledger.level_index, ledger.run_steps)
+        return None if released else checks
+
+    def _wins_waiting(parsed: List[Tuple[_Option, Set[GroundAtom],
+                                         Set[GroundAtom]]],
+                      match: _RehearsalMatch,
+                      text: str) -> Optional[Dict[str, Any]]:
+        """Under ``continual_training_ready_after_wait``: a refusal when the
+        request, whose rehearsed plan no draw wins, wins in some draws and in
+        too few of them once a long Wait follows it.
+
+        The Wait after a motion passes every gate, so the choice to win
+        is made here. A request the model cannot rehearse passes.
+        """
+        if not CFG.continual_training_ready_after_wait:
+            return None
+        checks = _readiness()
+        wait = _wait_line(ctx,
+                          session.observe().frame,
+                          int(CFG.continual_training_wait_steps))
+        if checks is None or wait is None:
+            return None
+        waited = checks.after_wait(
+            match.rehearsal, "\n".join(_motion_text(parsed, text) + [wait]))
+        if waited is None or not waited.wins:
+            return None
+        won, draws = sum(bool(win) for win in waited.wins), len(waited.wins)
+        few = float(CFG.continual_training_experiment_share)
+        share = float(CFG.continual_training_win_share)
+        if won <= few * draws + 1e-9 or won >= share * draws - 1e-9:
+            return None
+        ledger = session.observe().ledger
+        checks.refuse(ledger.run_steps)
+        return _error_result(
+            "Training level: no draw of your rehearsal wins, but the harness "
+            f"rehearsed this request with `{wait}` after it, and then {won} "
+            f"of the {draws} draws win: more than an experiment may "
+            f"({few:.0%}) and fewer than a win needs ({share:.0%}). A win "
+            "ends this level, also one that comes while you wait. Change the "
+            "request so that it cannot win (another direction, a smaller "
+            "stroke, another body), use it to tell apart the draws that win "
+            "from the others, update the model, and rehearse the winning "
+            "plan again, with its Wait. Draws that did not win: " +
+            _draw_names(
+                waited,
+                [draw for draw, win in enumerate(waited.wins) if not win]) +
+            ". Nothing was charged." + _footer())
+
     def _unready(parsed: List[Tuple[_Option, Set[GroundAtom],
                                     Set[GroundAtom]]],
-                 match: Optional[_RehearsalMatch]) -> Optional[Dict[str, Any]]:
+                 match: Optional[_RehearsalMatch],
+                 text: str) -> Optional[Dict[str, Any]]:
         """Under ``continual_training_ready_gate``, on a training level: a
         refusal that charges nothing when the request's rehearsed plan wins in
         some draws and in too few of them.
 
         A plan no draw wins is an experiment and passes. So does a request of
         Wait lines alone, and any plan once the run has used
-        ``continual_training_ready_step_share`` of its steps.
+        ``continual_training_ready_step_share`` of its steps. Under
+        ``continual_training_ready_after_wait`` an experiment must also win
+        in few draws when a long Wait follows it (:func:`_wins_waiting`).
         """
         if (not CFG.continual_training_ready_gate or match is None
                 or _motion_lines(parsed) == 0):
@@ -656,8 +745,10 @@ def build_continual_tools(
         wins = match.rehearsal.wins
         won, draws = sum(bool(win) for win in wins), len(wins)
         share = float(CFG.continual_training_win_share)
-        if won == 0 or won >= share * draws - 1e-9:
+        if won >= share * draws - 1e-9:
             return None
+        if won == 0:
+            return _wins_waiting(parsed, match, text)
         return _error_result(
             f"Training level: this plan wins in {won} of the {draws} draws "
             f"of its rehearsal, fewer than {share:.0%}. A win ends this "
@@ -1889,7 +1980,7 @@ def build_continual_tools(
         unsafe = _unsafe_plan(parsed, match or continuing)
         if unsafe is not None:
             return unsafe
-        unready = _unready(parsed, match)
+        unready = _unready(parsed, match, str(args.get("skill", "")))
         if unready is not None:
             return unready
         risky = _risky(parsed, match)
@@ -1984,7 +2075,7 @@ def build_continual_tools(
         unsafe = _unsafe_plan(parsed, match or continuing)
         if unsafe is not None:
             return unsafe
-        unready = _unready(parsed, match)
+        unready = _unready(parsed, match, str(args.get("plan", "")))
         if unready is not None:
             return unready
         risky = _risky(parsed, match)

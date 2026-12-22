@@ -223,6 +223,19 @@ class GlobalSettings:
     continual_training_ready_gate = False
     continual_training_win_share = 0.9
     continual_training_ready_step_share = 0.5
+    # Whether that gate also looks past the request (training_readiness.py).
+    # A push that wins in no draw passes as an experiment, and a Wait always
+    # passes, so a run could win training during the Wait after a push with
+    # no share of wins ever read: Fan seeds 1 and 2 of round es1 did. With
+    # this on, the harness rehearses such a request with a Wait of
+    # continual_training_wait_steps after it, and the wins there count. A
+    # request that then wins in at most continual_training_experiment_share
+    # of the draws is an experiment and passes. The check stops after
+    # continual_training_ready_rounds rounds of new steps and a new model.
+    continual_training_ready_after_wait = False
+    continual_training_wait_steps = 300
+    continual_training_experiment_share = 0.1
+    continual_training_ready_rounds = 3
     # Whether sim.run rehearses a plan function (agent_sdk/plan_function.py):
     # a Python generator that yields plan lines and reads predicates between
     # them, run once per draw, so a rehearsal can score a plan whose rest
