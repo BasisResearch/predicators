@@ -24,6 +24,7 @@ from __future__ import annotations
 import contextlib
 import marshal
 import pickle
+import time
 from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, \
     Tuple, Union
 
@@ -173,6 +174,8 @@ class PhysicsUse(NamedTuple):
     followed: bool = False
     # Its recording is whole and on disk.
     saved: bool = False
+    # The CPU time of its physics and of handling its recording.
+    seconds: float = 0.0
 
 
 # The plan of the replay in progress, and what it did.
@@ -199,6 +202,7 @@ def replay_physics(client: int) -> Iterator[None]:
     ``client``, as the replay in progress plans; else nothing."""
     global _USE  # pylint: disable=global-statement
     plan = _PLAN
+    begin = time.process_time()
     session: Union[_Recorder, _Follower]
     if plan.follow is not None:
         with open(plan.follow, "rb") as f:
@@ -207,6 +211,7 @@ def replay_physics(client: int) -> Iterator[None]:
         session = _Recorder(client)
     else:
         yield
+        _USE = PhysicsUse(seconds=time.process_time() - begin)
         return
 
     def stand_in(name: str, engine: Callable) -> Callable:
@@ -219,10 +224,10 @@ def replay_physics(client: int) -> Iterator[None]:
     finally:
         for name, engine in _ENGINE.items():
             setattr(p, name, engine)
-    if isinstance(session, _Follower):
-        _USE = PhysicsUse(followed=session.following)
-    elif session.complete:
-        assert plan.save is not None
+    followed = isinstance(session, _Follower) and session.following
+    saved = isinstance(session, _Recorder) and session.complete
+    if saved:
+        assert isinstance(session, _Recorder) and plan.save is not None
         with open(plan.save, "wb") as out:
             pickle.dump(session.calls, out, protocol=4)
-        _USE = PhysicsUse(saved=True)
+    _USE = PhysicsUse(followed, saved, time.process_time() - begin)

@@ -194,8 +194,13 @@ class SegmentPhysics:
     that change no engine call. Which those are differs between segments, so
     it is learned from the replays that follow. A parameter that changes the
     calls is a motion parameter here; points that agree on all of those share
-    a recording. The choice only decides what a replay costs, never its
-    result.
+    a recording.
+
+    Whether that saves time differs too: many small engine calls cost more to
+    record than to make. So replays are timed, and a segment stops using
+    recordings once they have cost it more than they saved by about one plain
+    replay per parameter, which is what learning the motion parameters takes.
+    These choices only decide what a replay costs, never its result.
     """
     folder: str
     # Per parameter: replays that moved it alone and followed to the end, and
@@ -211,8 +216,14 @@ class SegmentPhysics:
     # The motion values being recorded in the wave in progress.
     _pending: Set[Tuple[Any, ...]] = field(default_factory=set)
     _made: int = 0
-    # A replay made a call that cannot be recorded.
-    _unrecordable: bool = False
+    # The count and total time of the replays that used no recording, and
+    # what the others have lost against those since they last broke even.
+    _plain: int = 0
+    _plain_seconds: float = 0.0
+    _loss: float = 0.0
+    # Recordings do not pay here, or a replay made a call that cannot be
+    # recorded.
+    _stopped: bool = False
 
     def _motion(self, point: _Point) -> Tuple[str, ...]:
         """The parameters that change the calls. Following in vain costs about
@@ -227,7 +238,7 @@ class SegmentPhysics:
         """How the replay at ``point`` uses recordings; ``alone`` when it is
         the only point scored now, as the centre of a search step is."""
         motion = self._motion(point)
-        if self._unrecordable or len(motion) == len(point):
+        if self._stopped or len(motion) == len(point):
             return PhysicsPlan()
         values = tuple(point[name] for name in motion)
         items = set(point.items())
@@ -254,6 +265,14 @@ class SegmentPhysics:
 
     def note(self, point: _Point, plan: PhysicsPlan, use: PhysicsUse) -> None:
         """Learn from a replay that ran as ``plan`` said."""
+        if plan == PhysicsPlan():
+            self._plain += 1
+            self._plain_seconds += use.seconds
+        elif self._plain:
+            plain = self._plain_seconds / self._plain
+            self._loss = max(0.0, self._loss + use.seconds - plain)
+            if self._loss > len(point) * plain:
+                self._stopped = True
         if plan.follow is not None:
             at = next((a for a, f in self._files.items() if f == plan.follow),
                       None)
@@ -268,7 +287,7 @@ class SegmentPhysics:
             if use.saved:
                 self._files[tuple(sorted(point.items()))] = plan.save
             else:
-                self._unrecordable = True
+                self._stopped = True
 
     def begin_wave(self) -> None:
         """Drop the oldest recordings, while no replay uses them."""
