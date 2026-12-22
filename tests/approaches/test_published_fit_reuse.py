@@ -17,6 +17,7 @@ from predicators.agent_sdk.tools import ToolContext
 from predicators.approaches.agent_sim_learning_approach import \
     AgentSimLearningApproach
 from predicators.code_sim_learning.fit_space import FitResult, ParamSpec
+from predicators.structs import Dataset
 
 
 def _fit(names: Any, values: Any) -> FitResult:
@@ -30,6 +31,8 @@ def _fit(names: Any, values: Any) -> FitResult:
 
 def _approach() -> AgentSimLearningApproach:
     approach = object.__new__(AgentSimLearningApproach)
+    approach._offline_dataset = Dataset([])
+    approach._online_trajectories = []
     approach._fitted_params = {}
     approach._tool_context = ToolContext()
     return approach
