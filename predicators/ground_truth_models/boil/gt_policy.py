@@ -15,7 +15,7 @@ import numpy as np
 from predicators.envs.pybullet_boil import PyBulletBoilEnv
 from predicators.ground_truth_models.gt_policy import GroundTruthPolicy, \
     PolicyStuck, SkillCall, SkillProgram, SkillResult, held, move_to, \
-    objects_of, pick, place, push, wait
+    objects_of, pick, place, push, release, wait
 from predicators.settings import CFG
 from predicators.structs import Object, State, Task
 
@@ -37,6 +37,9 @@ _GRIP_FINGERS = 0.03
 _BESIDE_SPOUT = (0.90, 1.40)
 _LOW_JUG_Z = 0.50
 _LOW_TRAVEL_Z = 0.53
+# From the spout to the burner a jug goes over the burner's edge, but not so
+# high that the arm touches a jug that still stands on the shelf.
+_FROM_SPOUT_TRAVEL_Z = 0.60
 # The hand opens this far above the height at which it closed.
 _DROP = 0.004
 # A switch push starts this far from the switch, on the side it leaves, and
@@ -48,6 +51,11 @@ _SWITCH_TRAVEL_Z = 0.62
 # Steps from the start of the push that closes the faucet to the step at
 # which the water stops.
 _FAUCET_OFF_LAG = 28
+# A practice push stops before the switch. Without a detour it takes at most
+# this many steps.
+_SHORT_STROKE = 0.005
+_DIRECT_STEPS = 45
+_REHEARSALS = 6
 # Share of the room between "counts as full" and "overflows" to aim for.
 _FILL_AIM = 0.6
 # Where a boiled jug is set aside: in front of the shelf, clear of the
@@ -127,10 +135,15 @@ class BoilGroundTruthPolicy(GroundTruthPolicy):
                     *_BESIDE_SPOUT, _LOW_JUG_Z, rot,
                     _LOW_TRAVEL_Z if leaves_spout else travel)
                 state = result.state
-                travel = _TABLE_TRAVEL_Z
+                travel = (_LOW_TRAVEL_Z
+                          if under_spout else _FROM_SPOUT_TRAVEL_Z)
             result = yield place(*target, _ENV.table_height + _GRIP_Z + _DROP,
-                                 rot, _LOW_TRAVEL_Z if under_spout else travel)
+                                 rot, travel)
             state = result.state
+            if held(state) is not None:
+                # The jug touched down before the hand got to its height.
+                result = yield release(travel)
+                state = result.state
             if np.hypot(
                     state.get(jug, "x") - target[0],
                     state.get(jug, "y") - target[1]) < _PLACED_TOL:
@@ -146,7 +159,21 @@ class BoilGroundTruthPolicy(GroundTruthPolicy):
         return state
 
     def _fill(self, state: State, jug: Object, faucet: Object) -> _Part:
-        """Run the faucet until ``jug`` is full, and close it in time."""
+        """Run the faucet until ``jug`` is full, and close it in time.
+
+        The arm sometimes takes a detour to a switch, and the jug then
+        overflows before the faucet is closed. Once the arm has found
+        the direct way it keeps it. So it practises both pushes first,
+        short of the switch.
+        """
+        for _ in range(_REHEARSALS):
+            steps = []
+            for turn_on in (True, False):
+                result = yield self._switch_push(state, faucet, turn_on,
+                                                 _SHORT_STROKE)
+                steps.append(result.steps)
+            if max(steps) <= _DIRECT_STEPS:
+                break
         state = yield from self._switch(state, faucet, True)
         full = _ENV.jug_filled_volume(state, jug)
         room = _ENV.jug_water_capacity(state, jug) - full
@@ -160,19 +187,25 @@ class BoilGroundTruthPolicy(GroundTruthPolicy):
 
     def _switch(self, state: State, device: Object, turn_on: bool) -> _Part:
         """Slide the switch of a burner or of the faucet; +x is on."""
-        switch = _ENV.get_switch(state, device)
-        sign = 1.0 if turn_on else -1.0
         for _ in range(_ATTEMPTS):
             if (state.get(device, "is_on") > 0.5) == turn_on:
                 break
-            result = yield push(
-                state.get(switch, "x") - sign * _SWITCH_BEHIND,
-                state.get(switch, "y"), _ENV.table_height + _SWITCH_Z,
-                sign * np.pi / 2, _SWITCH_TRAVEL_Z, _SWITCH_STROKE)
+            result = yield self._switch_push(state, device, turn_on,
+                                             _SWITCH_STROKE)
             state = result.state
         else:
             raise PolicyStuck(f"the switch of {device.name} did not move")
         return state
+
+    @staticmethod
+    def _switch_push(state: State, device: Object, turn_on: bool,
+                     stroke: float) -> SkillCall:
+        switch = _ENV.get_switch(state, device)
+        sign = 1.0 if turn_on else -1.0
+        return push(
+            state.get(switch, "x") - sign * _SWITCH_BEHIND,
+            state.get(switch, "y"), _ENV.table_height + _SWITCH_Z,
+            sign * np.pi / 2, _SWITCH_TRAVEL_Z, stroke)
 
     # -- Readings ---------------------------------------------------------
 

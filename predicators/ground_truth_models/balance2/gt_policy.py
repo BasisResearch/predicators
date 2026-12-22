@@ -75,11 +75,22 @@ class Balance2GroundTruthPolicy(GroundTruthPolicy):
             state = yield from self._lower(state, blk, leg, row)
             if held(state) is None:
                 continue
-            result = yield release(_LEG_TRAVEL_Z)
+            result = yield self._let_go(state, blk, leg)
             state = result.state
             if result.ok:
                 break
         yield wait(_SETTLE_STEPS)
+
+    @staticmethod
+    def _let_go(state: State, blk: Object, leg: Object) -> SkillCall:
+        """Open the hand, or go down first when the beam is still high."""
+        rest = state.get(leg, "z") + state.get(leg, "half_z") + state.get(
+            blk, "half_z")
+        if state.get(blk, "z") - rest < _TOUCHING:
+            return release(_LEG_TRAVEL_Z)
+        return place(state.get(blk, "x"), state.get(blk, "y"),
+                     rest + hand_above(state, blk) + _DROP,
+                     state.get(blk, "yaw"), _LEG_TRAVEL_Z)
 
     @staticmethod
     def _nearest(state: State, row: Sequence[Object], x: float) -> Object:
