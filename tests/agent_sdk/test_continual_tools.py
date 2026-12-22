@@ -2182,3 +2182,161 @@ def test_strict_conditions_gate_a_motion_request(tmp_path: Any) -> None:
 
     driver.body = body
     ContinualRun(env, approach, driver).run()
+
+
+def _strict_asker(env: Any, approach: Any, ctx: ToolContext,
+                  session: ProtocolSession) -> Any:
+    """``asked(tail, reached, won, missed_won, lost)`` under the strict
+    conditions: what the gate says to a one-line request that is rehearsed on 16
+    draws with ``tail`` after it.
+
+    The first ``reached`` draws reach the request's expected outcome,
+    ``won`` of them win, and ``missed_won`` of the others win too. ``at_goal``
+    puts the scene of every draw at the goal once the request has run. An
+    admitted request answers "WOULD RUN": nothing is executed.
+    """
+    # pylint: disable-next=import-outside-toplevel
+    from predicators.agent_sdk.tools.verdicts import condition_table
+    task = env.get_train_tasks()[0].task
+    line = _oracle_plan_text(approach, task).splitlines()[0]
+    atom = sorted(task.goal, key=str)[0]
+    request = f"{line} during {{NOT {atom}}} -> {{{atom}}}"
+    during, end = (0, "during", f"NOT {atom}"), (0, "end", str(atom))
+    tools = build_continual_tools(ctx,
+                                  session,
+                                  PlayState(),
+                                  save_render=lambda tag: None)
+    frame = session.observe().frame
+    done = frame.copy()
+    block, target = atom.objects
+    done.set(block, "pose", done.get(target, "pose"))
+    done.set(block, "grasp", -1)
+    assert atom.holds(done) and not atom.holds(frame)
+
+    async def _would_run(*_: Any) -> None:
+        raise StepRefused("WOULD RUN")
+
+    setattr(session.executor, "execute", _would_run)
+
+    def asked(tail: str,
+              reached: int,
+              won: int,
+              missed_won: int = 0,
+              lost: Optional[int] = None,
+              at_goal: bool = False) -> str:
+        draws = [{during: True, end: index < reached} for index in range(16)]
+        wins = [
+            index < won or reached <= index < reached + missed_won
+            for index in range(16)
+        ]
+        ctx.live_rehearsals.clear()
+        ctx.live_rehearsals.append(
+            LiveRehearsal(frame,
+                          f"{request}\n{tail}".strip().replace("LINE", line),
+                          sum(wins) / 16,
+                          conditions=condition_table(draws),
+                          draw_conditions=draws,
+                          wins=wins,
+                          lost_lines=[
+                              1 if index == lost else None
+                              for index in range(16)
+                          ],
+                          failed_lines=[None] * 16,
+                          line_states=[[done if at_goal else frame]] * 16,
+                          draw_params=[{
+                              "mass": 1.0 + index
+                          } for index in range(16)]))
+        out = _call(tools, "skills_invoke", skill=request)
+        assert ("WOULD RUN" in out) != ("Nothing was charged" in out)
+        return out
+
+    return asked
+
+
+@pytest.mark.parametrize("any_win", [False, True])
+def test_partial_requests_over_every_split_of_the_draws(
+        tmp_path: Any, any_win: bool) -> None:
+    """Over every split of 16 draws into those that reach the expected outcome
+    and those that win: a part of a plan passes when 15 draws reach the outcome
+    and 75% of them win, or under continual_partial_plan_any_win when one wins.
+
+    A request that finishes the plan needs the 75% under both.
+    """
+    env, approach, ctx = _setup(tmp_path)
+    ctx.options = set(ctx.options) | {_wait_option()}
+    driver = _Driver()
+    seen = []
+
+    def body(session: ProtocolSession) -> None:
+        utils.update_config({
+            "continual_plan_conditions_strict": True,
+            "continual_partial_plan_any_win": any_win,
+        })
+        ctx.rehearsal_gate = lambda: True
+        asked = _strict_asker(env, approach, ctx, session)
+        for reached in range(17):
+            for won in range(reached + 1):
+                for other in range(17 - reached):
+                    enough = reached >= 15 and 4 * won >= 3 * reached
+                    part = (reached >= 15 and won >= 1) if any_win else enough
+                    out = asked("LINE", reached, won, other)
+                    assert ("WOULD RUN" in out) == part, (reached, won, other)
+                    # A draw that misses the goal at the end of the plan has
+                    # to show in the outcome.
+                    shown = (won + other == 16 or reached + other < 16)
+                    out = asked("", reached, won, other)
+                    assert ("WOULD RUN" in out) == (enough and shown), \
+                        (reached, won, other)
+                    seen.append(part)
+        ctx.rehearsal_gate = None
+        session.end_run("checked")
+
+    driver.body = body
+    try:
+        ContinualRun(env, approach, driver).run()
+    finally:
+        utils.reset_config()
+        env.dispose()
+    assert len(seen) == 969
+    assert sum(seen) == (46 if any_win else 13)
+
+
+def test_any_win_is_for_a_real_part_of_a_plan(tmp_path: Any) -> None:
+    """Under continual_partial_plan_any_win a request after which the winning
+    draws have reached the goal still needs 75%, whatever the plan adds behind
+    it; a part no draw wins from is refused; and continual_rehearsal_safe_plan
+    refuses a lost draw in the rest of the plan."""
+    env, approach, ctx = _setup(tmp_path)
+    ctx.options = set(ctx.options) | {_wait_option()}
+    driver = _Driver()
+    seen = {}
+
+    def body(session: ProtocolSession) -> None:
+        utils.update_config({
+            "continual_plan_conditions_strict": True,
+            "continual_partial_plan_any_win": True,
+        })
+        ctx.rehearsal_gate = lambda: True
+        asked = _strict_asker(env, approach, ctx, session)
+        assert "WOULD RUN" in asked("LINE", 16, 10)
+        out = asked("LINE", 16, 10, at_goal=True)
+        assert "10 go on to win the rehearsed plan, fewer than 75%" in out
+        assert "WOULD RUN" in asked("LINE", 16, 12, at_goal=True)
+        assert "none of the 16 draws that reach" in asked("LINE", 16, 0)
+        # Wait lines alone make no part of a plan.
+        assert "fewer than 75%" in asked("Wait()[1]", 16, 10)
+        assert "WOULD RUN" in asked("LINE", 16, 10, lost=15)
+        utils.update_config({"continual_rehearsal_safe_plan": True})
+        assert "1 of the 16 draws of this plan's rehearsal end the episode " \
+            "in GAME_OVER" in asked("LINE", 16, 10, lost=15)
+        ctx.rehearsal_gate = None
+        seen["ok"] = True
+        session.end_run("checked")
+
+    driver.body = body
+    try:
+        ContinualRun(env, approach, driver).run()
+    finally:
+        utils.reset_config()
+        env.dispose()
+    assert seen["ok"]
