@@ -1044,11 +1044,17 @@ class SceneBase(PyBulletEnv):
         return super()._get_object_state_dict(obj)
 
     def _get_object_ids_for_held_check(self) -> List[int]:
-        """Every observed body but the robot's; narrow it in a subclass."""
+        """The observed bodies a hand can carry; narrow it in a subclass.
+
+        That leaves out the robot's and every body with a fixed base:
+        fingers that close on one do not weld the hand to it.
+        """
         robot_id = self._pybullet_robot.robot_id
+        client = self._physics_client_id
         return [
             obj.id for obj in self._objects
             if obj.id is not None and obj.id != robot_id
+            and p.getDynamicsInfo(obj.id, -1, physicsClientId=client)[0] > 0.0
         ]
 
     # -- Engine materials --------------------------------------------------
