@@ -17,7 +17,8 @@ from predicators.agent_sdk.tools.results import _make_coercing_tool, \
     _make_spilling_text_result
 from predicators.agent_sdk.tools.sandbox_guard import agent_traceback, \
     model_file_import_refusal
-from predicators.agent_sdk.tools.snapshots import _ArtifactSnapshotter, code_key
+from predicators.agent_sdk.tools.snapshots import _ArtifactSnapshotter, \
+    code_key
 
 # A trimmed segment scoring within this factor of the trimming
 # threshold is reported as a model-fidelity limit rather than a chaotic
@@ -439,6 +440,7 @@ def create_synthesis_tools(
     tool = _make_coercing_tool(_sdk_tool)
 
     from predicators.agent_sdk.tools import point_fit_report
+    from predicators.code_sim_learning import range_history
     from predicators.code_sim_learning.base_simulator import \
         base_simulator_class
     from predicators.code_sim_learning.config import SysIdConfig
@@ -685,7 +687,9 @@ def create_synthesis_tools(
                     config=fit_config,
                     # An exploratory fit's belief decides nothing.
                     belief_free_specs=(() if exploratory else
-                                       approach.belief_free_specs()))
+                                       approach.belief_free_specs()),
+                    cut_ranges=(None if exploratory else approach.cut_ranges(
+                        list(physical_specs) + list(rule_specs))))
         except ProbeBudgetExceeded:
             return (
                 f"[{version_tag}] Error: the rollout system-ID fit ran past "
@@ -825,7 +829,8 @@ def create_synthesis_tools(
                               if outcome.belief is None else []),
                 belief=outcome.belief,
                 reach=reach_reminder(reach_found),
-                bounds=bound_reminder(bounds_found))
+                bounds=bound_reminder(bounds_found),
+                cut_ranges=outcome.cut_ranges)
         kept_at_init = sorted(n for n in physical_names
                               if applied[n] != fitted[n])
         # Like-for-like SSE headline: the % reduction is measured on the
@@ -902,6 +907,7 @@ def create_synthesis_tools(
             f"After joint fit:  rollout SSE = {post_sse:.6f}{surv_note}  "
             f"{pct_str}",
             *evidence_lines,
+            *range_history.report_lines(outcome.cut_ranges),
             "",
             "Fitted parameters:",
         ]

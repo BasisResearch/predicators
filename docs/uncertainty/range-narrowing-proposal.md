@@ -1,7 +1,8 @@
 # Proposal: parameter ranges narrowed without data
 
-Status: proposal of 2026-12-22, nothing implemented.
-It needs a decision before any code.
+Status: option B is implemented behind the flag `belief_keep_cut_ranges`, which is off by default.
+Turning it on changes what the test gate accepts, so that is still a decision.
+See "What option B catches" at the end.
 
 ## The problem
 
@@ -64,3 +65,26 @@ Risk: absurd first ranges stay for ever, and a correct measurement outside the f
 Option B, with the widest earlier range as reference and the data test deciding what remains.
 It leaves correct narrowing alone and keeps the losing worlds in the gate.
 It changes what the gate accepts, so runs before and after it are not comparable.
+
+## What option B catches, and what it does not
+
+The reference is the widest range that a parameter had in any version of the model that was loaded.
+After each fit the harness tests eight values in each part that was cut off or left behind.
+A value is excluded when the log-likelihood is lower by more than 2 around every point the belief holds, with the other parameters kept there.
+Up to eight added draws (half of the 16) take values that are not excluded.
+A lost added draw counts for the "no lost draw" rule, and no added draw counts in the win share.
+
+It covers the Balloons seed 1 path, a range moved to values that no recording supports.
+The first range of that run, [0.95, 1.30], held the real burst height of about 1.146.
+The unit test repeats that history on a small model: the heights that a balloon passed unharmed are excluded, and the heights above them stay.
+
+It does not catch these cases:
+
+- A first range that never held the true value.
+- A parameter that was renamed, or removed and written into the code as a number.
+- A value that fits only when other parameters change too: the test keeps the others fixed, so it calls that value excluded.
+
+Two rules could cover the first case.
+One tries values beyond a declared end when the recordings do not change with the parameter there.
+The other marks a threshold as unsupported until the recordings hold the event it describes, such as a burst.
+Both are new decisions, and neither is implemented.

@@ -66,6 +66,7 @@ _REFUSED_SWITCHES = (
     "continual_rehearsal_gate",
     "continual_rehearsal_notes_gate",
     "continual_rehearsal_safe_plan",
+    "belief_keep_cut_ranges",
     "continual_rehearsal_still_start",
     "continual_rehearsal_win_first",
     "continual_rehearsal_game_over_gate",

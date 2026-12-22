@@ -40,6 +40,7 @@ from predicators.agent_sdk.tools.verdicts import task_evaluator
 from predicators.approaches.agent_base_approach import AgentBaseApproach
 from predicators.approaches.synthesis_validation import \
     build_candidate_option_model, carry_over_params, edited_declarations
+from predicators.code_sim_learning import range_history
 from predicators.code_sim_learning.active_experiment import laplace_ensemble, \
     mean_bernoulli_entropy, noisy_read_information, perturbation_ensemble, \
     subsample_ensemble
@@ -56,6 +57,8 @@ from predicators.code_sim_learning.model_state import has_model_state
 from predicators.code_sim_learning.orchestrator import prior_parameter_belief
 from predicators.code_sim_learning.parameter_belief import BeliefConfig, \
     ParameterBelief, stable_seed
+from predicators.code_sim_learning.range_history import CutRange, Range, \
+    RangeHistory
 from predicators.code_sim_learning.rollout_env import RolloutTrajectory, \
     dispose_env, physical_param_anchors
 from predicators.code_sim_learning.rollout_objective import compute_rollout_sse
@@ -839,19 +842,20 @@ class AgentSimLearningApproach(AgentBaseApproach):
         return state
 
     def _publish_probe_fit(
-        self,
-        params: Dict[str, float],
-        version_tag: str,
-        simulator_file: str,
-        fit_result: Optional[FitResult] = None,
-        sse: float = float("nan"),
-        applied_physical: Optional[Dict[str, float]] = None,
-        sigma_points: Optional[List[Dict[str, float]]] = None,
-        pinned: bool = False,
-        coverage: Optional[Tuple[int, int]] = None,
-        belief: Optional[ParameterBelief] = None,
-        reach: Optional[str] = None,
-        bounds: Optional[str] = None,
+            self,
+            params: Dict[str, float],
+            version_tag: str,
+            simulator_file: str,
+            fit_result: Optional[FitResult] = None,
+            sse: float = float("nan"),
+            applied_physical: Optional[Dict[str, float]] = None,
+            sigma_points: Optional[List[Dict[str, float]]] = None,
+            pinned: bool = False,
+            coverage: Optional[Tuple[int, int]] = None,
+            belief: Optional[ParameterBelief] = None,
+            reach: Optional[str] = None,
+            bounds: Optional[str] = None,
+            cut_ranges: Sequence[CutRange] = (),
     ) -> None:
         """Deploy a canonical ``sim.fit`` result to the candidate probe.
 
@@ -884,6 +888,8 @@ class AgentSimLearningApproach(AgentBaseApproach):
         :func:`~predicators.code_sim_learning.reach.reach_reminder`), and
         ``bounds`` its reminder of the parameters at a declared bound (see
         :func:`~predicators.code_sim_learning.identifiability.bound_reminder`).
+        ``cut_ranges`` is what the fit found of the values taken out of the
+        declared ranges (see :meth:`cut_ranges`).
         """
         digest = None
         if os.path.isfile(simulator_file):
@@ -918,6 +924,7 @@ class AgentSimLearningApproach(AgentBaseApproach):
         state["belief"] = belief.to_dict() if belief is not None else None
         state["reach"] = reach
         state["bounds"] = bounds
+        state["cut_ranges"] = range_history.as_dicts(cut_ranges)
         # A refit of unchanged content keeps the version and digest that
         # key the cached beliefs, so drop them: the joint draws must come
         # from this fit's belief, not the last one's.
@@ -926,6 +933,38 @@ class AgentSimLearningApproach(AgentBaseApproach):
         self._tool_context.probe_param_status = format_fit_status(state)
         logger.info("Synthesis probe: deployed %d params; %s.", len(params),
                     self._tool_context.probe_param_status)
+
+    def _range_history(self) -> RangeHistory:
+        """The widest range each parameter has had; saved with the fit state,
+        so a resumed run keeps it."""
+        return RangeHistory(self._probe_fit_state().setdefault(
+            "widest_ranges", {}))
+
+    def cut_ranges(self,
+                   specs: Sequence[ParamSpec]) -> Optional[Dict[str, Range]]:
+        """Under ``belief_keep_cut_ranges``, the widest range of each parameter
+        whose declared range is smaller than in an earlier version; None when
+        there is none.
+
+        Takes ``specs`` into the history.
+        """
+        if not CFG.belief_keep_cut_ranges:
+            return None
+        history = self._range_history()
+        history.note(specs)
+        return history.cut_from(specs) or None
+
+    def added_draw_values(self, num: int) -> List[Dict[str, float]]:
+        """The parameter changes of a rehearsal's added draws: at most ``num``,
+        at the cut values the canonical fit of the current file found the
+        recordings to allow."""
+        state = self._probe_fit_state()
+        digest = self._current_simulator_digest()
+        if not CFG.belief_keep_cut_ranges or digest is None or \
+                state.get("digest") != digest:
+            return []
+        return range_history.added_draw_values(
+            range_history.from_dicts(state.get("cut_ranges") or []), num)
 
     def _published_fit_for_file(
         self,
@@ -2609,6 +2648,9 @@ class AgentSimLearningApproach(AgentBaseApproach):
         if unchanged:
             return
         if residual_env_cls is not None:
+            if CFG.belief_keep_cut_ranges:
+                self._range_history().note(
+                    getattr(residual_env_cls, "AGENT_PARAM_SPECS", []))
             self._choose_starting_values(cur_cls, residual_env_cls,
                                          content_key)
         self._residual_env_cls = residual_env_cls

@@ -344,6 +344,18 @@ class GlobalSettings:
     # of a rehearsal, so the rehearsal could not see the ball run off the
     # table).
     belief_keep_undeclared_materials = False
+    # Whether the values cut from a parameter's declared range since an
+    # earlier version of simulator.py stay in the rehearsal while the
+    # recordings allow them. Each fit tries the cut values and reports
+    # them; a rehearsal adds up to half as many draws again at the ones
+    # the recordings do not exclude. The added draws do not count in
+    # P-hat, and a lost one counts as a lost draw for
+    # continual_rehearsal_safe_plan. Off, a range the agent narrows takes
+    # the worlds outside it out of the rehearsal, whatever the reason:
+    # round es1's Balloons seed 1 moved a burst height's range from
+    # [0.95, 1.30] to [1.25, 1.45] with no burst recorded, its lost draws
+    # went to 0, and the real balloon burst at 1.146.
+    belief_keep_cut_ranges = False
     # Whether a from-assets scene model gives each body it built as one box
     # or sphere the size its object's observation gives (x_len, y_len and
     # z_len, half_x, half_y and half_z, or radius), rebuilding the body when

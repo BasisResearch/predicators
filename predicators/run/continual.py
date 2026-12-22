@@ -304,9 +304,11 @@ class ProtocolSession:
         return self._run.observation()
 
     def joint_draws(
-            self,
-            num: int,
-            fresh: bool = False) -> List[Tuple[Dict[str, float], State]]:
+        self,
+        num: int,
+        fresh: bool = False,
+        changes: Sequence[Dict[str, float]] = ()
+    ) -> List[Tuple[Dict[str, float], State]]:
         """``num`` joint draws of the belief at the current decision point.
 
         Free. Each draw pairs one draw of the parameter belief with a
@@ -315,9 +317,10 @@ class ProtocolSession:
         decision point, so candidates compared there share them.
         ``fresh`` draws new parameters and states instead, fixed per
         decision point as well, for an estimate the selection of a
-        candidate on the common draws does not bias.
+        candidate on the common draws does not bias. ``changes`` appends
+        one draw each, a common draw with those parameters changed.
         """
-        return self._run.joint_draws(num, fresh=fresh)
+        return self._run.joint_draws(num, fresh=fresh, changes=changes)
 
     def joint_atom_fractions(self, num: int) -> Dict[GroundAtom, float]:
         """The fraction of ``num`` joint draws at the current decision point on
@@ -901,6 +904,7 @@ class ContinualRun:
         num: int,
         rng: Optional[np.random.Generator] = None,
         fresh: bool = False,
+        changes: Sequence[Dict[str, float]] = (),
     ) -> List[Tuple[Dict[str, float], State]]:
         """``num`` joint draws ``(theta_i, x_t_i)`` of the belief.
 
@@ -912,7 +916,10 @@ class ContinualRun:
         prefix. The default generator is keyed by the decision point, so
         repeated calls there return the same draws. ``fresh`` samples
         new parameter draws from the belief (and new states), with their
-        own trackers.
+        own trackers. ``changes`` appends one more draw each: draw ``j``
+        (the ``j``-th change takes the ``j``-th draw, in turn) at the
+        changed parameter values, from the same state, with the memory
+        those values imply.
         """
         runner, lv = self._require_level()
         if rng is None:
@@ -942,7 +949,16 @@ class ContinualRun:
             if tracker is not None and not tracker.failed:
                 state.latent = copy.deepcopy(tracker.latent)
             draws.append((theta, state))
-        return draws
+        changed = [({
+            **draws[j % count][0],
+            **change
+        }, draws[j % count][1].copy()) for j, change in enumerate(changes)]
+        if changed:
+            trackers = self._fresh_draw_trackers([t for t, _ in changed])
+            for (_, state), tracker in zip(changed, trackers):
+                if tracker is not None and not tracker.failed:
+                    state.latent = copy.deepcopy(tracker.latent)
+        return draws + changed
 
     def _joint_draw_trackers(
             self, params_belief: Optional[Any],

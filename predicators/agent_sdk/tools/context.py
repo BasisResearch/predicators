@@ -63,6 +63,10 @@ class LiveRehearsal:
                                bool]] = field(default_factory=list)
     wins: List[bool] = field(default_factory=list)
     draw_params: List[Optional[Dict[str, float]]] = field(default_factory=list)
+    # The added draws (ToolContext.added_draws_provider), which count in no
+    # share above: the change each made and where it ended in GAME_OVER.
+    added_changes: List[Dict[str, float]] = field(default_factory=list)
+    added_lost_lines: List[Optional[int]] = field(default_factory=list)
     # Whether a draw ran lines beyond ``plan_text``: a plan function's draws
     # do, each its own, after the lines they share.
     open_ended: bool = False
@@ -276,6 +280,11 @@ class ToolContext:
     joint_draws_provider: Optional[Callable[..., List[Tuple[Dict[str, float],
                                                             State]]]] = None
     joint_fractions_provider: Optional[Callable[[], Dict[Any, float]]] = None
+    # Under belief_keep_cut_ranges, up to ``num`` changes of one parameter
+    # each, to a value its declared range no longer holds and the
+    # recordings allow: a rehearsal's added draws.
+    added_draws_provider: Optional[Callable[[int], List[Dict[str,
+                                                             float]]]] = None
     # Which parameter names the env applies (the rest are rule parameters,
     # read through joint_draw_scope), the scope itself, and the current
     # episode's recorded frames and step labels for scoring a rehearsal

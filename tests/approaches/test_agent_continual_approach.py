@@ -460,6 +460,76 @@ RESIDUAL_ENV = Counter
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("keep", [False, True])
+def test_values_cut_from_a_range_stay_in_the_rehearsal(tmp_path: Any,
+                                                       monkeypatch: Any,
+                                                       keep: bool) -> None:
+    """A range moved with no evidence, then a fit and a rehearsal.
+
+    Without belief_keep_cut_ranges the values taken out are gone from
+    every draw and nothing says so. With it the fit reports them and the
+    rehearsal adds draws there, outside P-hat.
+    """
+    # pylint: disable=protected-access
+    _config(tmp_path,
+            belief_joint_draws=4,
+            continual_uncertainty_decisions=True,
+            belief_keep_cut_ranges=keep)
+    env, approach = _make_approach()
+    source = '''
+class Counter(BaseSimulator):
+    AGENT_PARAM_SPECS = [ParamSpec("rate", .25, lo=0.0, hi=0.5)]
+    MODEL_STATE_INIT = {"charge": 0.0}
+    RESIDUAL_FEATURES = {"robot": ["x", "y", "z"]}
+
+    @classmethod
+    def update_model_state(cls, observation, model_state, params, action):
+        model_state["charge"] += params["rate"]
+
+RESIDUAL_ENV = Counter
+'''
+    moved = source.replace(".25, lo=0.0, hi=0.5", ".9, lo=0.8, hi=1.0")
+    seen: Dict[str, Any] = {}
+
+    def fake_query(*_args: Any, **_kwargs: Any) -> List[Dict[str, Any]]:
+        path = os.path.join(approach._tool_context.sandbox_dir, "simulator.py")
+        assert "step applied" in _call(approach,
+                                       "env_step",
+                                       action=[0.0] *
+                                       env.action_space.shape[0])
+        for key, text in (("first", source), ("moved", moved)):
+            with open(path, "w", encoding="utf-8") as file:
+                file.write(text)
+            seen[key] = _call(approach, "run_python", code="print(sim.fit())")
+        seen["run"] = _call(
+            approach,
+            "run_python",
+            code="r = sim.reset(current=True).run('Wait(robot:robot)[2]')\n"
+            "rate = lambda ds: sorted(round(d['params']['rate'], 3) "
+            "for d in ds)\n"
+            "print('DRAWS', len(r.draws), min(rate(r.draws)) >= 0.8)\n"
+            "print('ADDED', rate(r.added))\nprint(r)")
+        seen["kept"] = approach._tool_context.live_rehearsals[-1]
+        assert "Give-up recorded" in _call(approach, "give_up", note="done")
+        return _result()
+
+    monkeypatch.setattr(approach, "_query_agent_sync", fake_query)
+    approach.prepare_for_continual(Dataset([]))
+    ContinualRun(env, approach, create_level_player(env, approach)).run()
+    assert "STILL ALLOWED" not in seen["first"]
+    assert "DRAWS 4 True" in seen["run"], seen["run"]
+    assert ("STILL ALLOWED" in seen["moved"]) is keep
+    assert ("2 added draws ran at values" in seen["run"]) is keep
+    if keep:
+        assert "was [0, 1]" in seen["moved"]
+        assert "ADDED [0.25, 0.65]" in seen["run"], seen["run"]
+    else:
+        assert "ADDED []" in seen["run"], seen["run"]
+    assert len(seen["kept"].wins) == 4
+    assert len(seen["kept"].added_changes) == (2 if keep else 0)
+
+
+@pytest.mark.slow
 def test_play_loop_with_a_scripted_agent(tmp_path: Any) -> None:
     """Two rounds of one conversation: act in the first, which also carries the
     model workbench, and stop; give up in the second.

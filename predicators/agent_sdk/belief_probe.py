@@ -53,6 +53,7 @@ from predicators.agent_sdk.tools.verdicts import ConditionKey, \
     _EvalStateCollector, condition_table, evaluate_states_with, \
     make_solved_check, score_conditions, step_conditions, task_evaluator
 from predicators.code_sim_learning.model_state import memory_written_note
+from predicators.code_sim_learning.range_history import losses_note
 from predicators.structs import State, Task, excluded_object_type_names
 
 if TYPE_CHECKING:
@@ -169,6 +170,8 @@ def _log_rehearsal(ctx: "ToolContext", plan_text: str,
         "stderr": result.stderr,
         "from_observation": result.from_observation,
         "draws": draws,
+        "added": [{k: d.get(k)
+                   for k in ("change", *keys)} for d in result.added],
         "mean": result.mean_verdict,
         # Per condition of the plan's lines: draws it held in, draws read.
         "conditions": {
@@ -520,6 +523,10 @@ class ProbeJointResult(_StrLikeResult):
     mean_verdict: Optional[Dict[str, bool]] = None
     # For a plan function: the report's lines on the paths its draws took.
     paths: List[str] = dataclasses.field(default_factory=list)
+    # Draws at values the declared ranges no longer hold and the
+    # recordings allow (``added_draws_provider``), like ``draws`` with the
+    # ``change`` each made; ``p_hat`` leaves them out.
+    added: List[Dict[str, Any]] = dataclasses.field(default_factory=list)
 
     @property
     def successes(self) -> int:
@@ -1392,7 +1399,8 @@ class _ProbeCore(_RolloutCore):
         return_final: bool = False,
         score: bool = True,
         points: Optional[Sequence[Dict[str, float]]] = None,
-        plan_function: Optional[Callable[[PlanView], Any]] = None
+        plan_function: Optional[Callable[[PlanView], Any]] = None,
+        changes: Sequence[Dict[str, float]] = ()
     ) -> ProbeJointResult:
         """Rehearse the plan on ``num_draws`` joint draws of the belief.
 
@@ -1418,6 +1426,10 @@ class _ProbeCore(_RolloutCore):
         ``plan_function`` replaces the plan's lines with a plan function
         (see ``plan_function``): it runs once per draw, so each draw
         follows its own lines, which the draw reports as ``lines``.
+
+        ``changes`` adds a draw each, one of the ``num_draws`` with those
+        parameters changed, at that draw's start and planner seed. They
+        are the result's ``added`` and count in none of its estimates.
         """
         # pylint: disable=import-outside-toplevel
         import contextlib
@@ -1441,7 +1453,9 @@ class _ProbeCore(_RolloutCore):
         if points is None:
             provider = ctx.joint_draws_provider
             assert provider is not None
-            draws = list(provider(num_draws, fresh=fresh))
+            draws = list(
+                provider(num_draws, fresh=fresh, changes=changes
+                         ) if changes else provider(num_draws, fresh=fresh))
         else:
             draws = [(dict(theta), probe_task.init.copy()) for theta in points]
         # A draw of the state belief under a noisy channel starts after a
@@ -1476,7 +1490,7 @@ class _ProbeCore(_RolloutCore):
 
         def _one_draw(k: int) -> Dict[str, Any]:
             theta, start = draws[k]
-            seed_index = k if points is None else 0
+            seed_index = k % num_draws if points is None else 0
             phys = {n: v for n, v in theta.items() if n in physical}
             rule = {n: v for n, v in theta.items() if n not in physical}
             solved: Optional[bool] = None
@@ -1659,6 +1673,10 @@ class _ProbeCore(_RolloutCore):
             notices.append(f"time budget expired after {len(results)}/"
                            f"{len(draws)} draws - the remaining draws were "
                            f"skipped ({e})")
+        added = [{
+            **d, "change": dict(change)
+        } for d, change in zip(results[num_draws:], changes)]
+        del results[num_draws:]
         n = len(results)
         p_hat = sum(1 for d in results if d["success"]) / n
         stderr = float(np.sqrt(p_hat * (1.0 - p_hat) / n))
@@ -1709,6 +1727,10 @@ class _ProbeCore(_RolloutCore):
                 _belief_spread(ctx, grounded) if from_observation else None)
             if motion is not None:
                 notices.append(motion)
+        if added:
+            notices.append(
+                losses_note([d["change"] for d in added],
+                            [d["lost"] for d in added]))
         undeclared_provider = ctx.undeclared_param_names_provider
         undeclared = set(undeclared_provider() if undeclared_provider else ())
         leads = ([] if points is not None or _separating_ranges(results) else
@@ -1718,7 +1740,8 @@ class _ProbeCore(_RolloutCore):
                                 stderr,
                                 from_observation,
                                 notes=notices,
-                                leads=leads)
+                                leads=leads,
+                                added=added)
 
     def _require_solved_evaluator(self, flag: str) -> Any:
         """Precondition gate shared by ``run(solved=True)`` and
@@ -1883,15 +1906,19 @@ class _ProbeCore(_RolloutCore):
         _check_time_budget(ctx)
         ctx.test_call_id += 1
         open_ended = False
+        num_draws = int(CFG.belief_joint_draws)
+        changes = (ctx.added_draws_provider(num_draws // 2)
+                   if ctx.added_draws_provider is not None else [])
         if callable(plan):
             probe_task, _, all_predicates, _ = self._sketch_scope()
             notices: List[str] = []
             result = self._run_joint_draws(probe_task, [], [],
                                            all_predicates,
-                                           int(CFG.belief_joint_draws),
+                                           num_draws,
                                            seed,
                                            notices,
-                                           plan_function=plan)
+                                           plan_function=plan,
+                                           changes=changes)
             paths = [list(d.get("lines") or []) for d in result.draws]
             shared = shared_lines(paths)
             plan_text = "\n".join(paths[0][:shared])
@@ -1905,9 +1932,12 @@ class _ProbeCore(_RolloutCore):
                 self._parse_sketch(plan)
             result = self._run_joint_draws(probe_task,
                                            _grounded_steps(sketch_steps),
-                                           sketch_steps, all_predicates,
-                                           int(CFG.belief_joint_draws), seed,
-                                           notices)
+                                           sketch_steps,
+                                           all_predicates,
+                                           num_draws,
+                                           seed,
+                                           notices,
+                                           changes=changes)
         # The step-by-step rollout starts from the belief mean when the
         # probe sits on the current observation (run moves it there).
         if mean_text:
@@ -1954,7 +1984,7 @@ class _ProbeCore(_RolloutCore):
             if unstable:
                 result.notes.append(unstable)
         _log_rehearsal(ctx, plan_text, result)
-        if any(d.get("lost") for d in result.draws):
+        if any(d.get("lost") for d in result.draws + result.added):
             ctx.loss_seen = True
         if result.from_observation and ctx.current_observation is not None \
                 and not plan_text:
@@ -1997,6 +2027,10 @@ class _ProbeCore(_RolloutCore):
                     ],
                     wins=[bool(d.get("success")) for d in result.draws],
                     draw_params=[d.get("params") for d in result.draws],
+                    added_changes=[d["change"] for d in result.added],
+                    added_lost_lines=[
+                        d.get("lost_line") for d in result.added
+                    ],
                     open_ended=open_ended))
             del ctx.live_rehearsals[:-_LIVE_REHEARSALS_KEPT]
         return result

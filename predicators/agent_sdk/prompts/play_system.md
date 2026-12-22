@@ -234,6 +234,12 @@ Find a plan that no draw loses, or settle what separates the lost draws: repair 
 Few frames of the scene spread the draws' start poses too: `Wait` lines while the scene rests narrow that spread, and a note of the rehearsal says how many frames the belief has and how much a Wait helps.
 While the scene moves, a plan that loses fewer draws than `Wait` lines alone from the same observation passes.
 
+<!-- section: cut_ranges -->
+A smaller declared range is no evidence.
+When a parameter's range in `simulator.py` is smaller than in an earlier version, or moved, the fit tries the values taken out and reports which of them the recordings exclude and which they STILL ALLOW.
+A rehearsal adds draws at the values still allowed: they do not count in P-hat, and a lost one counts as a lost draw.
+Narrow a range when a recording supports it; the recording then excludes the rest, and no draw is added.
+
 <!-- section: rehearsal_still_start -->
 Start a new plan only from rest: while the belief sees a body moving, a request that starts a new plan is refused, charging nothing, because its rehearsal would start from a speed estimated from noisy frames.
 Send `Wait` lines until the scene rests, rehearse the whole plan from rest, then send its lines in order with nothing in between; they need no new rehearsal while the scene moves.

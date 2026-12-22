@@ -1066,6 +1066,25 @@ def test_the_safe_plan_gate_reads_the_whole_plan(tmp_path: Any) -> None:
         assert "GAME_OVER" not in _call(tools,
                                         "skills_execute_plan",
                                         plan="Wait()[1]")
+        # A lost added draw (belief_keep_cut_ranges) counts too, on a
+        # rehearsal none of whose own draws is lost.
+        ctx.live_rehearsals.append(
+            LiveRehearsal(ctx.current_observation,
+                          plan,
+                          1.0,
+                          lost_lines=[None] * 4,
+                          added_changes=[{
+                              "pop_z": 1.16
+                          }, {
+                              "pop_z": 1.2
+                          }],
+                          added_lost_lines=[1, None]))
+        before = session.observe().ledger.level_steps
+        out = _call(tools, "skills_invoke", skill=lines[0])
+        assert "1 of the 6 draws of this plan's rehearsal end" in out
+        assert "1 of them ran at values that your declared ranges no " \
+            "longer hold" in out
+        assert session.observe().ledger.level_steps == before
         assert not refused([None] * 4)
         assert session.observe().ledger.level_steps > 0
         utils.update_config({"continual_rehearsal_safe_plan": False})

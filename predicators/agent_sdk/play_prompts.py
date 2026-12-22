@@ -340,6 +340,8 @@ def build_play_system_prompt(
                         share=f"{CFG.continual_rehearsal_game_over_gate:.0%}"))
             if CFG.continual_rehearsal_safe_plan:
                 sections.append(render("play_system", "rehearsal_safe_plan"))
+            if CFG.belief_keep_cut_ranges:
+                sections.append(render("play_system", "cut_ranges"))
             if CFG.continual_rehearsal_still_start:
                 sections.append(
                     render("play_system",

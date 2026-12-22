@@ -739,6 +739,64 @@ def test_a_draw_whose_skill_fails_partway_is_scored_on_what_it_did(
     utils.reset_config({})
 
 
+def test_added_draws_are_reported_beside_p_hat():
+    """Draws at values cut from a declared range (added_draws_provider) run
+    from a common draw's start and seed.
+
+    They change no estimate; the report and the rehearsal the gate reads
+    keep where they were lost.
+    """
+    ctx, _, scope_overrides, calls = _joint_ctx((0.3, 0.6, 0.7, 0.8))
+    ctx.probe_engine_available = True
+    assert ctx.current_task is not None
+    ctx.current_task = Task(ctx.current_task.init,
+                            ctx.current_task.goal,
+                            evaluator=_PrefixEvaluator(ctx.current_task.goal))
+    plain = ctx.joint_draws_provider
+
+    def provider(num, fresh=False, changes=()):
+        draws = plain(num, fresh=fresh)
+        return draws + [({
+            **draws[j][0],
+            **change
+        }, draws[j][1].copy()) for j, change in enumerate(changes)]
+
+    asked = []
+
+    def added(num):
+        asked.append(num)
+        return [{"friction": 0.5}, {"friction": 0.2}]
+
+    ctx.joint_draws_provider = provider
+    ctx.added_draws_provider = added
+    sim = BeliefProbe(ctx)
+    _on_observation(sim, ctx)
+    start = sim._require_state()
+    ctx.episode_prefix_provider = lambda: ([start.copy(),
+                                            start.copy()], [None])
+    res = sim.run(_PLAN, render=False)
+    assert asked == [2] and calls == [(4, False)]
+    assert [d["params"]["friction"] for d in res.draws] == [0.3, 0.6, 0.7, 0.8]
+    assert [d["change"] for d in res.added] == added(0)
+    assert [d["planner_seed"] for d in res.added] == \
+        [d["planner_seed"] for d in res.draws[:2]]
+    assert scope_overrides[4:6] == added(0)
+    assert res.p_hat == sum(d["success"] for d in res.draws) / 4
+    assert res.splitlines()[0].startswith("Rehearsal on 4 joint draws")
+    assert "2 added draws ran at values that simulator.py's declared " \
+        "ranges no longer hold" in res.text
+    # The move reaches the goal of an episode that began without one, which
+    # this evaluator ends unsolved; at 0.5 the block does not move.
+    assert [d["lost"] for d in res.added] == [False, True]
+    assert "1 of them end the episode in GAME_OVER (friction at 0.2)" in \
+        res.text
+    kept = ctx.live_rehearsals[-1]
+    assert len(kept.wins) == len(kept.lost_lines) == 4
+    assert kept.added_changes == added(0)
+    assert kept.added_lost_lines == [d["lost_line"] for d in res.added]
+    utils.reset_config({})
+
+
 def test_the_collector_says_where_the_scene_was_still_moving():
     """A body other than the robot that moved more than a millimetre a step
     over the last few states had not come to rest; one that stayed put had."""

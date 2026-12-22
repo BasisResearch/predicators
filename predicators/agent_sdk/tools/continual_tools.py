@@ -763,10 +763,14 @@ def build_continual_tools(
             any(linear) for linear, _ in velocities.values())
 
     def _lost_draws(match: _RehearsalMatch) -> int:
-        """The draws of the match's rehearsal lost at its next line or
-        later."""
-        return sum(line is not None and line >= match.start
-                   for line in match.rehearsal.lost_lines)
+        """The draws of the match's rehearsal, the added ones too, lost at its
+        next line or later."""
+        return _lost_from(match.rehearsal.lost_lines, match) + _lost_from(
+            match.rehearsal.added_lost_lines, match)
+
+    def _lost_from(lines: Sequence[Optional[int]],
+                   match: _RehearsalMatch) -> int:
+        return sum(line is not None and line >= match.start for line in lines)
 
     def _lost_waiting() -> Optional[int]:
         """The lost draws of the newest rehearsal of Wait lines alone from the
@@ -781,7 +785,9 @@ def build_continual_tools(
             except ValueError:
                 continue
             if rehearsed and _motion_lines(rehearsed) == 0:
-                return sum(line is not None for line in rehearsal.lost_lines)
+                return sum(line is not None
+                           for line in (rehearsal.lost_lines +
+                                        rehearsal.added_lost_lines))
         return None
 
     def _safer_than_waiting(match: Optional[_RehearsalMatch]) -> bool:
@@ -807,9 +813,16 @@ def build_continual_tools(
         lost = _lost_draws(match)
         if lost == 0 or _safer_than_waiting(match):
             return None
-        head = (f"Test level: {lost} of the {len(match.rehearsal.lost_lines)} "
+        rehearsal = match.rehearsal
+        total = len(rehearsal.lost_lines) + len(rehearsal.added_lost_lines)
+        head = (f"Test level: {lost} of the {total} "
                 "draws of this plan's rehearsal end the episode in GAME_OVER, "
                 "and a GAME_OVER ends a test level. ")
+        added = _lost_from(rehearsal.added_lost_lines, match)
+        if added:
+            head += (f"{added} of them ran at values that your declared "
+                     "ranges no longer hold and the recordings still allow "
+                     "(the rehearsal's note names them). ")
         if ctx.supplied_simulator:
             # The draws differ in their start state and planner seed alone.
             return _error_result(
