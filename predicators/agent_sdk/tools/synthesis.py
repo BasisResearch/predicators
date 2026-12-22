@@ -17,7 +17,7 @@ from predicators.agent_sdk.tools.results import _make_coercing_tool, \
     _make_spilling_text_result
 from predicators.agent_sdk.tools.sandbox_guard import agent_traceback, \
     model_file_import_refusal
-from predicators.agent_sdk.tools.snapshots import _ArtifactSnapshotter
+from predicators.agent_sdk.tools.snapshots import _ArtifactSnapshotter, code_key
 
 # A trimmed segment scoring within this factor of the trimming
 # threshold is reported as a model-fidelity limit rather than a chaotic
@@ -483,6 +483,9 @@ def create_synthesis_tools(
                                        agent_prefix=sandbox_dir_for_agent)
 
     loaded_native_model = False
+    # The loaded file's code, comments and layout aside: what its fits are
+    # remembered under.
+    loaded_code_key = ""
 
     def _snapshot_and_load(
             path: str) -> Tuple[Any, Any, Any, Any, Any, Any, Any]:
@@ -500,12 +503,13 @@ def create_synthesis_tools(
         content, so repeated calls on unchanged content reuse the prior
         ``cycle_XXX_vers_YYY`` tag.
         """
-        nonlocal loaded_native_model
+        nonlocal loaded_native_model, loaded_code_key
         loaded_native_model = False
         raw, version_tag, err = _snapshotter.snapshot(path)
         if err is not None:
             return None, None, None, None, None, None, err
         assert raw is not None and version_tag is not None
+        loaded_code_key = code_key(raw)
         # The bound approach decides which base class the file
         # subclasses (the domain twin, or a scene base the agent builds
         # on); unbound sessions get the twin.
@@ -674,7 +678,10 @@ def create_synthesis_tools(
                         approach, "_explainability_cache", None)),
                     fit_cache=(None if exploratory else getattr(
                         approach, "_sysid_fit_cache", None)),
-                    fit_cache_key=version_tag,
+                    # The code, not the version tag: a new round, a file put
+                    # back or an edited comment gives a new tag to a model
+                    # that is already fitted on the same recordings.
+                    fit_cache_key=loaded_code_key,
                     config=fit_config,
                     # An exploratory fit's belief decides nothing.
                     belief_free_specs=(() if exploratory else

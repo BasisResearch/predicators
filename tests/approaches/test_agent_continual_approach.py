@@ -391,6 +391,75 @@ RESIDUAL_ENV = Counter
 
 
 @pytest.mark.slow
+def test_a_model_fitted_on_the_same_data_is_not_fitted_again(
+        tmp_path: Any, monkeypatch: Any) -> None:
+    """sim.fit() answers from its last fit of the same code on the same
+    recordings, whatever version tag the file has: after an edited comment and
+    after an earlier version put back.
+
+    New code or a new recording is fitted.
+    """
+    # pylint: disable=import-outside-toplevel,protected-access
+    from predicators.code_sim_learning import orchestrator
+
+    fits: List[Any] = []
+    compute = orchestrator._compute_fit
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        fits.append(args[-1])
+        return compute(*args, **kwargs)
+
+    monkeypatch.setattr(orchestrator, "_compute_fit", counted)
+    _config(tmp_path)
+    env, approach = _make_approach()
+    source = '''
+class Counter(BaseSimulator):
+    AGENT_PARAM_SPECS = [ParamSpec("rate", .25, lo=0.0, hi=1.0)]
+    MODEL_STATE_INIT = {"charge": 0.0}
+    RESIDUAL_FEATURES = {"robot": ["x", "y", "z"]}
+
+    @classmethod
+    def update_model_state(cls, observation, model_state, params, action):
+        model_state["charge"] += params["rate"]
+
+RESIDUAL_ENV = Counter
+'''
+    counts: List[int] = []
+
+    def fake_query(*_args: Any, **_kwargs: Any) -> List[Dict[str, Any]]:
+        path = os.path.join(approach._tool_context.sandbox_dir, "simulator.py")
+
+        def step() -> None:
+            assert "step applied" in _call(approach,
+                                           "env_step",
+                                           action=[0.0] *
+                                           env.action_space.shape[0])
+
+        def fit(text: str) -> None:
+            with open(path, "w", encoding="utf-8") as file:
+                file.write(text)
+            output = _call(approach, "run_python", code="print(sim.fit())")
+            assert "SYSTEM-ID FIT" in output, output
+            assert approach._probe_fit_state().get("fit_result") is not None
+            counts.append(len(fits))
+
+        step()
+        fit(source)
+        fit(source + "\n# Only a comment.\n")
+        fit(source.replace("params[\"rate\"]", "2 * params[\"rate\"]"))
+        fit(source)
+        step()
+        fit(source)
+        assert "Give-up recorded" in _call(approach, "give_up", note="done")
+        return _result()
+
+    monkeypatch.setattr(approach, "_query_agent_sync", fake_query)
+    approach.prepare_for_continual(Dataset([]))
+    ContinualRun(env, approach, create_level_player(env, approach)).run()
+    assert counts == [1, 1, 2, 2, 3]
+
+
+@pytest.mark.slow
 def test_play_loop_with_a_scripted_agent(tmp_path: Any) -> None:
     """Two rounds of one conversation: act in the first, which also carries the
     model workbench, and stop; give up in the second.
