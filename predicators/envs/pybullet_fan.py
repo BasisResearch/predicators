@@ -1076,14 +1076,20 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
             if transfer:
                 leg_y = start_y + 0.14
                 deck_y = leg_y + ramp2 + slot
+                length = CFG.fan_test_deck_length
+                if length and not 0.14 <= length <= 0.25:
+                    raise ValueError(
+                        "Fan test deck length must be 0 or in [0.14, 0.25]")
+                deck_end = deck_y + length if length else 2.02
                 initial[self._platforms[0]] = slab(0.51, start_y, 0.32, 0.36,
                                                    top, top / 2)
                 initial[self._platforms[1]] = slab(
                     (1.07 + turn_x + 0.16 + landing_extension) / 2, start_y,
                     turn_x + 0.16 + landing_extension - 1.07, 0.28, mid,
                     mid / 2)
-                initial[self._platforms[2]] = slab(turn_x, (deck_y + 2.02) / 2,
-                                                   0.28, 2.02 - deck_y,
+                initial[self._platforms[2]] = slab(turn_x,
+                                                   (deck_y + deck_end) / 2,
+                                                   0.28, deck_end - deck_y,
                                                    self.table_height,
                                                    self.table_height / 2)
                 if ramp2 > 0:
@@ -1092,7 +1098,9 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
                         turn_x, leg_y + ramp2 / 2, 0.28, ramp2, mid, mid / 2),
                                                        rot=np.pi / 2,
                                                        rise=rise)
-                if ramp2 > 0 or slot > 0:
+                if length:
+                    initial[self._target]["y"] = deck_y + 0.07
+                elif ramp2 > 0 or slot > 0:
                     # Keep the target on the shortened deck, clear of both
                     # of its ends.
                     lo, hi = deck_y + 0.07, 2.02 - 0.07
