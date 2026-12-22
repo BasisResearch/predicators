@@ -169,3 +169,20 @@ def test_the_declared_text_says_what_is_exact():
     noisy = ObservationNoise(position=0.01, orientation=0.05)
     assert line not in noisy.describe()
     assert "exact poses" not in noisy.summary()
+
+
+@pytest.mark.parametrize("speed, kept", [(0.0007, True), (0.05, False)])
+def test_a_trembling_speed_reading_is_no_switch(speed, kept):
+    """A noise-free speed that trembles while the scene settles keeps the exact
+    poses; one that shows a moving body ends them."""
+    box = Type("box", ["x", "y", "z", "speed"])
+    obj = Object("box", box)
+
+    def scene(value):
+        return State({
+            _hand: np.array([0.0, 0.0, 1.0, 0.04]),
+            obj: np.array([1.0, 0.0, 0.4, value]),
+        })
+
+    reader, _ = _watch([scene(0.0), scene(speed), scene(0.0)])
+    assert ("box" in reader.poses()) == kept

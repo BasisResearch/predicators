@@ -21,7 +21,8 @@ A body is dropped when
 * something in the scene has switched: a reading without noise that is no
   pose, such as whether a switch is on, has changed. A fan or a machine
   can move a body that nothing touches, and slowly at first, so this ends
-  every body's exact pose.
+  every body's exact pose. A change too small to be a switch does not
+  count: a speed reading trembles while a scene settles onto its supports.
 
 A dropped body stays dropped until the next episode. The belief then
 rests on its readings, which are many by the time a hand arrives.
@@ -51,6 +52,10 @@ _SPANS = (1, 2, 4, 8, 16, 32, 64, 128)
 _REACH = 0.15
 # How far the hand must have moved since the episode began to push anything.
 _HAND_MOVED = 1e-3
+# How far a noise-free reading that is no pose must be from its first value to
+# count as a switch. A body at rest reads a speed of about 0.001 m/s in the
+# first steps; a switch, a clip or a count changes by a whole number.
+_SWITCHED = 0.01
 # Features that give a body's size, as half lengths once scaled.
 _SIZES = {
     "x_len": 0.5,
@@ -176,7 +181,7 @@ class StartPoses:
             if self._held(view, obj) or self._bodies[name].shifted():
                 self._movers.add(name)
         still = (self._unmoved - self._movers) & set(by_name)
-        if self._switches_of(view) != self._switches:
+        if self._switched(view):
             still = set()
         pushers = self._pushers(view, by_name)
         still = {
@@ -216,6 +221,13 @@ class StartPoses:
                     map(float, self._bodies[name].pose)))
             for name in sorted(self._unmoved)
         }
+
+    def _switched(self, view: State) -> bool:
+        """Whether a noise-free reading that is no pose has changed."""
+        now = self._switches_of(view)
+        return now.keys() != self._switches.keys() or any(
+            abs(now[key] - first) > _SWITCHED
+            for key, first in self._switches.items())
 
     def _switches_of(self, view: State) -> Dict[Tuple[str, str], float]:
         return {
