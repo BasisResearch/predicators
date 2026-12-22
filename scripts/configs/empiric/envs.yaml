@@ -531,9 +531,9 @@ ENVS:
       fan_test_slot_width: 0.02
       fan_test_mirror_x: true
       fan_far_row_setback: 0.1
-      # 7 cm in front of the target and 12.5 cm past it, the farthest that a
-      # well-timed plan rolls under the noise of the ball's readings.
-      fan_test_deck_length: 0.195
+      # 7 cm in front of the target and 13 cm past it: the 12.5 cm that a
+      # well-timed plan rolls, and the 5 mm noise of one reading of the ball.
+      fan_test_deck_length: 0.2
       # The pad rolls like the deck: it marks the goal and brakes nothing.
       fan_target_pad_rolls_as_deck: true
   balloons_general:
