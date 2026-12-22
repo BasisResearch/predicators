@@ -1,0 +1,198 @@
+"""A modelling arm's own perception under ``continual_rgbd_perception``.
+
+The arm's states come from the agent's ``./perception.py``
+(``predicators/rgbd/perception.py``). This mixin takes each new version
+of the file into use: it checks it on the frame that opened the episode,
+then has every recorded frame read again, so the recordings, the tasks,
+the scene's types and the fit all follow the file.
+"""
+from __future__ import annotations
+
+import hashlib
+import logging
+import os
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
+
+from predicators.agent_sdk.tools.sandbox_guard import model_file_import_refusal
+from predicators.observation_noise import EXACT_TYPES
+from predicators.rgbd.channel import tracked_types
+from predicators.rgbd.perception import PERCEPTION_FILE, Perception, \
+    PerceptionError, PoseTracks
+from predicators.rgbd.true_scene import skills_on_tracked_states
+from predicators.settings import CFG
+from predicators.structs import ParameterizedOption, Type
+
+if TYPE_CHECKING:  # pragma: no cover
+    from predicators.approaches.agent_continual_approach import \
+        AgentContinualApproach as _Base
+else:
+    _Base = object
+
+
+class RGBDPerceptionMixin(_Base):
+    """Tracks objects with the agent's own code."""
+
+    # The object types of the level's state, before any tracking.
+    _named_types: Set[Type] = frozenset()  # type: ignore[assignment]
+    _object_tracks: Optional[PoseTracks] = None
+    # The file version looked at last, in use or not.
+    _perception_seen: str = ""
+    _perception_problem: str = ""
+
+    def _on_tracked_types_changed(self) -> None:
+        """The features of the tracked states are others now."""
+        raise NotImplementedError
+
+    def object_tracks(self) -> Optional[PoseTracks]:
+        return self._object_tracks
+
+    def _agent_types(self) -> Set[Type]:
+        if CFG.continual_rgbd_perception:
+            return self._types
+        return super()._agent_types()
+
+    def _skills_for_model(
+            self,
+            options: Set[ParameterizedOption]) -> Set[ParameterizedOption]:
+        if not CFG.continual_rgbd_perception:
+            return super()._skills_for_model(options)
+        return skills_on_tracked_states(options,
+                                        lambda: self._continual_level or 0)
+
+    # -- Taking a file into use ---------------------------------------------
+
+    def _begin_level(self, session: Any) -> None:
+        super()._begin_level(session)
+        self._adopt_perception(session)
+
+    def _adopt_perception(self, session: Any) -> bool:
+        """Take the current ``./perception.py`` into use when it is new and
+        works on the episode's first frame; whether it did."""
+        if not CFG.continual_rgbd_perception:
+            return False
+        path = os.path.join(self._resolve_synthesis_paths().base,
+                            PERCEPTION_FILE)
+        if not os.path.isfile(path):
+            return False
+        with open(path, encoding="utf-8") as f:
+            code = f.read()
+        digest = hashlib.sha256(code.encode()).hexdigest()
+        if digest == self._perception_seen:
+            return False
+        self._perception_seen = digest
+        try:
+            refusal = model_file_import_refusal(code)
+            if refusal is not None:
+                raise PerceptionError(f"sandbox guard: {refusal}")
+            names = {
+                typ.name
+                for typ in self._named_types if typ.name not in EXACT_TYPES
+            }
+            perception = Perception(code, names, path)
+            perception.poses(session.opening_frame(), None)
+        except PerceptionError as e:
+            self._perception_problem = str(e)
+            logging.info("[rgbd] %s not taken into use: %s", PERCEPTION_FILE,
+                         e)
+            return False
+        self._perception_problem = ""
+        self._object_tracks = PoseTracks(perception)
+        types = tracked_types(self._named_types, perception.features)
+        if types != self._types:
+            self._types = types
+            self._on_tracked_types_changed()
+        self._read_recordings_again(session)
+        logging.info("[rgbd] %s %s in use", PERCEPTION_FILE, digest[:8])
+        return True
+
+    def _read_recordings_again(self, session: Any) -> None:
+        """Rebuild what the arm holds from the camera frames."""
+        session.forget_views()
+        # The model and its fit were made for the states of the old file.
+        self._residual_env_key = None
+        self._probe_model_cache().clear()
+        self._probe_fit_state().pop("digest", None)
+        self._tool_context.live_rehearsals.clear()
+        self._workbench.fingerprint = ()
+        self._online_trajectories.clear()
+        tasks = self._train_tasks
+        super()._begin_level(session)
+        # The agent's namespace holds this list.
+        tasks[:] = self._train_tasks
+        self._train_tasks = tasks
+        self._refresh_arm_data(session)
+        self._export_sandbox_data()
+
+    # -- What the agent is told ----------------------------------------------
+
+    def _perception_status(self) -> str:
+        """Which version of the file is in use, and what went wrong."""
+        tracks = self._object_tracks
+        if tracks is None:
+            status = (f"`./{PERCEPTION_FILE}` is not in use yet, so the "
+                      "states hold mask ids only and `sim` has nothing to "
+                      "start from.")
+        else:
+            status = (f"`./{PERCEPTION_FILE}` "
+                      f"{tracks.perception.digest[:8]} is in use.")
+            if tracks.failures:
+                status += (f" It failed on {tracks.failures} frames, last at "
+                           f"{tracks.last_failure}; the features of the "
+                           "frame before stand there.")
+        if self._perception_problem:
+            status += (" The file as it is now was refused: "
+                       f"{self._perception_problem}.")
+        return status
+
+    def _model_status(self, session: Any) -> str:
+        status = super()._model_status(session)
+        if not CFG.continual_rgbd_perception:
+            return status
+        return f"{status}\nPerception: {self._perception_status()}"
+
+    def _round_extra_tools(self, session: Any) -> List[Any]:
+        tools = super()._round_extra_tools(session)
+        if not CFG.continual_rgbd_perception:
+            return tools
+        ctx = self._tool_context
+        model_provider = ctx.probe_option_model_provider
+        gate = ctx.skill_gate
+        assert model_provider is not None
+
+        def probe_model() -> Any:
+            self._adopt_perception(session)
+            if self._object_tracks is None:
+                raise RuntimeError("run_python probe: " +
+                                   self._perception_status())
+            return model_provider()
+
+        def skill_gate() -> Optional[str]:
+            self._adopt_perception(session)
+            return None if gate is None else gate()
+
+        ctx.probe_option_model_provider = probe_model
+        ctx.skill_gate = skill_gate
+        return [self._reads_perception(tool, session) for tool in tools]
+
+    def _reads_perception(self, tool: Any, session: Any) -> Any:
+        """``tool``, run on the current perception file and followed by a line
+        when the file's status changed."""
+
+        async def handler(args: Dict[str, Any]) -> Dict[str, Any]:
+            before = self._perception_status()
+            self._adopt_perception(session)
+            result = await tool.handler(args)
+            # The code just run may have written the file.
+            self._adopt_perception(session)
+            after = self._perception_status()
+            if after != before:
+                result = dict(result)
+                result["content"] = list(result.get(
+                    "content", [])) + [{
+                        "type": "text",
+                        "text": f"[perception] {after}"
+                    }]
+            return result
+
+        return replace(tool, handler=handler)

@@ -22,10 +22,39 @@ The flag is off by default, and nothing changes while it is off.
 
 The state no longer holds the command welds and the body speeds, because they are facts about the objects.
 
+The prompt says that the state gives nothing about an object but its mask id, and that the agent estimates whatever features it finds useful.
+
+## EMPIRIC: the agent's own perception
+
+EMPIRIC (`agent_continual_from_assets`) fits a model to object states and restores a scene from them, so it needs `continual_rgbd_perception`.
+The agent writes `./perception.py`, whose function `track(views, mask_ids, robot, previous)` turns one frame into a pose per object.
+It can name more features of its own per type in `FEATURES`, such as a size, a colour or a level.
+
+- The harness runs `track` over every recorded frame in order (`predicators/rgbd/perception.py`).
+  The results are the agent's states, beside `mask_id`: the recordings, the belief, the fit and the rehearsals use them.
+- A new version is tried on the first frame of the current episode.
+  If it fails there it is refused, and the version before it stays in use.
+  If it works, every recorded frame is read again.
+- When `track` fails on a later frame, that frame keeps the features of the frame before it.
+  The status that the agent reads counts these failures.
+- The agent builds every body in `./simulator.py` itself, from what it measured.
+  It gets the engine wrapper, the scene base and the camera tools, and no manifest or asset.
+- `continual_rgbd_pose_sigma` and `continual_rgbd_angle_sigma` are the pose errors that the fit and the belief assume.
+  The agent's own features count as exact.
+
+These settings are needed: `continual_rgbd_frame_stride: 1`, `scene_manifest_loader: false`, `continual_provide_scene_package: false` and `continual_provide_level_scenes: false`.
+`scene_observed_sizes` can stay on, since the sizes are then the agent's own features.
+
 ## What stays on the true state
 
 The skills plan and run on the true state, and the evaluator judges the true state.
 This is the same as in the feature setting.
+
+A rehearsal runs the skills and the win rule in the agent's model, whose states hold tracked poses.
+`predicators/rgbd/true_scene.py` translates those states for them.
+The first frame of each episode fixes how the agent's frame on an object lies to the true one.
+After that the model's state alone decides the translated pose.
+The agent sees only what a rehearsal reports: whether the skills ran and whether the plan won.
 
 ## Noise
 
@@ -35,9 +64,14 @@ Some pixels at the edges of objects have no reading.
 
 ## Limits
 
-- Only the Direct agent (`agent_continual_direct`) is supported.
-  The other arms fit a model to object features, restore a scene from them, or read the scene assets.
+- Only the Direct agent (`agent_continual_direct`) and EMPIRIC (`agent_continual_from_assets`) are supported.
   A run with another arm stops at once with an error.
+- A frame takes about 1.7 MB at 640 by 480 with four cameras, and the sandbox holds a second copy.
+  EMPIRIC stores one for every step.
+- Tracking six boxes takes about 0.2 seconds a frame on a laptop, and a changed `./perception.py` reads every frame again.
+- A wrong pose on the first frame of an episode puts the same error in every translated pose of that episode.
+- The box tracker loses an object that few pixels show, such as a domino that fell off the table.
+- EMPIRIC has been tried in Domino only.
 - The skills must take no object, so the general skill library is needed.
 - The reward model tool is left out, since it scores object features.
 - Object names and type names still say what an object is, such as `domino_0:domino`.

@@ -66,7 +66,9 @@ Each frame holds the pose of every camera at that step, so points from all of th
 __CAMERAS__
 The state lists the robot's own readings and, for each object, one feature: `mask_id`.
 That number marks the object's pixels in the mask images of every camera and every frame of a level.
-Work out an object's shape, size, pose and appearance from the images.
+The state gives you nothing else about an object: no shape, size, pose, colour or reading.
+Estimate each feature you need yourself, from the colour images, the depth and the masks.
+You choose which features to use: whatever describes the objects well enough to win the levels.
 
 - `[rgbd]` names the current step's frame: `./rgbd/L<level>_e<episode>_s<step>.npz`.
   A frame is stored every __STRIDE__ steps and when a skill ends; `<step>` indexes the episode's `states` in `./data/trajectories.pkl`.
@@ -783,6 +785,51 @@ The supplied base simulator already builds this scene; your subclass does not lo
 They omit hidden dynamics, task generation, and goal semantics.
 Use them to ground the model's implementation.
 
+<!-- section: rgbd_perception -->
+### Your perception
+
+Write `./perception.py`: its function `track` turns each frame into the features of every object.
+The harness runs it over every recorded frame of every level, in order, and puts what it returns in the states beside `mask_id`.
+The fit, the belief and `sim` work on those states, so they are as good as your estimates.
+
+```python
+# np and rgbd_tools are supplied by the loader.
+FEATURES = {"widget": ["level"]}  # your own features per type; may be empty
+SIZE = (0.04, 0.06, 0.10)  # what you measured, along the box's own axes
+
+def track(views, mask_ids, robot, previous):
+    out = {}
+    for name, mask_id in mask_ids.items():
+        points = rgbd_tools.object_points(views, mask_id)
+        if previous is None:
+            box = rgbd_tools.fit_box(points)
+        else:
+            box = rgbd_tools.track_box(
+                points, rgbd_tools.box_at(previous[name], SIZE))
+        if box is not None:
+            out[name] = {**rgbd_tools.box_pose(box), "is_held": 0.0,
+                         "level": 0.0}
+    return out
+```
+
+- `views` is what `rgbd_tools.load_frame` returns, `mask_ids` maps each object's name to its mask id, `robot` holds the robot's readings, and `previous` is your result for the frame before, or `None` on an episode's first frame.
+- Return `x`, `y`, `z` (metres), `roll`, `pitch`, `yaw` (radians) and every feature you named in `FEATURES`; `is_held` is 1 while the hand holds the object, and 0 when you leave it out.
+- The pose is that of a frame you choose on the object. Keep the same frame on it through every level and episode: a box looks the same after a half turn, so follow it from the frame before and use `rgbd_tools.align_box`.
+- An object you leave out keeps its previous features; on the first frame return every object.
+- Name any feature that helps you: a size, a colour, a level you read off the image. Put colours in it too when the goal or a mechanism depends on them.
+- The harness assumes an error of about __POSE_SIGMA__ mm and __ANGLE_SIGMA__ rad in the poses, independent from frame to frame, and none in your own features. Check your estimates against the images, above all while the arm hides an object.
+- The goal test, the win rule and the skills read the objects through a link that the harness keeps from your first frame of each episode. A wrong pose there makes every rehearsal wrong.
+- The harness takes a changed file into use at your next tool call, reads all recordings again, and reports when it refuses the file or when `track` fails on a frame.
+
+<!-- section: scene_refs_cameras -->
+### Engine and camera tools
+
+__REF_LISTING__
+
+These read-only files are the engine wrapper and the scene base your simulator subclasses, and the camera tools.
+`SceneBase` is injected when `./simulator.py` loads; do not import the reference copy there.
+No scene file or asset is supplied: the camera frames are all you have of the scene.
+
 <!-- section: scene_refs -->
 ### Engine, scene manifest and assets
 
@@ -875,12 +922,23 @@ You are an autonomous agent acting in a physical environment with initially unkn
 Solve every level while minimizing real environment steps and resets.
 You receive the physics engine, the scene's geometry and assets, and the robot's skills; you build your own simulator of the scene in the sandbox and choose when to model, experiment, or act within the same conversation.
 
+<!-- section: identity_cameras -->
+You are an autonomous agent acting in a physical environment with initially unknown dynamics.
+Solve every level while minimizing real environment steps and resets.
+You receive the physics engine, camera images of the scene, and the robot's skills; you build your own perception and your own simulator of the scene in the sandbox and choose when to model, experiment, or act within the same conversation.
+
+<!-- section: geometry_note -->
+The manifest is reconstructed geometry, and the constants in asset files are nominal: validate them.
+
+<!-- section: geometry_note_cameras -->
+Your shapes and sizes are measured from images: validate them against several frames and against how the bodies rest and touch.
+
 <!-- section: arm_from_assets -->
-## EMPIRIC from assets
+## EMPIRIC from __SOURCE__
 
 No domain simulator, observation mapping or mechanism is supplied.
 __SCENE_OWNERSHIP__
-The manifest is reconstructed geometry, and the constants in asset files are nominal: validate them.
+__GEOMETRY_NOTE__
 A scalar that survives a reset does not mean your model implements its dynamics or joint mapping.
 Declare uncertain constants in `AGENT_PARAM_SPECS`; the harness fits them, keeps a belief over them and rehearses plans on draws of that belief.
 The prior spans each declared range, and a parameter the recordings do not constrain keeps its whole range in the belief: declare ranges you can defend.
@@ -920,11 +978,11 @@ A training level ends when its goal holds, and a test level allows no resets: be
 A skill call that fails can still move what it touched: before you repeat it, compare where the target rests now with where it rested before, because a target pushed out of reach loses a test level.
 
 <!-- section: arm_from_assets_point_estimate -->
-## EMPIRIC from assets
+## EMPIRIC from __SOURCE__
 
 No domain simulator, observation mapping or mechanism is supplied.
 __SCENE_OWNERSHIP__
-The manifest is reconstructed geometry, and the constants in asset files are nominal: validate them.
+__GEOMETRY_NOTE__
 A scalar that survives a reset does not mean your model implements its dynamics or joint mapping.
 Declare the constants you do not know in `AGENT_PARAM_SPECS`; the harness fits them, and every rollout runs one value for each.
 The fit searches each declared range, and a parameter the recordings do not constrain keeps the value you declared: declare ranges and values you can defend.
@@ -969,17 +1027,22 @@ Build `./simulator.py` as a `SceneBase` subclass using the scene manifest and as
 The generic base supplies the robot, its controller and grasp conventions, observable body poses, and a passive scalar feature store.
 You own scene construction, joint/readout mappings, mechanisms, parameters and inferred memory.
 
+<!-- section: scene_ownership_cameras -->
+Build `./simulator.py` as a `SceneBase` subclass from what the camera frames show.
+The generic base supplies the robot, its controller and grasp conventions, body poses from your tracked states, and a passive scalar feature store.
+You own perception, scene construction, joint/readout mappings, mechanisms, parameters and inferred memory.
+
 <!-- section: scene_ownership_loaded -->
 Write `./simulator.py` as a `SceneBase` subclass.
 The generic base supplies the robot, its controller and grasp conventions, the scene's bodies loaded from the scene manifest and assets, observable body poses, and a passive scalar feature store.
 You own the masses and materials, joint/readout mappings, mechanisms, parameters and inferred memory.
 
 <!-- section: arm_from_assets_declared -->
-## EMPIRIC from assets
+## EMPIRIC from __SOURCE__
 
 No domain simulator, observation mapping or mechanism is supplied.
 __SCENE_OWNERSHIP__
-The manifest is reconstructed geometry, and the constants in asset files are nominal: validate them.
+__GEOMETRY_NOTE__
 A scalar that survives a reset does not mean your model implements its dynamics or joint mapping.
 The model runs at the values its declarations give: each `init_value` is the value the planning model runs at and the centre of the rehearsal draws of that parameter, and each `[lo, hi]` is the range those draws stay inside.
 Estimate each value, and how uncertain the recordings leave it, from recorded experience by any method you choose, and write the result into the declaration.

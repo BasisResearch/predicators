@@ -111,7 +111,8 @@ class ScenePackageMixin:
             "base_sim/pybullet_env.py":
             self._standalone_source("pybullet_env.py"),
         }
-        files.update(self._scene_asset_files())
+        if not CFG.continual_rgbd_observation:
+            files.update(self._scene_asset_files())
         return files
 
     def _simulator_source_files(self) -> ReferenceFiles:
@@ -281,10 +282,14 @@ class ScenePackageMixin:
 
     def _scene_package_paths(self) -> List[str]:
         """Agent-visible paths of :meth:`_scene_package_files`."""
-        return [
+        engine = [
             "./reference/base_sim/pybullet_env.py",
             "./reference/base_sim/base_env.py",
-        ] + self._scene_asset_paths()
+        ]
+        if CFG.continual_rgbd_observation:
+            # The scene is in the camera frames and nowhere else.
+            return engine
+        return engine + self._scene_asset_paths()
 
     def _scene_asset_paths(self) -> List[str]:
         """Agent-visible paths of :meth:`_scene_asset_files`, with the

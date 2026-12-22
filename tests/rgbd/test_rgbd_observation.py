@@ -166,8 +166,8 @@ def test_unsupported_runs_are_refused(tmp_path: Any) -> None:
     """Arms that read features or assets do not start."""
     _config(tmp_path, **_SMALL)
     check_supported("agent_continual_direct", [])
-    with pytest.raises(ValueError, match="agent_continual_direct arm only"):
-        check_supported("agent_continual_from_assets", [])
+    with pytest.raises(ValueError, match="supports .* only"):
+        check_supported("agent_continual_program_world_model", [])
     utils.update_config({"continual_provide_scene_package": True})
     with pytest.raises(ValueError, match="no object assets"):
         check_supported("agent_continual_direct", [])
@@ -233,3 +233,4 @@ def test_direct_agent_plays_from_frames(tmp_path: Any) -> None:
     assert "[rgbd] ./rgbd/L01_e000_s00000.npz" in messages[0]
     prompt = approach._play_system_prompt()
     assert "rgbd_tools.py" in prompt and "__" not in prompt
+    assert "You choose which features to use" in prompt
