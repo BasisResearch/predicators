@@ -78,6 +78,13 @@ It covers the Balloons seed 1 path, a range moved to values that no recording su
 The first range of that run, [0.95, 1.30], held the real burst height of about 1.146.
 The unit test repeats that history on a small model: the heights that a balloon passed unharmed are excluded, and the heights above them stay.
 
+A replay of the real run gives the same result.
+It used that run's recordings up to the losing request, its last model, and its fitted values.
+To keep it short, only `pop_z` and the engine materials were fitted, with a reduced search and few line points.
+The burst heights 1.12 to 1.23 stay allowed, and 0.97 to 1.08 are excluded.
+The losing plan, without its conditions, then wins in 16 of 16 draws as it did in the run, and 4 of 8 added draws lose it (at 1.12 and 1.16).
+The gate refuses a plan with a lost added draw.
+
 It does not catch these cases:
 
 - A first range that never held the true value.
