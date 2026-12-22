@@ -49,6 +49,46 @@ def test_launch_config_constructs_both_levels(seed, arm):
         p.disconnect(env._physics_client_id)
 
 
+def test_launch_target_pad_slows_the_ball_no_more_than_the_deck():
+    """In the general-skills Fan setting the pad only marks the goal, on both
+    levels: its contact properties are those of the deck around it."""
+    config = next(
+        iter(
+            generate_run_configs("empiric/benchmark.yaml",
+                                 batch_seeds=True,
+                                 envs=["fan_v3_general"],
+                                 approaches=["from_assets_opus"])))
+    flags = {
+        key: utils.string_to_python_object(str(value))
+        for key, value in config.flags.items() if key.startswith("fan_")
+    }
+    utils.reset_config(
+        dict(flags,
+             env=config.env,
+             seed=0,
+             num_train_tasks=1,
+             num_test_tasks=1))
+    env = PyBulletFanEnv(use_gui=False)
+    client = env._physics_client_id
+
+    def _contact(body):
+        info = p.getDynamicsInfo(body, -1, physicsClientId=client)
+        # Lateral friction, restitution, rolling and spinning friction.
+        return info[1], info[5], info[6], info[7]
+
+    try:
+        env.get_train_tasks()
+        env.get_test_tasks()
+        for split in ("train", "test"):
+            env.reset(split, 0)
+            decks = [d.id for d in env._platforms if d.id is not None]
+            assert decks
+            assert {_contact(deck) for deck in decks} == \
+                {_contact(env._target.id)}
+    finally:
+        p.disconnect(client)
+
+
 @pytest.fixture(name="env", params=[False, True], ids=["r1", "inertial"])
 def _env(request):
     utils.reset_config({

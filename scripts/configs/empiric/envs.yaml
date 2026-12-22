@@ -531,6 +531,8 @@ ENVS:
       fan_test_slot_width: 0.02
       fan_test_mirror_x: true
       fan_far_row_setback: 0.1
+      # The pad rolls like the deck: it marks the goal and brakes nothing.
+      fan_target_pad_rolls_as_deck: true
   balloons_general:
     NAME: pybullet_balloons
     SKIP: true
