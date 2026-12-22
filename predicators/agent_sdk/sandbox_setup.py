@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Sequence, Union
 from predicators.agent_sdk.tools.sandbox_guard import \
     SANDBOX_ALLOWED_MODULES_PATTERN, SANDBOX_HIDDEN_MODULES_PATTERN, \
     SANDBOX_INTROSPECTION, SANDBOX_PYTHON_BYPASS_PATTERN, \
-    SANDBOX_SYSTEM_ROOTS, SANDBOX_UNAVAILABLE_SUFFIX
+    SANDBOX_SHARED_DISKS, SANDBOX_SYSTEM_ROOTS, SANDBOX_UNAVAILABLE_SUFFIX
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +37,51 @@ GIT_TIMEOUT_S = 60
 # _escape`` (which guards ``run_python``); the shared constants are
 # injected below so the two guards cannot drift on WHAT they block, only
 # on how they anchor it (Python source vs. shell command strings).
+# How a shell spells a path without writing it out. Both guards below hold
+# this text: the hook for the agent's Bash commands, and the python guard
+# for the commands a script starts.
+_SHELL_PATHS = r'''
+_VAR_RE = re.compile(r"\$(?:\{(\w+)[^}]*\}|(\w+))")
+_PWD_RE = re.compile(r"\$\(\s*pwd\s*\)|`\s*pwd\s*`")
+_HOME_RE = re.compile(r"""(?:^|(?<=[\s'"`(=:]))~[\w.-]*(?=/)""")
+_QUOTED_RE = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*\"""")
+# A bare ``/`` or ``~`` is a path only as the argument of a command that
+# takes one: elsewhere it is a division, or a match in awk.
+_WALK_RE = re.compile(
+    r"\b(?:cd|pushd|find|fd|ls|du|tree|cat|cp|tar|rsync|grep|rg)\b"
+    r"[^;&|\n]*?\s(~|/)(?=$|[\s;&|)'\"`])")
+_BARE_CD_RE = re.compile(r"(?:^|[;&|(\n])\s*cd\s*(?=$|[;&|)\n])")
+
+
+def expand_shell_paths(command, cwd):
+    # ``command`` with ``~/``, ``$NAME`` and ``$(pwd)`` written out, for the
+    # variables that hold paths. PATH stays: it only names programs.
+    def value(match):
+        name = match.group(1) or match.group(2)
+        if name == "PWD":
+            return cwd
+        entries = [e for e in os.environ.get(name, "").split(os.pathsep)
+                   if e.startswith("/")]
+        if name == "PATH" or not entries:
+            return match.group(0)
+        return " ".join(entries)
+
+    command = _PWD_RE.sub(lambda m: cwd, command)
+    command = _VAR_RE.sub(value, command)
+    return _HOME_RE.sub(lambda m: os.path.expanduser(m.group(0)), command)
+
+
+def walked_root(command):
+    # The home or the root directory when the command goes there by a bare
+    # ``~``, ``/`` or ``cd``; else None.
+    if not re.search(r"sh\s+-\w*c\b", command):
+        command = _QUOTED_RE.sub("quoted", command)
+    match = _WALK_RE.search(command)
+    if match:
+        return os.path.expanduser(match.group(1))
+    return os.path.expanduser("~") if _BARE_CD_RE.search(command) else None
+'''
+
 _VALIDATE_SANDBOX_TEMPLATE = r'''#!/usr/bin/env python3
 """Sandbox PreToolUse guard.
 
@@ -65,6 +110,7 @@ PATH_RE = re.compile(r"""(?:^|(?<=[\s'"`(=]))((?:/|\.\.)[^\s'"`)<>|;:,]*)""")
 # a shell command, however it is imported (python -c, __import__,
 # importlib), and the runtime guard is the real barrier behind this.
 HIDDEN_IMPORT_RE = re.compile(r"(?<![\w.])" + __HIDDEN_MODULES_PATTERN__)
+__SHELL_PATHS__
 
 data = json.load(sys.stdin)
 tool_name = data.get("tool_name", "")
@@ -187,7 +233,11 @@ if tool_name == "Bash":
         deny("Blocked: PYTHONPATH edits, env -i and the -S/-I/-E "
              "interpreter flags would start a python without the "
              "sandbox guard; run python3 plainly")
-    for match in PATH_RE.finditer(command):
+    walked = walked_root(command)
+    if walked is not None and not within(walked):
+        deny("Blocked: the command goes to '" + walked +
+             "', outside the sandbox directory")
+    for match in PATH_RE.finditer(expand_shell_paths(command, session_cwd)):
         token = match.group(1)
         if within(token):
             continue
@@ -208,7 +258,8 @@ VALIDATE_SANDBOX_SCRIPT = (_VALIDATE_SANDBOX_TEMPLATE.replace(
             "__HIDDEN_MODULES_PATTERN__",
             repr(SANDBOX_HIDDEN_MODULES_PATTERN)).replace(
                 "__PYTHON_BYPASS_PATTERN__",
-                repr(SANDBOX_PYTHON_BYPASS_PATTERN)))
+                repr(SANDBOX_PYTHON_BYPASS_PATTERN)).replace(
+                    "__SHELL_PATHS__", _SHELL_PATHS))
 
 # ---------------------------------------------------------------------------
 # Python-level guard: a ``sitecustomize`` module that every python the
@@ -226,6 +277,7 @@ PYGUARD_DIRNAME = os.path.join(".claude", "pyguard")
 # Repo-relative directories a sandboxed python may never open: the hidden
 # implementation, and where runs, checkpoints and datasets live.
 HIDDEN_REPO_DIRS = (
+    ".git",
     os.path.join("predicators", "envs"),
     os.path.join("predicators", "ground_truth_models"),
     "logs",
@@ -257,11 +309,14 @@ ALLOWED_MODULE_RE = re.compile(__ALLOWED_MODULES_PATTERN__)
 UNAVAILABLE_SUFFIX = __UNAVAILABLE_SUFFIX__
 REPO_ROOT = __REPO_ROOT__
 HIDDEN_DIRS = __HIDDEN_DIRS__
+SHARED_DISKS = __SHARED_DISKS__
 SANDBOX_DIR = __SANDBOX_DIR__
 GUARD_DIR = __GUARD_DIR__
 PYTHON_BYPASS_RE = re.compile(__PYTHON_BYPASS_PATTERN__)
 MOUNTS_FILE = __MOUNTS_FILE__
-
+# The environment of another process, which may hold credentials.
+PROCESS_ENV_RE = re.compile(r"/proc/\d+(?:/task/\d+)?/environ")
+__SHELL_PATHS__
 
 def _mount_spellings(path):
     # Other mount points of the source holding ``path`` (one export
@@ -392,7 +447,67 @@ def _classify(path):
         for prefix in group:
             if _under(path, prefix):
                 return label
-    return _classify_by_inode(path)
+    label = _classify_by_inode(path) or _classify_other_checkout(path)
+    if label is None and any(_under(path, d) for d in SHARED_DISKS) and \
+            not any(_under(path, root) for root in ROOTS):
+        return "deny"  # other runs, and this run's own logs
+    return label
+
+
+_CHECKOUTS = {}
+
+
+def _classify_other_checkout(path):
+    # 'deny' for the hidden parts of another checkout of the repo on this
+    # machine: it holds the same code.
+    cur = os.path.dirname(path)
+    while cur != os.path.dirname(cur):
+        if cur not in _CHECKOUTS:
+            _CHECKOUTS[cur] = (os.path.isfile(os.path.join(cur, "setup.py"))
+                               and os.path.isdir(
+                                   os.path.join(cur, "predicators", "envs")))
+        if _CHECKOUTS[cur]:
+            if any(_under(path, os.path.join(cur, d))
+                   for d in HIDDEN_DIRS + ["predicators"]):
+                return "deny"
+            return None
+        cur = os.path.dirname(cur)
+    return None
+
+
+def _check_command(argv, cwd=None):
+    # Veto a child process that would read what this python may not: the
+    # guard does not follow it into ``cat`` or ``git``. A directory above
+    # the repo counts too, since a search from there reads the repo.
+    if isinstance(argv, (str, bytes)):
+        argv = [argv]
+    argv = [os.fsdecode(a) if isinstance(a, (bytes, os.PathLike)) else str(a)
+            for a in argv]
+    if PYTHON_BYPASS_RE.search(" ".join(argv)):
+        raise PermissionError(
+            "sandbox guard: child interpreters must keep the sandbox "
+            "guard (no -S/-I/-E, env -i or PYTHONPATH edits)")
+    base = _resolve(cwd if cwd is not None else os.getcwd())
+    paths = [base]
+    # The first word is the program, unless it is the whole command line.
+    for arg in argv[1:] or argv:
+        paths.append(arg)
+        paths.extend(w for w in re.split(r"[\s'\"`();|&<>=,:]+",
+                                         expand_shell_paths(arg, base))
+                     if w.strip("/"))
+        paths.append(walked_root(arg) or base)
+    for path in paths:
+        try:
+            path = _resolve(os.path.join(base, path))
+        except (OSError, ValueError):
+            continue
+        kind = _classify(path)
+        if kind in ("deny", "source") or (kind is None and any(
+                _under(root, path.rstrip(os.sep)) for root in ROOTS)):
+            raise PermissionError(
+                "sandbox guard: a child process may not use " + path +
+                ", which is outside the sandbox; use ./reference/ and the "
+                "tools")
 
 
 def _check_module(name):
@@ -456,7 +571,7 @@ def _check_read(raw_path, importing=False):
     except (TypeError, ValueError):
         return
     kind = _classify(path)
-    if kind == "deny":
+    if kind == "deny" or PROCESS_ENV_RE.fullmatch(path):
         raise PermissionError("sandbox guard: " + path + " is outside the "
                               "sandbox and hidden from the agent")
     if kind == "source":
@@ -495,14 +610,8 @@ def _guard(event, args):
     elif event == "open":
         _check_read(args[0], _importing())
     elif event == "subprocess.Popen":
-        argv, env = args[1], args[3]
-        if isinstance(argv, (list, tuple)):
-            argv = " ".join(os.fsdecode(a) if isinstance(a, bytes)
-                            else str(a) for a in argv)
-        if isinstance(argv, str) and PYTHON_BYPASS_RE.search(argv):
-            raise PermissionError(
-                "sandbox guard: child interpreters must keep the sandbox "
-                "guard (no -S/-I/-E, env -i or PYTHONPATH edits)")
+        env = args[3]
+        _check_command(args[1], args[2])
         if env is not None:
             child_path = env.get("PYTHONPATH", "") if hasattr(
                 env, "get") else ""
@@ -510,6 +619,19 @@ def _guard(event, args):
                 raise PermissionError(
                     "sandbox guard: child processes must inherit "
                     "PYTHONPATH (it carries the sandbox guard)")
+    elif event == "os.system":
+        _check_command(["sh", args[0]])
+    elif event in ("os.exec", "os.posix_spawn"):
+        _check_command(args[1])
+    elif event == "os.chdir" and not isinstance(args[0], int):
+        _check_command(["cd", args[0]])
+    elif event in ("os.link", "os.symlink", "os.rename"):
+        _check_read(args[0])
+    elif event in ("os.listdir", "os.scandir") and isinstance(
+            args[0], (str, bytes, os.PathLike)):
+        if _classify(_resolve(args[0])) == "deny":
+            raise PermissionError("sandbox guard: this directory is hidden "
+                                  "from the agent")
 
 
 class _ModuleGate:
@@ -529,6 +651,11 @@ sys.meta_path.insert(0, _ModuleGate)
 sys.addaudithook(_guard)
 '''
 
+_BASH_ENV_FILENAME = "bash_env.sh"
+# What Claude Code signs in with. Its own process keeps them.
+_CREDENTIAL_VARS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY",
+                    "ANTHROPIC_AUTH_TOKEN")
+
 
 def pyguard_dir(sandbox_dir: str) -> str:
     """Where the sandbox's ``sitecustomize`` guard lives."""
@@ -537,7 +664,13 @@ def pyguard_dir(sandbox_dir: str) -> str:
 
 def pyguard_env(sandbox_dir: str) -> Dict[str, str]:
     """Environment overrides that load the guard into every python the agent
-    starts: the guard directory first on ``PYTHONPATH``."""
+    starts: the guard directory first on ``PYTHONPATH``.
+
+    Claude Code runs ``CLAUDE_ENV_FILE`` before each Bash command, and the
+    file takes its credentials out of the command's environment.
+    Git stops its search for a repository at the sandbox, which may sit
+    inside the repo's own tree.
+    """
     guard = pyguard_dir(sandbox_dir)
     existing = os.environ.get("PYTHONPATH", "")
     # The agent's python starts in the sandbox, not in this process's
@@ -545,7 +678,12 @@ def pyguard_env(sandbox_dir: str) -> Dict[str, str]:
     # at the sandbox there and another predicators install gets imported.
     entries = [os.path.abspath(p) for p in existing.split(os.pathsep) if p]
     parts = [guard] + entries
-    return {"PYTHONPATH": os.pathsep.join(parts)}
+    return {
+        "PYTHONPATH": os.pathsep.join(parts),
+        "CLAUDE_ENV_FILE": os.path.join(guard, _BASH_ENV_FILENAME),
+        "GIT_CEILING_DIRECTORIES":
+        os.path.dirname(os.path.realpath(sandbox_dir)),
+    }
 
 
 def write_pyguard(sandbox_dir: str,
@@ -566,17 +704,21 @@ def write_pyguard(sandbox_dir: str,
         "__UNAVAILABLE_SUFFIX__": SANDBOX_UNAVAILABLE_SUFFIX,
         "__REPO_ROOT__": root,
         "__HIDDEN_DIRS__": list(HIDDEN_REPO_DIRS),
+        "__SHARED_DISKS__": SANDBOX_SHARED_DISKS,
         "__SANDBOX_DIR__": os.path.realpath(sandbox_dir),
         "__GUARD_DIR__": guard,
         "__PYTHON_BYPASS_PATTERN__": SANDBOX_PYTHON_BYPASS_PATTERN,
         "__MOUNTS_FILE__": mounts_file,
     }
-    script = _PYGUARD_TEMPLATE
+    script = _PYGUARD_TEMPLATE.replace("__SHELL_PATHS__", _SHELL_PATHS)
     for marker, value in substitutions.items():
         script = script.replace(marker, repr(value))
     with open(os.path.join(guard, "sitecustomize.py"), "w",
               encoding="utf-8") as f:
         f.write(script)
+    with open(os.path.join(guard, _BASH_ENV_FILENAME), "w",
+              encoding="utf-8") as f:
+        f.write("unset " + " ".join(_CREDENTIAL_VARS) + "\n")
     return guard
 
 

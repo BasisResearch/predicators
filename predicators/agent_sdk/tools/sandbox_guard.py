@@ -25,7 +25,11 @@ SANDBOX_SYSTEM_ROOTS = (
     "/dev",
     "/mnt",
     "/srv",
+    "/run",
+    "/workspace",
 )
+# Disks that several runs share: the network volume of a RunPod pod.
+SANDBOX_SHARED_DISKS = ("/workspace", )
 # Predicators-source introspection that reaches outside the sandbox. The
 # bare ``getsource`` substring also covers ``getsourcefile`` /
 # ``getsourcelines``; ``inspect.getfile`` is matched explicitly so the
@@ -271,6 +275,26 @@ def model_file_import_refusal(text: str) -> Optional[str]:
 # (which stay inside the sandbox).
 _SANDBOX_PATH_RE = re.compile(
     r"""(?:^|(?<=[\s'"`(=]))((?:/|\.\.)[^\s'"`)<>|;:,]*)""")
+# The home directory in Python code, or in a command that the code runs.
+_SANDBOX_HOME_RE = re.compile(r"""(?:(?<=[\s'"`=:])|^)~/|(?<=['"])~(?=['"])"""
+                              r"""|\bexpanduser\b|\bPath\.home\b""")
+# An environment variable, as the shell or as Python code reads it.
+_SANDBOX_VAR_RE = re.compile(
+    r"""\$\{?(\w+)|\b(?:environ|getenv)\b[\w.(\[\s]*['"](\w+)['"]""")
+
+
+def _names_outside_directory(text: str) -> Optional[str]:
+    """What in ``text`` stands for a directory outside the sandbox without
+    writing the path: the home directory, or a variable that holds a path."""
+    home = _SANDBOX_HOME_RE.search(text)
+    if home is not None:
+        return home.group(0)
+    for match in _SANDBOX_VAR_RE.finditer(text):
+        name = match.group(1) or match.group(2)
+        if name not in ("PATH", "PWD") and \
+                os.environ.get(name, "").startswith("/"):
+            return match.group(0)
+    return None
 
 
 def _screen_text_for_sandbox_escape(
@@ -309,6 +333,9 @@ def _screen_text_for_sandbox_escape(
         return unavailable
     if sandbox_dir is None:
         return None
+    named = _names_outside_directory(text)
+    if named is not None:
+        return f"'{named}' names a directory outside the sandbox directory"
     sandbox = os.path.realpath(sandbox_dir)
     for match in _SANDBOX_PATH_RE.finditer(text):
         token = match.group(1)

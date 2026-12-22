@@ -16,7 +16,7 @@ from predicators.agent_sdk.sandbox_setup import GeneratedReference, \
     pyguard_env, setup_sandbox_directory, trajectories_path, write_pyguard
 from predicators.agent_sdk.tools.sandbox_guard import \
     SANDBOX_ALLOWED_MODULES, SANDBOX_ALLOWED_PACKAGE_TREES, \
-    SANDBOX_PUBLIC_MODULES
+    SANDBOX_PUBLIC_MODULES, SANDBOX_SHARED_DISKS
 from predicators.structs import LowLevelTrajectory
 
 
@@ -124,6 +124,146 @@ def test_pyguard_blocks_hidden_modules_and_sources(tmp_path) -> None:
         "subprocess.run([sys.executable, '-c', 'import predicators.structs'],"
         " check=True)", sandbox)
     assert res.returncode == 0, res.stderr
+
+
+def test_pyguard_blocks_reads_through_child_processes(tmp_path) -> None:
+    """A guarded python cannot read the hidden code through ``cat`` or ``git``,
+    from this checkout or from another one; its own files stay usable."""
+    sandbox = str(tmp_path / "sandbox")
+    os.makedirs(sandbox)
+    repo = str(find_repo_root())
+    write_pyguard(sandbox, repo)
+    (tmp_path / "sandbox" / "mine.txt").write_text("hello")
+    # Another checkout, in a home directory.
+    other = tmp_path / "home" / "Code" / "other"
+    (other / "predicators" / "envs").mkdir(parents=True)
+    (other / "setup.py").write_text("")
+    (other / "predicators" / "envs" / "secret.py").write_text("SECRET")
+    subprocess.run(["git", "init", "-q", str(other)], check=True)
+    env = {
+        **os.environ,
+        **pyguard_env(sandbox), "HOME": str(tmp_path / "home")
+    }
+
+    def run(code: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, "-c", "import os, shutil, subprocess\n" + code],
+            cwd=sandbox,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120)
+
+    hidden = os.path.join(repo, "predicators", "envs", "__init__.py")
+    secret = str(other / "predicators" / "envs" / "secret.py")
+    show = "HEAD:predicators/envs/__init__.py"
+    for code in (
+            f"subprocess.run(['cat', {hidden!r}])",
+            f"subprocess.run(['git', '-C', {repo!r}, 'show', {show!r}])",
+            f"subprocess.run(['git', '--git-dir={repo}/.git', 'show'])",
+            f"subprocess.run(['git', 'show', {show!r}], cwd={repo!r})",
+            f"subprocess.run(['grep', '-r', 'x', {os.path.dirname(repo)!r}])",
+            f"subprocess.run('cat {hidden}', shell=True)",
+            f"os.system('cat {hidden}')",
+            f"os.execvp('cat', ['cat', {hidden!r}])",
+            f"os.chdir({os.path.dirname(hidden)!r})",
+            f"os.link({hidden!r}, 'copy.py')",
+            f"os.symlink({hidden!r}, 'copy.py')",
+            f"os.listdir({os.path.dirname(hidden)!r})",
+            f"open({secret!r}).read()",
+            f"subprocess.run(['cat', {secret!r}])",
+            f"subprocess.run(['git', '-C', {str(other)!r} + '/.git', 'log'])",
+            "subprocess.run('cat ~/Code/other/predicators/envs/secret.py',"
+            " shell=True)",
+            "subprocess.run('cat $HOME/Code/other/predicators/envs/*.py'"
+            ".replace('*', 'secret'), shell=True)",
+            "subprocess.run(['find', '/', '-name', 'secret.py'])",
+            "os.system('python3 -S -c 1')",
+    ):
+        res = run(code)
+        assert res.returncode != 0 and "sandbox guard" in res.stderr, (
+            code, res.stdout, res.stderr)
+    assert not os.path.exists(os.path.join(sandbox, "copy.py"))
+    for code in (
+            "subprocess.run(['cat', 'mine.txt'], check=True)",
+            "subprocess.run(['cat', os.path.abspath('mine.txt')], check=True)",
+            "subprocess.run('ls . | wc -l', shell=True, check=True)",
+            "subprocess.run(['git', 'init', '-q', '.'], check=True)",
+            "subprocess.run(['git', 'status', '-s'], check=True)",
+            "assert os.system('cat mine.txt') == 0",
+            "os.mkdir('d'); os.chdir('d'); print(os.listdir('..'))",
+            "shutil.copy('mine.txt', 'copy.txt'); os.rename('copy.txt', 'b')",
+            "import tempfile\n"
+            "with tempfile.TemporaryDirectory() as d:\n"
+            "    subprocess.run(['ls', d], check=True)",
+    ):
+        res = run(code)
+        assert res.returncode == 0, (code, res.stderr)
+
+
+def test_pyguard_hides_the_shared_disk(tmp_path) -> None:
+    """On a disk that several runs share, only the sandbox is readable."""
+    shared = tmp_path.resolve() / "disk"
+    sandbox = shared / "run1" / "logs" / "sandbox"
+    sandbox.mkdir(parents=True)
+    (sandbox / "mine.txt").write_text("hello")
+    (shared / "run2").mkdir()
+    (shared / "run2" / "notes.md").write_text("SECRET")
+    guard = os.path.join(write_pyguard(str(sandbox), str(find_repo_root())),
+                         "sitecustomize.py")
+    with open(guard, encoding="utf-8") as f:
+        script = f.read()
+    marker = f"SHARED_DISKS = {SANDBOX_SHARED_DISKS!r}"
+    assert marker in script
+    with open(guard, "w", encoding="utf-8") as f:
+        f.write(script.replace(marker, f"SHARED_DISKS = ({str(shared)!r}, )"))
+    for code in ("open('../../../run2/notes.md')", "import subprocess; "
+                 "subprocess.run(['cat', '../../../run2/notes.md'])",
+                 "import os; os.chdir('../../../run2')"):
+        res = _run(code, str(sandbox))
+        assert res.returncode != 0 and "sandbox guard" in res.stderr, code
+    res = _run(
+        "import subprocess, predicators.structs\n"
+        "subprocess.run(['cat', 'mine.txt'], check=True)\n"
+        "print(open('mine.txt').read())", str(sandbox))
+    assert res.returncode == 0, res.stderr
+
+
+def test_bash_commands_do_not_see_the_credentials(tmp_path) -> None:
+    """The file that Claude Code runs before each Bash command removes its
+    credentials, and nothing else."""
+    write_pyguard(str(tmp_path), str(find_repo_root()))
+    env = {
+        **os.environ,
+        **pyguard_env(str(tmp_path)), "CLAUDE_CODE_OAUTH_TOKEN": "secret1",
+        "ANTHROPIC_API_KEY": "secret2",
+        "KEPT": "yes"
+    }
+    res = subprocess.run(["bash", "-c", '. "$CLAUDE_ENV_FILE"; env'],
+                         env=env,
+                         capture_output=True,
+                         text=True,
+                         check=True)
+    assert "secret" not in res.stdout and "KEPT=yes" in res.stdout
+
+
+def test_git_does_not_find_the_repo_around_the_sandbox(tmp_path) -> None:
+    """A sandbox without its own repository does not reach the one it sits
+    in."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    sandbox = tmp_path / "logs" / "sandbox"
+    sandbox.mkdir(parents=True)
+    for env, found in ((os.environ, True), ({
+            **os.environ,
+            **pyguard_env(str(sandbox))
+    }, False)):
+        res = subprocess.run(["git", "rev-parse", "--git-dir"],
+                             cwd=str(sandbox),
+                             env=env,
+                             capture_output=True,
+                             check=False)
+        assert (res.returncode == 0) == found
 
 
 # Modules a sandboxed python could import before the guard held an
