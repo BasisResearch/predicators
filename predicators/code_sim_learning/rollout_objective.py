@@ -20,6 +20,8 @@ import numpy as np
 from predicators.code_sim_learning.config import SysIdConfig
 from predicators.code_sim_learning.fit_space import ParamSpec, to_fit_space
 from predicators.code_sim_learning.lm import solve_lm
+from predicators.code_sim_learning.replay_reuse import active_store, \
+    traced_terms
 from predicators.code_sim_learning.rollout_env import RolloutTrajectory, \
     add_rollouts_run, fork_template, rollout_states
 from predicators.code_sim_learning.trajectory_prep import ResidualScaling
@@ -194,6 +196,8 @@ class _PointScorer:
     paired_tracks: bool
     summary_w: float
     config: SysIdConfig
+    # The point's values of the parameters the world applies.
+    physical: Dict[str, float]
 
 
 def _point_scorer(
@@ -364,7 +368,8 @@ def _point_scorer(
                         id_maps=id_maps,
                         paired_tracks=paired_tracks,
                         summary_w=float(summary_w),
-                        config=config)
+                        config=config,
+                        physical=physical)
 
 
 def _iter_rollout_residual_terms(
@@ -407,6 +412,12 @@ def _iter_rollout_residual_terms(
                            physical_names, rules, latent_init, scaling, config,
                            episode_count)
     if not scorer.tracks:
+        if active_store() is not None and callable(base_env) and not rules:
+            [reused] = _terms_with_reuse(base_env, trajectories, [scorer],
+                                         residual_features, scaling)
+            for row in reused:
+                yield from row.tolist()
+            return
         prefetched = _prefetch_trajectory_terms(base_env, trajectories,
                                                 scorer.per_step_terms)
         for idx, (states, actions) in enumerate(trajectories):
@@ -442,6 +453,55 @@ def _iter_rollout_residual_terms(
                                            scorer.tracks[-1],
                                            scorer.id_maps[0], scorer.config,
                                            scorer.summary_w)
+
+
+def _terms_with_reuse(
+    base_env: Any,
+    trajectories: List[RolloutTrajectory],
+    scorers: Sequence[_PointScorer],
+    residual_features: Dict[str, List[str]],
+    scaling: Optional[ResidualScaling],
+) -> List[List[np.ndarray]]:
+    """Each point's per-step terms per trajectory, taking a pair from the fit's
+    store where an earlier replay read nothing the point changes
+    (:mod:`~predicators.code_sim_learning.replay_reuse`)."""
+    # pylint: disable-next=import-outside-toplevel
+    from predicators.agent_sdk.parallel_rollouts import prefetch_parallel
+    store = active_store()
+    assert store is not None
+    keys = [
+        store.scoring_key(base_env, residual_features, scaling, scorer.config,
+                          scorer.physical) for scorer in scorers
+    ]
+    out: List[List[Optional[np.ndarray]]] = [[
+        store.find(key, states, actions, scorer.physical)
+        for states, actions in trajectories
+    ] for key, scorer in zip(keys, scorers)]
+    todo = [(p, i) for p, row in enumerate(out) for i, terms in enumerate(row)
+            if terms is None]
+    jobs = [
+        functools.partial(
+            traced_terms, scorers[p].per_step_terms, *trajectories[i],
+            store.record_physics,
+            store.recording(*trajectories[i], scorers[p].physical)
+            if store.record_physics else None) for p, i in todo
+    ]
+    results: List[Any] = [None] * len(jobs)
+    if len(jobs) > 1:
+        # The longest segments start first (run_forked_rollouts' costs).
+        with fork_template(base_env):
+            results = prefetch_parallel(
+                jobs,
+                "sysid batch",
+                quiet=True,
+                costs=[len(trajectories[i][1]) for _, i in todo])
+        add_rollouts_run(sum(r is not None for r in results))
+    for (p, i), job, traced in zip(todo, jobs, results):
+        if traced is None:
+            traced = job()
+        store.add(keys[p], *trajectories[i], scorers[p].physical, traced)
+        out[p][i] = np.asarray(traced.terms, dtype=float)
+    return [[terms for terms in row if terms is not None] for row in out]
 
 
 def _prefetch_trajectory_terms(
@@ -524,6 +584,16 @@ def trajectory_terms_by_point(
     first = _point_scorer(base_env, trajectories, dict(points[0]),
                           residual_features, physical_names, rules,
                           latent_init, scaling, config, n)
+    if active_store() is not None and callable(base_env) and \
+            not first.tracks and not rules:
+        scorers = [first] + [
+            _point_scorer(base_env, trajectories, dict(point),
+                          residual_features, physical_names, rules,
+                          latent_init, scaling, config, n)
+            for point in points[1:]
+        ]
+        return _terms_with_reuse(base_env, trajectories, scorers,
+                                 residual_features, scaling)
     if callable(base_env) and not first.tracks and len(points) * n > 1:
         # Deferred for the same layering reason as in
         # _prefetch_trajectory_terms.

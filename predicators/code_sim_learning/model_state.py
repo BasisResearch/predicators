@@ -33,7 +33,13 @@ def model_parameters(model_cls: Type[PyBulletEnv],
 def initial_model_state(model_cls: Type[PyBulletEnv],
                         params: Mapping[str, float]) -> Dict[str, Any]:
     """Every initial state is independent, including nested containers."""
-    return init_latent(model_cls.MODEL_STATE_INIT, dict(params))
+    return init_latent(model_cls.MODEL_STATE_INIT, _own_copy(params))
+
+
+def _own_copy(params: Mapping[str, float]) -> Dict[str, float]:
+    """A copy for the model's callback; one of recorded values
+    (``replay_reuse.TracedParams``) keeps recording what is read."""
+    return params.copy() if isinstance(params, dict) else dict(params)
 
 
 @dataclass(frozen=True)
@@ -100,7 +106,7 @@ def advance_model_state(model_cls: Type[PyBulletEnv], observation: State,
     output.
     """
     observed = observation_view(observation).copy()
-    model_cls.update_model_state(observed, model_state, dict(params),
+    model_cls.update_model_state(observed, model_state, _own_copy(params),
                                  Action(action.arr.copy()))
 
 
