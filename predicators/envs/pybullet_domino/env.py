@@ -14,6 +14,7 @@ predicates, task generation, the task evaluator and the cascade
 certificate's counterfactual probe.
 """
 
+import dataclasses
 import logging
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -38,6 +39,7 @@ from predicators.envs.pybullet_domino.components.ramp_component import \
 from predicators.envs.pybullet_domino.components.stairs_component import \
     StairsComponent
 from predicators.envs.pybullet_domino.sim_core import PyBulletDominoBaseEnv
+from predicators.envs.pybullet_domino.task_generators import goal_text
 # pylint: disable-next=line-too-long
 from predicators.envs.pybullet_domino.task_generators.domino_task_generator import \
     DominoTaskGenerator
@@ -636,7 +638,7 @@ class PyBulletDominoComposedEnv(PyBulletDominoBaseEnv):
 
     def _generate_train_tasks(self) -> List[EnvironmentTask]:
         """Generate training tasks."""
-        return self._make_tasks(
+        tasks = self._make_tasks(
             num_tasks=CFG.num_train_tasks,
             possible_num_dominos=CFG.domino_train_num_dominos,
             possible_num_targets=CFG.domino_train_num_targets,
@@ -644,10 +646,12 @@ class PyBulletDominoComposedEnv(PyBulletDominoBaseEnv):
             turn_ratio=CFG.domino_train_turn_ratio,
             rng=self._train_rng,
             cache_tag="train")
+        return self._say_what_a_rejection_does(
+            tasks, goal_text.REJECTED_IN_TRAINING_NL)
 
     def _generate_test_tasks(self) -> List[EnvironmentTask]:
         """Generate test tasks."""
-        return self._make_tasks(
+        tasks = self._make_tasks(
             num_tasks=CFG.num_test_tasks,
             possible_num_dominos=CFG.domino_test_num_dominos,
             possible_num_targets=CFG.domino_test_num_targets,
@@ -655,6 +659,23 @@ class PyBulletDominoComposedEnv(PyBulletDominoBaseEnv):
             turn_ratio=CFG.domino_test_turn_ratio,
             rng=self._test_rng,
             cache_tag="test")
+        return self._say_what_a_rejection_does(tasks,
+                                               goal_text.REJECTED_IN_TEST_NL)
+
+    @staticmethod
+    def _say_what_a_rejection_does(tasks: List[EnvironmentTask],
+                                   text: str) -> List[EnvironmentTask]:
+        """``tasks`` with ``text`` at the end of the goal of each that has the
+        cascade rules.
+
+        Said here and not where a goal is written, because a cached task
+        keeps its goal.
+        """
+        return [
+            dataclasses.replace(task, goal_nl=(task.goal_nl or "") + text)
+            if isinstance(task.evaluator, DominoEvaluator) else task
+            for task in tasks
+        ]
 
     def _make_tasks(self,
                     num_tasks: int,

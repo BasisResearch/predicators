@@ -1,13 +1,15 @@
 """Tests for the Domino verdict that reads the engine's contacts."""
 from types import SimpleNamespace
-from typing import List, Set, Tuple
+from typing import Any, List, Set, Tuple
 
 import numpy as np
+import pytest
 
 from predicators import utils
-from predicators.envs.pybullet_domino.env import PyBulletDominoComposedEnv
+from predicators.envs.pybullet_domino.env import DominoEvaluator, \
+    PyBulletDominoComposedEnv
 from predicators.envs.pybullet_domino.task_generators import goal_text
-from predicators.structs import Object, State, Type
+from predicators.structs import EnvironmentTask, Object, State, Type
 
 _DOMINO = Type("domino", ["x"])
 _GREEN = Object("domino_0", _DOMINO)
@@ -80,3 +82,32 @@ def test_the_goal_text_states_the_rule_in_force() -> None:
     assert plain + goal_text.REHEARSAL_REPLAY_NL == text
     assert "rehears" not in plain
     utils.reset_config({"domino_contact_verdict": False})
+
+
+@pytest.mark.parametrize(
+    "generate, ending",
+    [("_generate_train_tasks", "the attempt ends and does not count."),
+     ("_generate_test_tasks", "the level is lost.")])
+def test_the_goal_says_what_a_rejected_solve_does(monkeypatch: Any,
+                                                  generate: str,
+                                                  ending: str) -> None:
+    """A rejected solve ends a test level as lost and a training attempt
+    alone; a task without the cascade rules does not speak of it."""
+    ruled = EnvironmentTask(State({}),
+                            set(),
+                            goal_nl="Topple it.",
+                            evaluator=DominoEvaluator(set()))
+    free = EnvironmentTask(State({}), set(), goal_nl="Topple it.")
+    env: Any = object.__new__(PyBulletDominoComposedEnv)
+    monkeypatch.setattr(PyBulletDominoComposedEnv,
+                        "_make_tasks",
+                        lambda self, **kwargs: [ruled, free],
+                        raising=True)
+    monkeypatch.setattr(env, "_train_rng", None, raising=False)
+    monkeypatch.setattr(env, "_test_rng", None, raising=False)
+    tasks = getattr(env, generate)()
+    assert [t.goal_nl for t in tasks] == [
+        "Topple it. If the purple domino topples in a way that breaks these "
+        f"rules, {ending}", "Topple it."
+    ]
+    assert tasks[0].evaluator is ruled.evaluator
