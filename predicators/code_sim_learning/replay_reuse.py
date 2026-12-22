@@ -19,7 +19,9 @@ from __future__ import annotations
 import contextlib
 import functools
 import logging
+import os
 import pickle
+import tempfile
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, FrozenSet, Iterator, List, NamedTuple, \
@@ -28,8 +30,8 @@ from typing import Any, Dict, FrozenSet, Iterator, List, NamedTuple, \
 import numpy as np
 
 from predicators.code_sim_learning.config import SysIdConfig
-from predicators.code_sim_learning.physics_reuse import PhysicsRecord, \
-    recorded_replay
+from predicators.code_sim_learning.physics_reuse import PhysicsPlan, \
+    PhysicsUse, planned_replay
 
 logger = logging.getLogger(__name__)
 
@@ -154,27 +156,21 @@ class TracedTerms(NamedTuple):
     terms: List[float]
     reads: FrozenSet[str]
     declared: Optional[FrozenSet[str]]
-    # What it did with the engine, where physics is recorded.
-    physics: Optional[PhysicsRecord] = None
+    # What it did with a physics recording.
+    physics: PhysicsUse = PhysicsUse()
 
 
-def traced_terms(score: Any,
-                 states: Any,
-                 actions: Any,
-                 record_physics: bool = False,
-                 follow: Optional[bytes] = None) -> TracedTerms:
+def traced_terms(
+    score: Any, states: Any, actions: Any,
+    plan: PhysicsPlan = PhysicsPlan()) -> TracedTerms:
     """``score(states, actions)`` with the parameters its replay read, and its
-    physics recorded and taken from ``follow`` with ``record_physics``."""
+    physics recorded or followed as ``plan`` says."""
     global _READS, _DECLARED  # pylint: disable=global-statement
     _READS, _DECLARED = set(), None
     try:
-        physics: Optional[PhysicsRecord] = None
-        if record_physics:
-            terms, physics = recorded_replay(
-                functools.partial(score, states, actions), follow)
-        else:
-            terms = score(states, actions)
-        return TracedTerms(terms, frozenset(_READS), _DECLARED, physics)
+        terms, use = planned_replay(functools.partial(score, states, actions),
+                                    plan)
+        return TracedTerms(terms, frozenset(_READS), _DECLARED, use)
     finally:
         _READS, _DECLARED = None, None
 
@@ -187,6 +183,100 @@ _Key = Tuple[Any, ...]
 # How many physics recordings of a segment a fit keeps, the latest ones.
 _RECORDINGS_PER_SEGMENT = 12
 
+_Point = Dict[str, float]
+
+
+@dataclass
+class SegmentPhysics:
+    """The physics recordings of one segment, and which replays use them.
+
+    A recording pays off where later points differ from it only in parameters
+    that change no engine call. Which those are differs between segments, so
+    it is learned from the replays that follow. A parameter that changes the
+    calls is a motion parameter here; points that agree on all of those share
+    a recording. The choice only decides what a replay costs, never its
+    result.
+    """
+    folder: str
+    # Per parameter: replays that moved it alone and followed to the end, and
+    # those that had to go on with the engine.
+    _tally: Dict[str, List[int]] = field(default_factory=dict)
+    # The recordings, by the point each was made at, oldest first.
+    _files: "OrderedDict[Tuple[Tuple[str, float], ...], str]" = field(
+        default_factory=OrderedDict)
+    # The motion values of the replays so far, for the motion parameters
+    # they were noted under.
+    _visited: Set[Tuple[Any, ...]] = field(default_factory=set)
+    _visited_under: Tuple[str, ...] = ()
+    # The motion values being recorded in the wave in progress.
+    _pending: Set[Tuple[Any, ...]] = field(default_factory=set)
+    _made: int = 0
+    # A replay made a call that cannot be recorded.
+    _unrecordable: bool = False
+
+    def _motion(self, point: _Point) -> Tuple[str, ...]:
+        """The parameters that change the calls. Following in vain costs about
+        a third of what following saves, so one that is followed now and then
+        is not among them."""
+        tally = self._tally
+        return tuple(
+            name for name in sorted(point)
+            if name in tally and tally[name][1] >= 2 + 3 * tally[name][0])
+
+    def plan(self, point: _Point, alone: bool) -> PhysicsPlan:
+        """How the replay at ``point`` uses recordings; ``alone`` when it is
+        the only point scored now, as the centre of a search step is."""
+        motion = self._motion(point)
+        if self._unrecordable or len(motion) == len(point):
+            return PhysicsPlan()
+        values = tuple(point[name] for name in motion)
+        items = set(point.items())
+        near = [
+            at for at in self._files
+            if all((name, value) in at for name, value in zip(motion, values))
+        ]
+        if near:
+            best = min(reversed(near), key=lambda at: len(items ^ set(at)))
+            return PhysicsPlan(follow=self._files[best])
+        if self._visited_under != motion:
+            self._visited, self._visited_under = set(), motion
+        # Most points of a sweep move one parameter and are not returned to:
+        # their motion is recorded when it is asked for again.
+        again = values in self._visited
+        self._visited.add(values)
+        if values in self._pending or \
+                not (again or alone or not self._made):
+            return PhysicsPlan()
+        self._pending.add(values)
+        self._made += 1
+        return PhysicsPlan(
+            save=os.path.join(self.folder, f"{id(self)}_{self._made}.calls"))
+
+    def note(self, point: _Point, plan: PhysicsPlan, use: PhysicsUse) -> None:
+        """Learn from a replay that ran as ``plan`` said."""
+        if plan.follow is not None:
+            at = next((a for a, f in self._files.items() if f == plan.follow),
+                      None)
+            if at is None:
+                return
+            moved = {name for name, _ in set(point.items()) ^ set(at)}
+            if use.followed or len(moved) == 1:
+                for name in moved:
+                    self._tally.setdefault(
+                        name, [0, 0])[0 if use.followed else 1] += 1
+        elif plan.save is not None:
+            if use.saved:
+                self._files[tuple(sorted(point.items()))] = plan.save
+            else:
+                self._unrecordable = True
+
+    def begin_wave(self) -> None:
+        """Drop the oldest recordings, while no replay uses them."""
+        self._pending.clear()
+        while len(self._files) > _RECORDINGS_PER_SEGMENT:
+            _, path = self._files.popitem(last=False)
+            os.remove(path)
+
 
 @dataclass
 class ReplayStore:
@@ -198,14 +288,13 @@ class ReplayStore:
                                 np.ndarray]]] = field(default_factory=dict)
     # The objects the keys name by id, kept so that no id is used again.
     _held: Dict[int, Any] = field(default_factory=dict)
-    # Whether replays record their physics, and per trajectory the latest
-    # recordings by the point they were made at.
-    record_physics: bool = False
-    _physics: Dict[_Key, "OrderedDict[Tuple[Tuple[str, float], ...], bytes]"] \
-        = field(default_factory=dict)
+    # Where physics recordings go; None when replays record none.
+    recordings: Optional[str] = None
+    _physics: Dict[_Key, SegmentPhysics] = field(default_factory=dict)
     replayed: int = 0
     reused: int = 0
     followed: int = 0
+    recorded: int = 0
 
     def scoring_key(self, base_env: Any, residual_features: Any, scaling: Any,
                     config: SysIdConfig, physical: Dict[str, float]) -> _Key:
@@ -227,32 +316,34 @@ class ReplayStore:
                 return terms
         return None
 
-    def recording(self, states: Any, actions: Any,
-                  physical: Dict[str, float]) -> Optional[bytes]:
-        """The physics to follow at ``physical``: the recording made at the
-        point that differs from it in the fewest parameters, the latest of
-        those."""
-        kept = self._physics.get((id(states), id(actions)))
-        if not kept:
-            return None
-        point = set(physical.items())
-        return kept[min(reversed(kept), key=lambda at: len(point ^ set(at)))]
-
-    def add(self, key: _Key, states: Any, actions: Any,
-            physical: Dict[str, float], traced: TracedTerms) -> None:
-        """Keep a replay's terms."""
-        self.replayed += 1
+    def plan(self, states: Any, actions: Any, physical: Dict[str, float],
+             alone: bool) -> PhysicsPlan:
+        """How a replay uses physics recordings (:class:`SegmentPhysics`)."""
+        if self.recordings is None:
+            return PhysicsPlan()
         self._held[id(states)] = states
         self._held[id(actions)] = actions
-        if traced.physics is not None:
-            if traced.physics.calls is None:
-                self.followed += 1
-            else:
-                kept = self._physics.setdefault((id(states), id(actions)),
-                                                OrderedDict())
-                kept[tuple(sorted(physical.items()))] = traced.physics.calls
-                if len(kept) > _RECORDINGS_PER_SEGMENT:
-                    kept.popitem(last=False)
+        segment = self._physics.setdefault((id(states), id(actions)),
+                                           SegmentPhysics(self.recordings))
+        return segment.plan(physical, alone)
+
+    def begin_wave(self) -> None:
+        """Get ready to plan the next replays, while none runs."""
+        for segment in self._physics.values():
+            segment.begin_wave()
+
+    def add(self, key: _Key, states: Any, actions: Any, physical: Dict[str,
+                                                                       float],
+            traced: TracedTerms, plan: PhysicsPlan) -> None:
+        """Keep a replay's terms."""
+        self.replayed += 1
+        self.followed += traced.physics.followed
+        self.recorded += traced.physics.saved
+        self._held[id(states)] = states
+        self._held[id(actions)] = actions
+        if self.recordings is not None:
+            self._physics[(id(states),
+                           id(actions))].note(physical, plan, traced.physics)
         # A parameter whose reads are not recorded counts as read.
         unseen = set(physical) - (traced.declared or frozenset())
         read = tuple(sorted(traced.reads | unseen))
@@ -280,13 +371,14 @@ def reuse_replays(enabled: bool,
     if not enabled or _STORE is not None:
         yield
         return
-    _STORE = ReplayStore(record_physics=record_physics)
-    try:
-        yield
-    finally:
-        store, _STORE = _STORE, None
-        logger.info(
-            "Rollout sysID replay reuse: %d replays run, %d taken from one "
-            "that read none of the changed parameters. %d of those run took "
-            "all their physics from a recording.", store.replayed,
-            store.reused, store.followed)
+    with tempfile.TemporaryDirectory(prefix="replay_physics_") as folder:
+        _STORE = ReplayStore(recordings=folder if record_physics else None)
+        try:
+            yield
+        finally:
+            store, _STORE = _STORE, None
+            logger.info(
+                "Rollout sysID replay reuse: %d replays run, %d taken from "
+                "one that read none of the changed parameters. %d of those "
+                "run took all their physics from one of %d recordings.",
+                store.replayed, store.reused, store.followed, store.recorded)

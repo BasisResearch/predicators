@@ -466,7 +466,8 @@ def _terms_with_reuse(
     store where an earlier replay read nothing the point changes
     (:mod:`~predicators.code_sim_learning.replay_reuse`)."""
     # pylint: disable-next=import-outside-toplevel
-    from predicators.agent_sdk.parallel_rollouts import prefetch_parallel
+    from predicators.agent_sdk.parallel_rollouts import parallel_workers, \
+        run_forked_rollouts
     store = active_store()
     assert store is not None
     keys = [
@@ -479,27 +480,32 @@ def _terms_with_reuse(
     ] for key, scorer in zip(keys, scorers)]
     todo = [(p, i) for p, row in enumerate(out) for i, terms in enumerate(row)
             if terms is None]
+    store.begin_wave()
+    plans = [
+        store.plan(*trajectories[i],
+                   scorers[p].physical,
+                   alone=len(scorers) == 1) for p, i in todo
+    ]
     jobs = [
-        functools.partial(
-            traced_terms, scorers[p].per_step_terms, *trajectories[i],
-            store.record_physics,
-            store.recording(*trajectories[i], scorers[p].physical)
-            if store.record_physics else None) for p, i in todo
+        functools.partial(traced_terms, scorers[p].per_step_terms,
+                          *trajectories[i], plan)
+        for (p, i), plan in zip(todo, plans)
     ]
     results: List[Any] = [None] * len(jobs)
-    if len(jobs) > 1:
+    # One job forks too: a child finds a world built, this process would not.
+    if parallel_workers() > 1 and jobs:
         # The longest segments start first (run_forked_rollouts' costs).
         with fork_template(base_env):
-            results = prefetch_parallel(
+            results = run_forked_rollouts(
                 jobs,
+                min(parallel_workers(), len(jobs)),
                 "sysid batch",
-                quiet=True,
                 costs=[len(trajectories[i][1]) for _, i in todo])
         add_rollouts_run(sum(r is not None for r in results))
-    for (p, i), job, traced in zip(todo, jobs, results):
+    for (p, i), job, plan, traced in zip(todo, jobs, plans, results):
         if traced is None:
             traced = job()
-        store.add(keys[p], *trajectories[i], scorers[p].physical, traced)
+        store.add(keys[p], *trajectories[i], scorers[p].physical, traced, plan)
         out[p][i] = np.asarray(traced.terms, dtype=float)
     return [[terms for terms in row if terms is not None] for row in out]
 
