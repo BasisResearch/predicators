@@ -17,6 +17,9 @@ from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, \
 import pybullet as p
 
 from predicators.code_sim_learning.fit_space import ParamSpec
+from predicators.code_sim_learning.physics_reuse import replay_physics
+from predicators.code_sim_learning.replay_reuse import TracedParams, \
+    trace_world
 from predicators.structs import Action, State
 
 # (states, actions) with len(states) == len(actions) + 1 and states[0] at rest.
@@ -186,8 +189,13 @@ def _pin_all_physical_params(base_env: Any,
     baseline on fresh builds, so every rollout evaluates the same
     nuisance physics regardless of env lifetime.
     """
-    info: Dict[str, Dict] = getattr(base_env, "get_physical_param_info",
-                                    lambda: {})()
+    values = getattr(base_env, "_agent_param_values", None)
+    # The declared parameters' current values are read here only to be
+    # replaced below, so a replay that records its reads leaves them out.
+    with (values.unrecorded()
+          if isinstance(values, TracedParams) else contextlib.nullcontext()):
+        info: Dict[str, Dict] = getattr(base_env, "get_physical_param_info",
+                                        lambda: {})()
     full = {name: float(spec["default"]) for name, spec in info.items()}
     full.update(physical_params)
     base_env.apply_physical_param_overrides(full)
@@ -253,19 +261,22 @@ def rollout_states(
     env = base_env
     if callable(base_env):
         env = _forked_template_copy(base_env) or base_env()
+        trace_world(env)
     try:
-        _pin_all_physical_params(env, physical_params)
-        env._set_state(init_state)  # pylint: disable=protected-access
-        _zero_all_velocities(env)
-        # Re-apply after _set_state in case a reset path ever touches
-        # dynamics.
-        _pin_all_physical_params(env, physical_params)
-        out: List[State] = []
-        for i, action in enumerate(actions):
-            state = env.step(action)
-            if post_step is not None:
-                post_step(env, state, i)
-            out.append(state)
+        # pylint: disable-next=protected-access
+        with replay_physics(env._physics_client_id):
+            _pin_all_physical_params(env, physical_params)
+            env._set_state(init_state)  # pylint: disable=protected-access
+            _zero_all_velocities(env)
+            # Re-apply after _set_state in case a reset path ever touches
+            # dynamics.
+            _pin_all_physical_params(env, physical_params)
+            out: List[State] = []
+            for i, action in enumerate(actions):
+                state = env.step(action)
+                if post_step is not None:
+                    post_step(env, state, i)
+                out.append(state)
         return out
     finally:
         _MEMORY_WRITTEN.update(

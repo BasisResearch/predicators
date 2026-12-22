@@ -45,6 +45,7 @@ from predicators.code_sim_learning.physical_sysid import \
     fit_params_rollout_trimmed
 from predicators.code_sim_learning.range_history import CutRange, DropsFn, \
     Range, judge_cut_values
+from predicators.code_sim_learning.replay_reuse import reuse_replays
 from predicators.code_sim_learning.rollout_env import RolloutTrajectory, \
     fork_template, num_rollouts_run
 from predicators.code_sim_learning.rollout_objective import \
@@ -205,6 +206,8 @@ def run_rollout_sysid(
     then also asks the recordings about the values taken out (see
     :mod:`.range_history`).
     """
+    # pylint: disable-next=import-outside-toplevel
+    from predicators.settings import CFG
     config = config or SysIdConfig.from_cfg()
     belief_config = belief_config or BeliefConfig.from_cfg()
     anchors = anchors or {}
@@ -242,7 +245,9 @@ def run_rollout_sysid(
     from_cache = core is not None
     if core is None:
         # One template world serves every fork wave of the fit.
-        with fork_template(fit_env):
+        with fork_template(fit_env), reuse_replays(
+                bool(CFG.code_sim_learning_reuse_replays),
+                bool(CFG.code_sim_learning_reuse_physics)):
             core = _compute_fit(fit_env, rollouts, physical_specs,
                                 residual_features, rules, rule_specs,
                                 latent_init, anchors, rms_cache, config,
