@@ -25,7 +25,7 @@ from predicators.approaches.agent_sim_learning_approach import \
 from predicators.approaches.synthesis_validation import edited_declarations
 from predicators.code_sim_learning.fit_space import FitResult, ParamSpec
 from predicators.option_model import _OptionModelBase
-from predicators.structs import Object, State, Task, Type
+from predicators.structs import Dataset, Object, State, Task, Type
 
 
 def _tiny_task() -> Task:
@@ -104,6 +104,8 @@ def test_candidate_probe_model_provider_glue(tmp_path) -> None:
     approach = object.__new__(AgentSimLearningApproach)
     approach._fitted_params = {}
     approach._latent_init = None
+    approach._offline_dataset = Dataset([])
+    approach._online_trajectories = []
     approach._tool_context = ToolContext()
     setattr(approach, "_build_combined_simulator", lambda learned: learned)
     setattr(approach, "_build_option_model", lambda sim: ("model", sim))
