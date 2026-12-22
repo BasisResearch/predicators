@@ -36,6 +36,7 @@ from predicators.observation_belief import BeliefFrame, atom_fractions, \
 from predicators.observation_noise import ObservationNoise, noise_or_none, \
     step_rng
 from predicators.run import paths
+from predicators.run.branch_view import BranchObserver
 from predicators.run.conditions import DURING_PATIENCE, Conditions
 from predicators.run.episode import EpisodeOver, EpisodeRunner, EpisodeState, \
     InvocationOutcome, StepOutcome, public_skill_failure
@@ -330,6 +331,15 @@ class ProtocolSession:
         one draw each, a common draw with those parameters changed.
         """
         return self._run.joint_draws(num, fresh=fresh, changes=changes)
+
+    def branch_observer(self, start: State, from_observation: bool,
+                        draw: int) -> BranchObserver:
+        """What the agent would observe during one draw of a rehearsal (see
+        :meth:`ContinualRun.branch_observer`).
+
+        Free.
+        """
+        return self._run.branch_observer(start, from_observation, draw)
 
     def joint_atom_fractions(self, num: int) -> Dict[GroundAtom, float]:
         """The fraction of ``num`` joint draws at the current decision point on
@@ -831,16 +841,36 @@ class ContinualRun:
         """
         if not self._belief_on or not self._level_episodes:
             return None
-        assert self._noise is not None
+        _, lv = self._require_level()
+        belief = self._belief_over(self._latest_views(), lv.index)
+        return replace(belief, frame=self._execution_frame(belief.frame))
+
+    @staticmethod
+    def _views_needed() -> int:
+        """How many of the latest frames a belief reads."""
+        needed = max(int(CFG.continual_belief_window), 1)
+        if CFG.continual_belief_velocities:
+            needed = max(needed, int(CFG.continual_belief_velocity_frames))
+        return needed
+
+    def _latest_views(self) -> List[State]:
+        """The latest observed views of the episode, as many as a belief reads,
+        oldest first."""
         _, lv = self._require_level()
         episode = self._level_episodes[-1]
-        window = max(int(CFG.continual_belief_window), 1)
-        states = episode["states"][-window:]
+        states = episode["states"][-self._views_needed():]
         offset = len(episode["states"]) - len(states)
-        frames = [
+        return [
             self._observed(s, lv.index, episode["episode"], offset + k)
             for k, s in enumerate(states)
         ]
+
+    def _belief_over(self, views: Sequence[State], level: int) -> BeliefFrame:
+        """The belief over the last of ``views``, the latest observed views of
+        an episode on ``level``, oldest first; without the model's memory."""
+        assert self._noise is not None
+        window = max(int(CFG.continual_belief_window), 1)
+        frames = list(views)[-window:]
         if int(CFG.belief_joint_draws) > 0:
             belief = change_point_belief(
                 frames, self._noise, window,
@@ -848,19 +878,61 @@ class ContinualRun:
         else:
             belief = smooth_frames(frames, self._noise, window,
                                    float(CFG.continual_belief_sigmas))
-        belief = stand_fixed(belief,
-                             self._approach.fixed_object_poses(lv.index),
+        belief = stand_fixed(belief, self._approach.fixed_object_poses(level),
                              self._noise)
         if CFG.continual_belief_velocities:
-            states = episode["states"][
-                -max(int(CFG.continual_belief_velocity_frames), 1):]
-            offset = len(episode["states"]) - len(states)
-            motion = [
-                self._observed(s, lv.index, episode["episode"], offset + k)
-                for k, s in enumerate(states)
-            ]
-            belief = with_motion(belief, motion, self._seconds_per_step())
-        return replace(belief, frame=self._execution_frame(belief.frame))
+            count = max(int(CFG.continual_belief_velocity_frames), 1)
+            belief = with_motion(belief,
+                                 list(views)[-count:],
+                                 self._seconds_per_step())
+        return belief
+
+    def branch_observer(self, start: State, from_observation: bool,
+                        draw: int) -> BranchObserver:
+        """What the agent would observe during draw ``draw`` of a rehearsal
+        that starts from ``start`` (see :class:`BranchObserver`).
+
+        The draw's frames go through the same steps as real ones: the
+        noise channel, the belief, and the memory the model infers at
+        the values the agent has. ``from_observation`` says that the
+        draw starts at the current step, so its frames follow the
+        episode's. Otherwise the first of them is a view of ``start``
+        itself. The noise is fixed per decision point and draw.
+        """
+        runner, lv = self._require_level()
+        level, episode, now = lv.index, self._episode_index(), runner.num_steps
+        deployed = self._approach.rule_parameter_values()
+
+        def observe(state: State, step: int) -> State:
+            bare = copy.copy(state)
+            bare.latent = None
+            return self._view_of(
+                bare, step_rng(CFG.seed, level, episode, now, (6, draw, step)))
+
+        def believe(views: List[State]) -> State:
+            if not self._belief_on:
+                return views[-1]
+            return self._belief_over(views, level).frame
+
+        views: List[State] = []
+        tracker = None
+        if from_observation:
+            views = self._latest_views()
+            # Advances the shared tracker to the current step.
+            self._execution_frame(views[-1])
+            if self._model_state_tracker is not None:
+                tracker = self._model_state_tracker.fork()
+        elif self._approach.model_state_revision() is not None:
+            tracker = self._approach.make_latent_tracker()
+        observer = BranchObserver(
+            views, observe, believe, tracker,
+            lambda: self._approach.joint_draw_scope(deployed),
+            self._views_needed())
+        if not from_observation:
+            observer.step(start, None)
+            if tracker is not None and start.latent is not None:
+                tracker.resume(start.latent)
+        return observer
 
     def level_initial_frame(self, level: int,
                             episodes: Sequence[Sequence[State]]) -> State:
@@ -1371,17 +1443,22 @@ class ContinualRun:
         key = (level, episode, step)
         view = self._observed_views.get(key)
         if view is None:
-            if self._noise is None:
-                view = sanitize_state(state)
-            else:
-                view = self._noise.perturb(
-                    state, step_rng(CFG.seed, level, episode, step))
-                if CFG.continual_belief_velocities:
-                    # No reading shows a body's velocity.
-                    sim_state = getattr(view, "simulator_state", None)
-                    if isinstance(sim_state, dict):
-                        sim_state.pop("body_velocities", None)
+            view = self._view_of(state, step_rng(CFG.seed, level, episode,
+                                                 step))
             self._observed_views[key] = view
+        return view
+
+    def _view_of(self, state: State, rng: np.random.Generator) -> State:
+        """What the agent observes of ``state``, with the channel's noise drawn
+        from ``rng``."""
+        if self._noise is None:
+            return sanitize_state(state)
+        view = self._noise.perturb(state, rng)
+        if CFG.continual_belief_velocities:
+            # No reading shows a body's velocity.
+            sim_state = getattr(view, "simulator_state", None)
+            if isinstance(sim_state, dict):
+                sim_state.pop("body_velocities", None)
         return view
 
     def invoke(self,

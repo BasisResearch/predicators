@@ -10,6 +10,7 @@ from predicators import utils
 from predicators.agent_sdk.speed_support import RecordedSpeeds, SwitchFeatures
 from predicators.agent_sdk.tools.claim_check import ClaimCheck
 from predicators.option_model import _OptionModelBase
+from predicators.run.branch_view import BranchObserver
 from predicators.settings import CFG
 from predicators.structs import CausalProcess, LowLevelTrajectory, \
     ParameterizedOption, Predicate, State, Task, Type
@@ -305,6 +306,11 @@ class ToolContext:
     joint_draws_provider: Optional[Callable[..., List[Tuple[Dict[str, float],
                                                             State]]]] = None
     joint_fractions_provider: Optional[Callable[[], Dict[Any, float]]] = None
+    # What the agent would observe during one draw of a rehearsal, from the
+    # draw's start, whether it starts at the current observation, and its
+    # number: a plan function chooses its lines from that.
+    branch_observer_provider: Optional[Callable[[State, bool, int],
+                                                BranchObserver]] = None
     # Under belief_keep_cut_ranges, up to ``num`` changes of one parameter
     # each, to a value its declared range no longer holds and the
     # recordings allow: a rehearsal's added draws.

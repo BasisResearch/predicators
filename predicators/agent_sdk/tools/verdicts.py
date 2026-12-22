@@ -6,7 +6,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from predicators.agent_sdk.config import SessionConfig
 from predicators.agent_sdk.tools.context import ToolContext
 from predicators.run.conditions import DURING, END, START, condition_text
-from predicators.structs import State, Task, TaskEvaluator, VLMPredicate
+from predicators.structs import Action, State, Task, TaskEvaluator, \
+    VLMPredicate
 
 # A body moving more than this (metres a step, averaged over up to
 # _MOVING_SPAN transitions) has not come to rest.
@@ -53,6 +54,9 @@ class _EvalStateCollector:
         self._option_model = option_model
         self.states: List[State] = [init_state]
         self.labels: List[Any] = []
+        # The action that led to each state after the first, None where the
+        # model reports only where a skill ended.
+        self.actions: List[Optional[Action]] = []
         self.coarse = False
         # Per plan line that ran, its index and how many states the rollout
         # had once it ended.
@@ -79,6 +83,7 @@ class _EvalStateCollector:
         if step_traj is not None and len(step_traj.states) >= 2:
             self.states.extend(step_traj.states[1:])
             self.labels.extend([label] * len(step_traj.actions))
+            self.actions.extend(step_traj.actions)
         elif getattr(outcome, "num_actions", None) == 0 and \
                 pre_state is not None and \
                 outcome.post_state.allclose(pre_state):
@@ -86,6 +91,7 @@ class _EvalStateCollector:
         else:
             self.states.append(outcome.post_state)
             self.labels.append(label)
+            self.actions.append(None)
             self.coarse = True
 
     def on_step(self, i: int, outcome: Any) -> None:

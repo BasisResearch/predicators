@@ -16,10 +16,17 @@ each yield it reads the state those lines left through a
 
 A rehearsal runs the function once per draw, so each draw follows its
 own path. A real request stays a list of fixed lines: the function
-stands for the choices the agent makes itself between its requests.
+stands for the choices the agent makes itself between its requests. So
+it may choose only as the agent can. The view shows what the agent would
+observe in the draw (``run.branch_view``), not the draw's own state, and
+:func:`check_choices` refuses a function whose choices rest on anything
+else.
 """
+import contextlib
 import inspect
-from typing import Any, Callable, List, Sequence, Set, Tuple
+import types
+from typing import Any, Callable, ContextManager, Dict, List, Optional, \
+    Sequence, Set, Tuple
 
 from predicators.agent_sdk.sketch_parsing import parse_atoms
 from predicators.agent_sdk.sketch_types import SketchStep
@@ -31,18 +38,26 @@ class PlanFunctionError(ValueError):
 
 
 class PlanView:
-    """What a plan function may read of the state its lines have reached.
+    """What a plan function may read once its lines have run: the frame the
+    agent would decide on then.
 
-    One view serves a whole run of the function and follows the state, so the
-    object the function was called with stays current.
+    One view serves a whole run of the function and follows it, so the
+    object the function was called with stays current. ``scope`` gives a
+    scope in which predicates read the parameter values the agent has.
     """
 
-    def __init__(self, state: State, predicates: Set[Predicate]) -> None:
+    def __init__(
+        self,
+        state: State,
+        predicates: Set[Predicate],
+        scope: Callable[[], ContextManager[None]] = contextlib.nullcontext
+    ) -> None:
         self._state = state
         self._predicates = predicates
+        self._scope = scope
 
     def move_to(self, state: State) -> None:
-        """Follow the run to the state its last lines left."""
+        """Follow the run to the frame after its last lines."""
         self._state = state
 
     def holds(self, atoms: str) -> bool:
@@ -56,8 +71,16 @@ class PlanView:
             raise PlanFunctionError(
                 f"holds({atoms!r}) names no atom: write it as in a plan "
                 "line's conditions, `Pred(obj:type)` or `NOT Pred(obj:type)`.")
-        return (all(atom.holds(self._state) for atom in required)
-                and not any(atom.holds(self._state) for atom in absent))
+        try:
+            with self._scope():
+                return (all(atom.holds(self._state) for atom in required) and
+                        not any(atom.holds(self._state) for atom in absent))
+        except Exception as e:
+            raise PlanFunctionError(
+                f"holds({atoms!r}) could not be read on what you would "
+                f"observe there ({type(e).__name__}: {e}). A choice can use "
+                "only what an observation shows: the features of the "
+                "objects and your model's memory.") from e
 
     def value(self, obj: str, feature: str) -> float:
         """The feature ``feature`` of the object named ``obj``, to compute a
@@ -81,16 +104,24 @@ class PlanRun:
     """One run of a plan function: the source of a rollout's lines.
 
     ``parse`` turns yielded text into sketch steps against the state it will
-    run from, and ``ground`` makes each step's option. ``lines`` and ``steps``
-    hold what the function has yielded so far, parallel to the lines the
-    rollout runs.
+    run from, and ``ground`` makes each step's option. ``observe`` gives the
+    frame the agent would decide on once the lines so far have run. ``lines``
+    and ``steps`` hold what the function has yielded so far, parallel to the
+    lines the rollout runs; ``frames`` and ``yields`` hold each frame it was
+    given and the text it answered with, None once it returned.
     """
 
     def __init__(self, function: Callable[[PlanView], Any],
                  parse: Callable[[str, State], Sequence[SketchStep]],
                  ground: Callable[[SketchStep], _Option],
-                 predicates: Set[Predicate], max_lines: int) -> None:
+                 predicates: Set[Predicate],
+                 max_lines: int,
+                 observe: Optional[Callable[[], State]] = None,
+                 scope: Callable[[], ContextManager[None]] = \
+                     contextlib.nullcontext) -> None:
         self._function = function
+        self._observe = observe
+        self._scope = scope
         self._parse = parse
         self._ground = ground
         self._predicates = predicates
@@ -100,27 +131,26 @@ class PlanRun:
         self._done = False
         self.lines: List[str] = []
         self.steps: List[SketchStep] = []
+        self.frames: List[State] = []
+        self.yields: List[Optional[str]] = []
 
     def more(self, state: State) -> List[Tuple[_Option, SketchStep]]:
         """The lines the function yields next, from ``state``; none once it has
         returned."""
         if self._done:
             return []
+        frame = state if self._observe is None else self._observe()
+        self.frames.append(frame)
         try:
             if self._generator is None:
-                self._view = PlanView(state, self._predicates)
-                generator = self._function(self._view)
-                if not inspect.isgenerator(generator):
-                    raise PlanFunctionError(
-                        "a plan function yields its lines: write `yield "
-                        "\"Skill(obj:type)[params]\"` for each, and read "
-                        "its argument between them.")
-                self._generator = generator
+                self._view = PlanView(frame, self._predicates, self._scope)
+                self._generator = _started(self._function, self._view)
             else:
-                self._view.move_to(state)
+                self._view.move_to(frame)
             text = next(self._generator)
         except StopIteration:
             self._done = True
+            self.yields.append(None)
             return []
         except PlanFunctionError:
             raise
@@ -133,6 +163,7 @@ class PlanRun:
                 f"the plan function yielded {text!r} after "
                 f"{len(self.lines)} line(s): yield plan text, one skill "
                 "per line.")
+        self.yields.append(text)
         raw = [line.strip() for line in text.splitlines() if line.strip()]
         steps = list(self._parse(text, state))
         if len(steps) != len(raw):
@@ -152,6 +183,96 @@ class PlanRun:
         self._done = True
         if self._generator is not None:
             self._generator.close()
+
+
+def _started(function: Callable[[PlanView], Any], view: PlanView) -> Any:
+    """The generator ``function`` makes on ``view``."""
+    generator = function(view)
+    if not inspect.isgenerator(generator):
+        raise PlanFunctionError(
+            "a plan function yields its lines: write `yield "
+            "\"Skill(obj:type)[params]\"` for each, and read "
+            "its argument between them.")
+    return generator
+
+
+def _named_values(function: types.FunctionType) -> Dict[str, Any]:
+    """The objects outside ``function`` that its code can name, by name; the
+    code of functions it defines or calls included."""
+    found: Dict[str, Any] = {}
+    functions, seen = [function], set()
+    while functions:
+        current = functions.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        values: Dict[str, Any] = {}
+        for name, cell in zip(current.__code__.co_freevars, current.__closure__
+                              or ()):
+            with contextlib.suppress(ValueError):  # an empty cell
+                values[name] = cell.cell_contents
+        codes = [current.__code__]
+        while codes:
+            code = codes.pop()
+            codes.extend(c for c in code.co_consts
+                         if isinstance(c, types.CodeType))
+            values.update({
+                name: current.__globals__[name]
+                for name in code.co_names if name in current.__globals__
+            })
+        found.update(values)
+        functions.extend(v for v in values.values()
+                         if isinstance(v, types.FunctionType)
+                         and v.__globals__ is function.__globals__)
+    return found
+
+
+def check_names(function: Any, forbidden: type) -> None:
+    """Refuse a plan function whose code names a ``forbidden`` object, the
+    simulator probe: a choice made from it rests on a rehearsal, not on what
+    the agent would observe."""
+    if not isinstance(function, types.FunctionType):
+        return
+    for name, value in _named_values(function).items():
+        if isinstance(value, forbidden) or value is forbidden:
+            raise PlanFunctionError(
+                f"the plan function uses `{name}`, the simulator. A real "
+                "step cannot ask it which draw it is in, so choose from the "
+                "function's argument alone; compute what else you need "
+                "before, and use the result.")
+
+
+def check_choices(function: Callable[[PlanView], Any],
+                  runs: Sequence[Tuple[Sequence[State],
+                                       Sequence[Optional[str]]]],
+                  predicates: Set[Predicate]) -> None:
+    """Refuse a plan function whose choices do not follow from what it
+    observes.
+
+    ``runs`` has, per draw, the frames the function was given and the text it
+    answered each with. The function runs again on the same frames, the last
+    draw first, and must give the same answers. A random choice, a count of
+    the draws or anything a draw left behind for the next changes them.
+    """
+    for frames, answers in reversed(list(runs)):
+        view = PlanView(frames[0], predicates)
+        generator = _started(function, view)
+        for frame, answer in zip(frames, answers):
+            view.move_to(frame)
+            try:
+                again = next(generator, None)
+            except PlanFunctionError:
+                raise
+            except Exception as e:  # pylint: disable=broad-except
+                again = f"{type(e).__name__}: {e}"
+            if again != answer:
+                raise PlanFunctionError(
+                    "the plan function chose other lines when it ran again "
+                    f"on the same observations: {answer!r}, then {again!r}. "
+                    "A choice may depend only on the function's argument: "
+                    "use no random number, and nothing that one draw leaves "
+                    "for the next.")
+        generator.close()
 
 
 def _same_text(line: str) -> str:

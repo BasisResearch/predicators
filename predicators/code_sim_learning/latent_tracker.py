@@ -89,6 +89,17 @@ class LatentTracker:
         self._failed = False
         self._num_observations = 0
 
+    def fork(self) -> "LatentTracker":
+        """A tracker that goes on from this one's memory and leaves it as it
+        is."""
+        other = copy.copy(self)
+        other._latent = copy.deepcopy(self._latent)  # pylint: disable=protected-access
+        return other
+
+    def resume(self, latent: Dict[str, Any]) -> None:
+        """Go on from the memory ``latent``."""
+        self._latent = copy.deepcopy(latent)
+
     def _current_params(self) -> Dict[str, float]:
         """Read live deployed values even when the owner replaces its dict."""
         return self._params() if callable(self._params) else self._params

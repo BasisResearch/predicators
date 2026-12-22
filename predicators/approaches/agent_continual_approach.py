@@ -360,6 +360,7 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
         if int(CFG.belief_joint_draws) > 0 and \
                 CFG.continual_uncertainty_decisions:
             ctx.joint_draws_provider = session.joint_draws
+            ctx.branch_observer_provider = session.branch_observer
             ctx.added_draws_provider = (self.added_draw_values if
                                         CFG.belief_keep_cut_ranges else None)
             ctx.joint_fractions_provider = lambda: session.joint_atom_fractions(

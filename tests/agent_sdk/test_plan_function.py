@@ -1,11 +1,14 @@
 """Tests for a rehearsal of a plan function (``continual_plan_function``).
 
-A plan function yields plan lines and reads predicates between them, so each
-joint draw of a rehearsal follows its own lines. The rehearsal is recorded
-under the lines all draws share: a real request stays plan text, and the agent
-makes the choices itself between its requests.
+A plan function yields plan lines and reads predicates between them, so
+each joint draw of a rehearsal follows its own lines. The rehearsal is
+recorded under the lines all draws share: a real request stays plan
+text, and the agent makes the choices itself between its requests.
 """
 # pylint: disable=protected-access
+import contextlib
+import functools
+
 import numpy as np
 import pytest
 
@@ -14,9 +17,11 @@ from predicators.agent_sdk.belief_probe import BeliefProbe, ProbeJointResult, \
     ProbeResult
 from predicators.agent_sdk.plan_function import PlanFunctionError, \
     path_lines, shared_lines
-from predicators.structs import Action, LowLevelTrajectory
+from predicators.run.branch_view import BranchObserver
+from predicators.structs import Action, GroundAtom, LowLevelTrajectory, \
+    Predicate, Task
 from tests.agent_sdk.test_belief_probe_physics_sweep import _block, \
-    _make_ctx, _PhysicsHoleModel
+    _block_type, _make_ctx, _PhysicsHoleModel
 
 _STEP = "Move(block0:block)[0.5]"
 _AT_GOAL = "ReachedHi(block0:block)"
@@ -193,15 +198,183 @@ def test_draws_that_share_no_first_line_cover_no_request():
     """A function whose first line differs between draws leaves no rehearsal a
     request could match, and the report says so."""
     sim, ctx = _probe()
-    seen = []
+    starts = (0.0, 0.1, 0.2, 0.3)
 
-    def plan(_s):
-        seen.append(1)
-        yield f"Move(block0:block)[0.{len(seen)}]"
+    def provider(num, fresh=False):
+        del fresh
+        draws = []
+        for gain, x in zip(_GAINS, starts):
+            start = ctx.current_observation.copy()
+            start.set(_block, "x", x)
+            draws.append(({"friction": gain}, start))
+        return draws[:num]
+
+    ctx.joint_draws_provider = provider
+
+    def plan(s):
+        yield f"Move(block0:block)[{0.9 - s.value('block0:block', 'x'):.1f}]"
 
     res = sim.run(plan, render=False)
     assert not ctx.live_rehearsals
     assert "share no first line" in res.text
+    utils.reset_config({})
+
+
+# The goal of the tests on endings: the block between two marks. Move only
+# adds to x, so a block past the band is lost for good.
+_InBand = Predicate("InBand", [_block_type],
+                    lambda s, o: 0.9 <= s.get(o[0], "x") <= 1.1)
+_PastHalf = Predicate("PastHalf", [_block_type],
+                      lambda s, o: s.get(o[0], "x") > 0.5)
+_FIRST = "Move(block0:block)[0.4]"
+
+
+def _band_probe(gains, observe=None):
+    """A probe whose goal is the band; ``observe`` maps a draw's number, a
+    state and its step to what the agent would see of it."""
+    sim, ctx = _probe(gains)
+    ctx.predicates = ctx.predicates | {_InBand, _PastHalf}
+    ctx.current_task = Task(ctx.current_task.init,
+                            {GroundAtom(_InBand, [_block])})
+    if observe is not None:
+
+        def observer(start, from_observation, draw):
+            del from_observation
+            view = BranchObserver([], functools.partial(observe, draw),
+                                  lambda frames: frames[-1], None,
+                                  contextlib.nullcontext, 1)
+            view.step(start, None)
+            return view
+
+        ctx.branch_observer_provider = observer
+    sim.reset()
+    ctx.current_observation = sim._require_state()
+    return sim, ctx
+
+
+def _two_endings(s):
+    """A first part the rest can still be chosen after, then one of two
+    endings: 0.5 more where the block is short of half, else 0.25."""
+    yield _FIRST
+    if s.holds("PastHalf(block0:block)"):
+        yield "Move(block0:block)[0.25]"
+    else:
+        yield "Move(block0:block)[0.6]"
+
+
+def test_two_endings_cover_the_draws_that_one_ending_does_not():
+    """Each draw follows the ending its own look chooses.
+
+    A fixed ending wins in the draws it suits alone.
+    """
+    gains = (1.0, 1.0, 1.0, 1.5, 1.5, 1.6)
+    sim, ctx = _band_probe(gains)
+    fixed = [
+        sim.reset().run(f"{_FIRST}\nMove(block0:block)[{more}]", render=False)
+        for more in ("0.6", "0.25")
+    ]
+    assert [r.p_hat for r in fixed] == [0.5, 0.5]
+    res = sim.reset().run(_two_endings, render=False)
+    assert res.p_hat == pytest.approx(1.0)
+    rehearsal = ctx.live_rehearsals[-1]
+    # A request can cover the first part alone, and all six wins count.
+    assert rehearsal.plan_text == _FIRST
+    assert rehearsal.open_ended and rehearsal.wins == [True] * 6
+    utils.reset_config({})
+
+
+def test_a_wrong_step_that_cannot_be_undone_has_no_winning_branch():
+    """Where the first part itself takes most draws past the goal, as a wrong
+    release in Balloons does, no ending wins them back.
+
+    A function that tries one ending after the other does not either: a
+    draw goes on from where the first ending left it.
+    """
+    gains = (1.0, 3.0, 3.0, 3.0)
+    sim, ctx = _band_probe(gains)
+    res = sim.run(_two_endings, render=False)
+    assert [d["success"] for d in res.draws] == [True, False, False, False]
+    assert ctx.live_rehearsals[-1].wins == [True, False, False, False]
+    # Two draws need 0.6 more and two need 0.25: the first ending has taken
+    # two past the band when the second one runs.
+    sim, _ = _band_probe((1.0, 1.0, 1.6, 1.6))
+
+    def both(s):
+        yield _FIRST
+        yield "Move(block0:block)[0.6]"
+        if not s.holds("InBand(block0:block)"):
+            yield "Move(block0:block)[0.25]"
+
+    res = sim.run(both, render=False)
+    assert [d["success"] for d in res.draws] == [True, True, False, False]
+    utils.reset_config({})
+
+
+def test_a_choice_near_its_threshold_goes_wrong_in_some_draws():
+    """The function reads what the agent would observe, noise included.
+
+    A block just short of half reads past it in two draws; they take the
+    wrong ending and count as not won.
+    """
+    offsets = (0.0, 0.0, 0.15, 0.15)
+
+    def noisy(draw, state, step):
+        del step
+        frame = state.copy()
+        frame.set(_block, "x", state.get(_block, "x") + offsets[draw])
+        return frame
+
+    sim, _ = _band_probe((1.0, 1.0, 1.0, 1.0))
+    assert sim.run(_two_endings, render=False).p_hat == pytest.approx(1.0)
+    sim, _ = _band_probe((1.0, 1.0, 1.0, 1.0), noisy)
+    res = sim.run(_two_endings, render=False)
+    assert [d["success"] for d in res.draws] == [True, True, False, False]
+    assert res.draws[2]["lines"][1] == "Move(block0:block)[0.25]"
+    utils.reset_config({})
+
+
+def test_a_choice_on_what_no_observation_shows_is_refused():
+    """A function may not ask the simulator, count the draws, draw a random
+    number or read a value the observation lacks."""
+    sim, ctx = _band_probe((1.0, 1.5, 1.0, 1.5))
+    count = []
+    rng = np.random.default_rng(0)
+
+    def _asks():
+        return sim
+
+    def asks_sim(s):
+        yield _FIRST
+        if _asks().joint_draws and s.holds("PastHalf(block0:block)"):
+            yield _FIRST
+
+    def counts(_s):
+        count.append(1)
+        yield _FIRST
+        yield f"Move(block0:block)[0.{len(count) % 9 + 1}]"
+
+    def rolls(_s):
+        yield _FIRST
+        yield f"Move(block0:block)[{rng.uniform():.4f}]"
+
+    for function, message in ((asks_sim, "uses `sim`, the simulator"),
+                              (counts, "chose other lines"),
+                              (rolls, "chose other lines")):
+        with pytest.raises(PlanFunctionError, match=message):
+            sim.reset().run(function, render=False)
+    ctx.predicates = ctx.predicates | {
+        Predicate("Strong", [_block_type],
+                  lambda s, _o: s.simulator_state["friction"] > 1)
+    }
+
+    def reads_hidden(s):
+        yield _FIRST
+        if s.holds("Strong(block0:block)"):
+            yield _FIRST
+
+    with pytest.raises(PlanFunctionError, match="what an observation shows"):
+        sim.reset().run(reads_hidden, render=False)
+    assert not ctx.live_rehearsals
     utils.reset_config({})
 
 

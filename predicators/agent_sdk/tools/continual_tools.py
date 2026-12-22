@@ -1196,6 +1196,11 @@ def build_continual_tools(
         share = float(CFG.continual_rehearsal_win_share)
         if len(won) < share * len(reached) - 1e-9:
             stuck = [draw for draw in reached if draw not in won]
+            branches = (
+                " If the right ending depends on what you would see after "
+                "this request, rehearse a plan function that takes each "
+                "ending where the observation calls for it."
+                if CFG.continual_plan_function else "")
             return _error_result(
                 f"{head} of the {len(reached)} draws that reach this "
                 f"request's expected outcome, {len(won)} go on to win the "
@@ -1205,7 +1210,8 @@ def build_continual_tools(
                 "goal. Rehearse the request followed by the rest of your "
                 "plan, up to the goal; if the rest then fails, tighten the "
                 "expected outcome to what the rest needs, or change the "
-                "plan. Draws that reached the outcome and did not win: "
+                f"plan.{branches} Draws that reached the outcome and did not "
+                "win: "
                 f"{_draw_names(rehearsal, stuck)}. Nothing was charged." +
                 _footer())
         # (4) The conditions tell a failing draw from the others.

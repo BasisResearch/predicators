@@ -33,14 +33,14 @@ import json
 import logging
 import os
 import time
-from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, List, \
-    Optional, Sequence, Set, Tuple, Union
+from typing import TYPE_CHECKING, Any, Callable, ContextManager, Dict, \
+    FrozenSet, List, Optional, Sequence, Set, Tuple, Union
 
 from predicators.agent_sdk import training_check
 from predicators.agent_sdk.config import RefinementConfig
 from predicators.agent_sdk.parallel_rollouts import prefetch_parallel
 from predicators.agent_sdk.plan_function import PlanRun, PlanView, \
-    path_lines, shared_lines
+    check_choices, check_names, path_lines, shared_lines
 from predicators.agent_sdk.probe_results import ProbeRefineResult, \
     ProbeResult, ProbeTrialsResult, _StrLikeResult
 from predicators.agent_sdk.rollout_probe import _RUN_MEMORY_LEAD, \
@@ -56,6 +56,7 @@ from predicators.agent_sdk.tools.verdicts import ConditionKey, \
     make_solved_check, score_conditions, step_conditions, task_evaluator
 from predicators.code_sim_learning.model_state import memory_written_note
 from predicators.code_sim_learning.range_history import losses_note
+from predicators.run.branch_view import BranchObserver
 from predicators.structs import State, Task, excluded_object_type_names
 
 if TYPE_CHECKING:
@@ -1520,6 +1521,8 @@ class _ProbeCore(_RolloutCore):
         base_seed = seed if seed is not None else CFG.seed
         draw_scope = ctx.joint_draw_scope
 
+        if plan_function is not None:
+            check_names(plan_function, _ProbeCore)
         # A plan function's lines are known only once it has run.
         has_conditions = plan_function is not None or any(
             step_conditions(step) for step in sketch_steps or ())
@@ -1527,6 +1530,7 @@ class _ProbeCore(_RolloutCore):
         def _one_draw(k: int) -> Dict[str, Any]:
             theta, start = draws[k]
             seed_index = k % num_draws if points is None else 0
+            source: Optional[PlanRun] = None
             phys = {n: v for n, v in theta.items() if n in physical}
             rule = {n: v for n, v in theta.items() if n not in physical}
             solved: Optional[bool] = None
@@ -1537,6 +1541,12 @@ class _ProbeCore(_RolloutCore):
             unreconstructed: List[str] = []
             memory_written: Dict[str, str] = {}
             conditions: Dict[ConditionKey, bool] = {}
+            # Made outside the draw's scope: it reads the values the agent
+            # has, and the draw's are hidden from the plan function.
+            observer = (ctx.branch_observer_provider(start, from_observation,
+                                                     seed_index)
+                        if plan_function is not None
+                        and ctx.branch_observer_provider is not None else None)
             with (draw_scope(rule) if (rule and draw_scope is not None)
                   else contextlib.nullcontext()), \
                     (fresh_scope(physical_overrides=phys)
@@ -1561,8 +1571,9 @@ class _ProbeCore(_RolloutCore):
                     if collector is not None:
                         collector.on_step(i, outcome)
 
-                source = (self._plan_run(plan_function)
-                          if plan_function is not None else None)
+                if plan_function is not None:
+                    assert collector is not None
+                    source = self._plan_run(plan_function, observer, collector)
                 try:
                     r = bilevel_sketch.execute_plan_forward(
                         task_k,
@@ -1691,6 +1702,9 @@ class _ProbeCore(_RolloutCore):
                 # The lines a plan function yielded in this draw.
                 "lines":
                 list(source.lines) if source is not None else None,
+                # What it was shown before each answer, and the answers.
+                "choices":
+                (source.frames, source.yields) if source is not None else None,
             }
 
         prefetched = prefetch_parallel(
@@ -1709,6 +1723,9 @@ class _ProbeCore(_RolloutCore):
             notices.append(f"time budget expired after {len(results)}/"
                            f"{len(draws)} draws - the remaining draws were "
                            f"skipped ({e})")
+        choices = [d.pop("choices") for d in results]
+        if plan_function is not None:
+            check_choices(plan_function, choices, set(all_predicates))
         added = [{
             **d, "change": dict(change)
         } for d, change in zip(results[num_draws:], changes)]
@@ -1941,11 +1958,22 @@ class _ProbeCore(_RolloutCore):
                                        points=points)
         return list(result.draws)
 
-    def _plan_run(self, function: Callable[[PlanView], Any]) -> PlanRun:
+    def _plan_run(self, function: Callable[[PlanView], Any],
+                  observer: Optional[BranchObserver],
+                  collector: _EvalStateCollector) -> PlanRun:
         """One run of a plan function from the probe's state (see
-        ``plan_function``)."""
+        ``plan_function``).
+
+        The function reads what ``observer`` makes of the states that
+        ``collector`` has gathered from the rollout; without an
+        observer, as outside a continual session, it reads the latest of
+        them.
+        """
         # pylint: disable=import-outside-toplevel
+        import contextlib
+
         from predicators.agent_sdk import bilevel_sketch
+        from predicators.run.recording import sanitize_state
         from predicators.settings import CFG
 
         # pylint: enable=import-outside-toplevel
@@ -1961,10 +1989,28 @@ class _ProbeCore(_RolloutCore):
                 parse_continuous_params=True,
                 strict=True)
 
+        seen = 1
+
+        def _observe() -> State:
+            nonlocal seen
+            if observer is None:
+                return sanitize_state(collector.states[-1])
+            for state, action in zip(collector.states[seen:],
+                                     collector.actions[seen - 1:]):
+                observer.step(state, action)
+            seen = len(collector.states)
+            return observer.frame()
+
+        scope: Callable[[], ContextManager[None]] = contextlib.nullcontext
+        if observer is not None:
+            scope = observer.scope
         return PlanRun(function,
-                       _parse, lambda step: _grounded_steps([step])[0],
+                       _parse,
+                       lambda step: _grounded_steps([step])[0],
                        set(predicates),
-                       int(CFG.continual_plan_function_max_lines))
+                       int(CFG.continual_plan_function_max_lines),
+                       observe=_observe,
+                       scope=scope)
 
     def _plan_function_lines(self, function: Callable[[PlanView], Any],
                              seed: Optional[int]) -> List[str]:

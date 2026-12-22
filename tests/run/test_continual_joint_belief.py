@@ -98,6 +98,74 @@ def test_joint_draws_carry_each_draws_memory(tmp_path, monkeypatch):
         ContinualRun(env, approach, Controller()).run()
 
 
+def test_a_branch_reads_what_the_agent_would_observe(tmp_path, monkeypatch):
+    """A plan function decides on the frame the agent would have: the same
+    noise, belief and memory as a real step gives, never the draw's own state,
+    and the episode itself stays as it was."""
+    monkeypatch.setattr(observation_noise, "POSITION_FEATURES",
+                        frozenset({"pose"}))
+    _config(tmp_path,
+            "oracle",
+            continual_obs_noise_position=.01,
+            continual_belief_frame=True,
+            belief_joint_draws=3,
+            num_test_tasks=1)
+    env, approach = _make("oracle")
+    _install(monkeypatch, approach, {"rate": 0.5})
+
+    def poses(state):
+        return np.array([
+            state.get(obj, "pose") for obj in sorted(state)
+            if "pose" in obj.type.feature_names
+        ])
+
+    class Controller:
+        """Step a branch's view beside the real episode."""
+
+        def play_level(self, session):
+            """One real step, then two steps of a draw."""
+            action = Action(np.zeros(env.action_space.shape, dtype=np.float32))
+            session.step(action)
+            before = session._run.belief().frame
+            # The last draw's own rate is 1.0; the agent has 0.5.
+            theta, start = session.joint_draws(3)[2]
+            assert theta["rate"] == 1.0 and start.latent["charge"] == 1.0
+            view = session.branch_observer(start, True, 2)
+            assert np.array_equal(poses(view.frame()), poses(before))
+            assert view.frame().latent["charge"] == 0.5
+            # The draw goes on, by bodies that all move by 0.1.
+            moved = start.copy()
+            for obj in moved:
+                if "pose" in obj.type.feature_names:
+                    moved.set(obj, "pose", moved.get(obj, "pose") + 0.1)
+            moved.latent = {"charge": 2.0}
+            twin = session.branch_observer(start, True, 2)
+            other = session.branch_observer(start, True, 1)
+            for observer in (view, twin, other):
+                for _ in range(2):
+                    observer.step(moved, action)
+            seen = view.frame()
+            # Two more steps at the agent's rate, not the draw's memory.
+            assert seen.latent["charge"] == 1.5
+            gap = np.abs(poses(seen) - poses(moved))
+            assert np.all(gap > 0) and np.all(gap < 0.1)
+            assert np.array_equal(poses(seen), poses(twin.frame()))
+            assert not np.array_equal(poses(seen), poses(other.frame()))
+            # The episode did not notice.
+            after = session._run.belief().frame
+            assert np.array_equal(poses(after), poses(before))
+            assert after.latent["charge"] == 0.5
+            # From another state the first frame is a view of that state.
+            fresh = session.branch_observer(moved, False, 0)
+            gap = np.abs(poses(fresh.frame()) - poses(moved))
+            assert np.all(gap > 0) and np.all(gap < 0.05)
+            assert fresh.frame().latent["charge"] == 2.0
+            raise _Preempted()
+
+    with pytest.raises(_Preempted):
+        ContinualRun(env, approach, Controller()).run()
+
+
 def test_joint_draws_without_a_belief_use_the_deployed_point(
         tmp_path, monkeypatch):
     """An approach without a parameter belief gets state draws at its deployed

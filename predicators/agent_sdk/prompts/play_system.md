@@ -331,14 +331,17 @@ print(sim.reset(current=True).run(plan))
 ```
 
 Each `yield` gives plan lines in the usual grammar, with their conditions.
-After a `yield`, `s` shows the state those lines left: `s.holds("Atom(obj:type), NOT Other(obj:type)")` reads predicates of `./predicates.py`.
+After a `yield`, `s` shows what you would observe there, with the noise of the observations and your belief over them, not the draw's own state: `s.holds("Atom(obj:type), NOT Other(obj:type)")` reads predicates of `./predicates.py`.
 Choose between lines with predicates; `s.value("ball:ball", "x")` reads one feature when a skill's parameter must be computed from it.
+A choice may depend only on `s`: a function that reads the simulator, a random number or another draw is refused.
 The rehearsal runs the function once on each draw, so each draw takes its own path, and the report lists the paths and how many draws won on each.
 P-hat counts the draws that win on their own path.
 
 A real request stays plan text, and you make the choices yourself.
 The rehearsal covers a request of the lines that all draws share, the lines before the first choice.
-Request those lines, read the observation, then rehearse again from there and request what comes next.
+You may send only that first part of a plan, look at what it did, and replan: request those lines, read the observation, then rehearse again from there and request what comes next.
+If the right ending depends on what you see, rehearse the endings as branches of one function.
+A skill that fails ends its draw, so a branch cannot answer a failed skill.
 Yield at most __LINES__ lines in one rollout, and bound each loop.
 
 <!-- section: training_ready_gate -->

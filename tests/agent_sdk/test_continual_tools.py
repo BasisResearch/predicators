@@ -2139,6 +2139,12 @@ def test_strict_conditions_gate_a_motion_request(tmp_path: Any) -> None:
         assert "draw 3 (mass=3); draw 4 (mass=4)" in out
         out = asked(request, {}, wins=8)
         assert "8 go on to win the rehearsed plan, fewer than 75%" in out
+        # Only with plan functions on does it name branches.
+        assert "plan function" not in out
+        utils.update_config({"continual_plan_function": True})
+        out = asked(request, {}, wins=8)
+        assert "rehearse a plan function that takes each ending" in out
+        utils.update_config({"continual_plan_function": False})
         out = asked(request, {}, wins=15, lost=15)
         assert "would not show the failure" in out
         assert "draw 16 (mass=16)" in out

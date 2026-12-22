@@ -2055,6 +2055,10 @@ class AgentSimLearningApproach(AgentBaseApproach):
             **params
         })
 
+    def rule_parameter_values(self) -> Dict[str, float]:
+        """The fitted values (see the base class)."""
+        return dict(self._fitted_params)
+
     # ── Partial-observability (latent) support ───────────────────
     # Reached only when the loaded rules use the recurrent 5-arg
     # signature (``has_latent_rules``). Legacy 3-arg simulators never

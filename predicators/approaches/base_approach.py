@@ -100,6 +100,11 @@ class BaseApproach(abc.ABC):
         del params
         return contextlib.nullcontext()
 
+    def rule_parameter_values(self) -> Dict[str, float]:
+        """The values that learned predicates and rules read outside any
+        ``joint_draw_scope``."""
+        return {}
+
     def holds_won_training_levels(self) -> bool:
         """Whether a training level this approach has won stays open until one
         whole plan wins in rehearsal
