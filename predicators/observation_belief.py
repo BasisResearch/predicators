@@ -485,12 +485,18 @@ def with_motion(belief: BeliefFrame, frames: Sequence[State],
     sliding), and :func:`belief_draw` draws around it. Every other body
     stays at rest, including one that bobs or has just stopped, whose
     velocity at the frame no line through its readings gives.
+    So does the body in the hand: it moves only with the hand, which a
+    skill leaves at rest, so the line through its readings is the
+    motion of the skill before.
     """
     if not frames or seconds_per_step <= 0.0 or not isinstance(
             getattr(belief.frame, "simulator_state", None), dict):
         return belief
     velocities: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
+    held = utils.held_object(belief.frame)
     for obj in belief.frame:
+        if obj == held:
+            continue
         keys = [(obj.name, f) for f in _POSITION]
         if not all(k in belief.sigmas for k in keys):
             continue

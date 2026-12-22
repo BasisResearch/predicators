@@ -330,6 +330,34 @@ def _ball_frames(xs, engine=True):
     return frames
 
 
+def test_a_held_body_gets_no_velocity_and_a_free_one_keeps_its_own():
+    """A body in the hand moves with the hand, and a skill leaves the hand at
+    rest, so its readings from before the stop give it no speed.
+
+    A free body that moves beside it still gets one.
+    """
+    kind = Type("part", ["x", "y", "z", "is_held"])
+    carried, free = Object("carried", kind), Object("free", kind)
+    noise = ObservationNoise(position=0.01, orientation=0.0)
+
+    def seen(held: float):
+        frames = [
+            PyBulletState(
+                {
+                    body: np.array([0.3 + 0.02 * k, 1.5, 0.6, flag])
+                    for body, flag in ((carried, held), (free, 0.0))
+                },
+                simulator_state={"joint_positions": [0.0]}) for k in range(8)
+        ]
+        belief = change_point_belief(frames, noise, window=8, hazard=0.02)
+        return with_motion(belief, frames, 1.0 / 12.0)
+
+    assert set(seen(0.0).velocities) == {"carried", "free"}
+    moved = seen(1.0)
+    assert set(moved.velocities) == {"free"}
+    assert set(moved.frame.simulator_state["body_velocities"]) == {"free"}
+
+
 def test_motion_gets_the_slope_of_its_readings_and_rest_stays_still():
     """A body rolling through the window gets the slope of the line through its
     readings as its velocity: the frame carries it and draws scatter around it
