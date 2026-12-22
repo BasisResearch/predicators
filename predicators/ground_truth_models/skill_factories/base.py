@@ -239,6 +239,9 @@ _BIRRT_FINGER_KEY = "birrt_finger_{}"  # stores finger_status str
 _BIRRT_HOLD_KEY = "birrt_hold_{}"  # consecutive re-commands of a waypoint
 _BIRRT_LAST_CMD_KEY = "birrt_last_cmd_{}"  # index of the waypoint last sent
 _BIRRT_SETTLED_KEY = "birrt_settled_{}"  # replay tail done settling
+# Between the planner seeds of one path's extra attempts: far more than the
+# offsets that repeat rollouts add to CFG.seed (decorrelated_rollout_seed).
+_PLAN_SEED_STRIDE = 100_003
 _BIRRT_TAIL_REPLANS_KEY = "birrt_tail_replans_{}"  # replans for a moved target
 _FINGER_TARGET_KEY = "finger_target_{}"  # anchored CHANGE_FINGERS target
 
@@ -1916,6 +1919,7 @@ class PhaseSkill:
         def _plan(
             candidates: List[JointPositions],
             direct: Optional[bool] = None,
+            seed_offset: int = 0,
         ) -> Optional[Sequence[JointPositions]]:
             direct_diagnostics.clear()
             if direct is None:
@@ -1925,7 +1929,7 @@ class PhaseSkill:
                 initial_positions=pb_state.joint_positions,
                 target_positions=candidates[0],
                 collision_bodies=collision_bodies,
-                seed=CFG.seed,
+                seed=CFG.seed + seed_offset,
                 physics_client_id=sim._physics_client_id,  # pylint: disable=protected-access
                 held_object=held_object,
                 base_link_to_held_obj=base_link_to_held_obj,
@@ -1948,7 +1952,7 @@ class PhaseSkill:
                 # impossible from this arm branch. A checked free-space
                 # route is legitimate before contact, but never substitute
                 # an unchecked IK stroke for it.
-                traj = _plan(candidates, direct=False)
+                traj = _plan(candidates, direct=False, seed_offset=seed_offset)
                 if traj is not None:
                     self._last_plan_used_detour = True
                     direct_diagnostics.clear()
@@ -2028,6 +2032,21 @@ class PhaseSkill:
                             "arm configurations that reach this pose is "
                             "collision-free, so the pose itself sits in "
                             "clutter (no path or arm branch can fix it)")
+
+        if traj is None and not expect_contact and not diagnostics and \
+                not direct_diagnostics:
+            # Nothing blocks the start or the goal: the planner's random
+            # samples ran out before they joined the two. Other samples can
+            # still find a path. A model's rollout and the real skill both
+            # plan here, so a rehearsal retries as the real run does.
+            for attempt in range(1, CFG.skill_motion_plan_extra_seeds + 1):
+                traj = _plan(goal_candidates,
+                             seed_offset=attempt * _PLAN_SEED_STRIDE)
+                if traj is not None:
+                    logging.info(
+                        "[%s/%s] motion planning found a path with extra "
+                        "seed %d.", self._name, phase_name, attempt)
+                    break
 
         if traj is None and not expect_contact:
             # A direct path's own refusal reason (where along the line,

@@ -748,6 +748,11 @@ class GlobalSettings:
     # each robot's built-in default (Panda: 0.03). Lower it to clamp a thin
     # object the default gap is wider than (e.g. the real 0.029 m domino).
     pybullet_closed_fingers = None
+    # How many more planner seeds a skill tries when motion planning finds no
+    # path though neither the start nor the goal is in contact. In a model
+    # and in the real run alike; a request that failed on its path would
+    # otherwise need a new rehearsal before it could try again.
+    skill_motion_plan_extra_seeds = 0
     pybullet_birrt_num_attempts = 10
     pybullet_birrt_num_iters = 100
     pybullet_birrt_smooth_amt = 50
