@@ -1162,17 +1162,24 @@ def test_a_hold_ends_after_its_share_of_the_steps(tmp_path: Any) -> None:
         out = run.win()
         assert "no more real steps are possible here" in out
         assert "won in 13 of 16 draws and lost 0" in out
-        for name, args in (("env_reset", {
+        refused: Dict[str, Dict[str, Any]] = {
+            "env_reset": {
                 "note": "more"
-        }), ("env_step", {
+            },
+            "env_step": {
                 "action": [0.0]
-        }), ("skills_invoke", {
+            },
+            "skills_invoke": {
                 "skill": "x"
-        }), ("skills_execute_plan", {
+            },
+            "skills_execute_plan": {
                 "plan": "x"
-        }), ("give_up", {
+            },
+            "give_up": {
                 "note": "x"
-        })):
+            },
+        }
+        for name, args in refused.items():
             out = run.call(name, **args)
             assert out.startswith("ERROR: Refused: [check]"), (name, out)
             assert "Nothing was charged" in out
