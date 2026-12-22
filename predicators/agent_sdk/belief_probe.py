@@ -1864,11 +1864,18 @@ class _ProbeCore(_RolloutCore):
         ctx.start_rehearsals.append(done)
         passed = training_check.passes(done)
         if ctx.level_held is not None and ctx.level_held():
-            result.notes.append(
-                "This whole plan passes the check of the level you have won: "
-                "stop, and the next level opens." if passed else
-                "This whole plan does not pass the check of the level you "
-                "have won, so the level stays open.")
+            # A plan that passes on a model that may not act opens nothing.
+            wait = training_check.missing(ctx) if passed else None
+            if not passed:
+                text = ("This whole plan does not pass the check of the level "
+                        "you have won, so the level stays open.")
+            elif wait is None:
+                text = ("This whole plan passes the check of the level you "
+                        "have won: stop, and the next level opens.")
+            else:
+                text = ("This whole plan wins in enough draws, but the level "
+                        f"you have won stays open: {wait}")
+            result.notes.append(text)
         note = training_check.experiment_note(
             training_check.untested_effects(
                 ctx, self, plan_text, [d.get("params") for d in result.draws]),

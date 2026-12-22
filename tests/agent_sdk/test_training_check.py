@@ -68,6 +68,11 @@ def test_a_staged_rehearsal_from_the_start_is_what_the_check_reads() -> None:
     # The mean rollout moved the probe on.
     probe.run(_PLAN, render=False)
     assert len(ctx.start_rehearsals) == 1
+    # The same plan opens nothing while the model itself may not act.
+    ctx.model_problem_provider = lambda: "declare RESIDUAL_FEATURES"
+    text = probe.reset().run(_PLAN, render=False).text
+    assert "stays open: declare RESIDUAL_FEATURES" in text
+    assert "the next level opens" not in text
     # Half of these draws fall in the model's friction hole.
     ctx, probe = _held_probe((0.3, 0.5, 0.6, 0.495), [0.1])
     result = probe.reset().run(_PLAN, render=False)
