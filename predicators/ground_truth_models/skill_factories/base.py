@@ -1074,10 +1074,13 @@ class PhaseSkill:
     # Random in-limit IK restarts for the BiRRT goal solve, tried after
     # the current-joints and home seeds (see _solve_goal_ik_candidates).
     _goal_ik_num_restarts: ClassVar[int] = 8
-    # Escalated restart count for the goal solve, used when every branch
-    # the normal solve found puts the goal configuration in collision
-    # (see _plan_with_simulator). A grasp pose in clutter can need an
-    # arm branch that eight restarts never sample.
+    # Escalated restart count for the goal solve, used when the normal
+    # solve found no branch, or only branches that put the goal
+    # configuration in collision (see _plan_with_simulator). PyBullet's IK
+    # ignores the joint limits: at a pose close to the robot three starts
+    # in four end past the elbow's limit, so eight restarts can all miss.
+    # A grasp pose in clutter can need an arm branch that eight restarts
+    # never sample.
     _goal_ik_escalated_num_restarts: ClassVar[int] = 32
     _ik_stall_min_progress: ClassVar[float] = 2e-3  # meters
 
@@ -1251,7 +1254,10 @@ class PhaseSkill:
                     memory[traj_key] = None
                 else:
                     detail = ""
-                    if self._last_plan_diagnostics:
+                    no_ik = any(
+                        d.startswith("IK")
+                        for d in self._last_plan_diagnostics)
+                    if self._last_plan_diagnostics and not no_ik:
                         clearance = max(CFG.pybullet_birrt_contact_margin,
                                         CFG.pybullet_birrt_bystander_clearance)
                         detail = (
@@ -1262,6 +1268,13 @@ class PhaseSkill:
                             f"planner asks for {clearance:.4f} m, so the "
                             "pose must move away from each named body by "
                             "that much less its distance.")
+                    if no_ik:
+                        raise utils.OptionExecutionFailure(
+                            f"[{self._name}/{phase.name}] IK failed: the arm "
+                            "cannot reach the pose commanded by this option's "
+                            f"parameters {_fmt_option_params(params)} "
+                            f"({'; '.join(self._last_plan_diagnostics)}). "
+                            "Nothing blocks the way - adjust the parameters.")
                     # A GOAL-config contact means the pose commanded by the
                     # option's parameters is itself infeasible - no path
                     # could ever reach it, so say that instead of blaming
@@ -1889,16 +1902,36 @@ class PhaseSkill:
         # clips the target object and BiRRT then rejects a reachable grasp).
         validate_goal_ik = self._config.ik_validate or (phase is not None
                                                         and phase.validate_ik)
-        try:
-            goal_candidates = self._solve_goal_ik_candidates(
-                planning_robot, target_pose, pb_state.joint_positions,
-                validate_goal_ik)
-        except InverseKinematicsError:
-            pos = target_pose.position
-            logging.warning(
-                "[%s/%s] IK failed for BiRRT target "
-                "(%.3f, %.3f, %.3f); falling back to incremental IK.",
-                self._name, phase_name, pos[0], pos[1], pos[2])
+        goal_candidates: List[JointPositions] = []
+        # A contact phase has incremental IK to fall back on. Any other
+        # phase fails without a goal, so it starts from more places first.
+        for validate, num_restarts in ((validate_goal_ik, None),
+                                       (True,
+                                        self._goal_ik_escalated_num_restarts)):
+            try:
+                goal_candidates = self._solve_goal_ik_candidates(
+                    planning_robot,
+                    target_pose,
+                    pb_state.joint_positions,
+                    validate,
+                    num_restarts=num_restarts)
+            except InverseKinematicsError as e:
+                pos = target_pose.position
+                logging.warning(
+                    "[%s/%s] IK failed for BiRRT target "
+                    "(%.3f, %.3f, %.3f): %s", self._name, phase_name, pos[0],
+                    pos[1], pos[2], e)
+                if expect_contact:
+                    return None
+            else:
+                break
+        if not goal_candidates:
+            self._last_plan_diagnostics = [
+                "IK: no arm configuration within the joint limits was found "
+                "at that pose, from "
+                f"{_NUM_PRIORITY_GOAL_IK_SEEDS} set and "
+                f"{self._goal_ik_escalated_num_restarts} random starts"
+            ]
             return None
         target_joints: JointPositions = goal_candidates[0]
         goal_finger_joint = None

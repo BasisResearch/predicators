@@ -9,6 +9,8 @@ from predicators import utils
 from predicators.envs import create_new_env
 from predicators.ground_truth_models import get_gt_options
 from predicators.ground_truth_models.skill_factories import base
+from predicators.pybullet_helpers.inverse_kinematics import \
+    InverseKinematicsError
 from predicators.settings import CFG
 
 # pylint: disable=protected-access
@@ -102,3 +104,94 @@ def test_a_pose_in_contact_is_not_planned_again(move: Any,
     with pytest.raises(utils.OptionExecutionFailure, match="in collision"):
         move()
     assert set(calls) == {CFG.seed}
+
+
+def test_a_goal_that_few_ik_starts_reach_is_solved_from_more(
+        move: Any, monkeypatch: Any) -> None:
+    """The arm's IK ignores the joint limits, so most of its random starts miss
+    a pose close to the robot.
+
+    When every start of the first solve misses, the skill starts from
+    more places before it fails: es1's Fan rehearsals lost draws to a
+    pose that other draws reached.
+    """
+    tried: List[Any] = []
+    real: Any = base.PhaseSkill._solve_goal_ik_candidates
+
+    def unlucky(*args: Any, num_restarts: Any = None, **kwargs: Any) -> Any:
+        """Misses from the usual number of starts."""
+        tried.append(num_restarts)
+        if num_restarts is None:
+            raise InverseKinematicsError("missed")
+        return real(*args, num_restarts=num_restarts, **kwargs)
+
+    monkeypatch.setattr(base.PhaseSkill, "_solve_goal_ik_candidates", unlucky)
+    assert move() is not None
+    assert tried == [None, base.PhaseSkill._goal_ik_escalated_num_restarts]
+
+
+def test_a_pose_out_of_reach_is_not_called_a_collision(
+        move: Any, monkeypatch: Any) -> None:
+    """With no arm configuration at the goal the planner does not run, and the
+    failure says that the arm cannot reach the pose, not that its way is
+    blocked."""
+
+    def missed(*args: Any, **kwargs: Any) -> Any:
+        raise InverseKinematicsError("missed")
+
+    monkeypatch.setattr(base.PhaseSkill, "_solve_goal_ik_candidates", missed)
+    monkeypatch.setattr(base, "run_motion_planning", missed)
+    with pytest.raises(utils.OptionExecutionFailure,
+                       match="cannot reach the pose") as failure:
+        move()
+    assert "collision" not in str(failure.value)
+
+
+def test_a_push_approach_is_reached_from_every_seed(monkeypatch: Any) -> None:
+    """The Fan switch of es1's seed 2 from an arm pose of a rehearsal draw that
+    failed: one planner seed in ten found no arm configuration above it."""
+    utils.reset_config({
+        "env": "pybullet_fan",
+        "num_train_tasks": 1,
+        "num_test_tasks": 1,
+        "skill_library": "general",
+        "skill_phase_use_motion_planning": True,
+    })
+    env: Any = create_new_env("pybullet_fan", do_cache=False)
+    skill = {o.name: o for o in get_gt_options(env.get_name())}["Push"]
+    start = env.get_test_tasks()[0].init.copy()
+    start.simulator_state["joint_positions"] = [
+        0.266, -1.161, -0.421, 2.141, 0.275, 0.641, -1.917, 0.004, 0.004
+    ]
+    missed: List[int] = []
+    planned: List[int] = []
+    solve = base.PhaseSkill._solve_goal_ik_candidates
+    plan = base.run_motion_planning
+
+    def solved(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return solve(*args, **kwargs)
+        except InverseKinematicsError:
+            missed.append(CFG.seed)
+            raise
+
+    def path(**kwargs: Any) -> Any:
+        planned.append(CFG.seed)
+        return plan(**kwargs)
+
+    monkeypatch.setattr(base.PhaseSkill, "_solve_goal_ik_candidates", solved)
+    monkeypatch.setattr(base, "run_motion_planning", path)
+    seeds = list(range(30))
+    for seed in seeds:
+        utils.update_config({"seed": seed})
+        option = skill.ground([env._robot],
+                              np.array([0.73, 1.02, 0.515, 0, 0.55, 0.1],
+                                       dtype=np.float32))
+        env._set_state(start)
+        state = env._get_state()
+        assert option.initiable(state)
+        # The fingers close, then the approach is planned.
+        while seed not in planned:
+            state = env._step_once(option.policy(state))
+    assert missed and len(set(missed)) < len(seeds) / 2
+    env.dispose()
