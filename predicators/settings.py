@@ -1402,7 +1402,7 @@ class GlobalSettings:
     # = planning sim uses domino_true_friction (no mismatch).
     domino_planning_friction: Optional[float] = None
     # Whether the real env's cascade verdict reads the engine's contacts:
-    # when, from the first push on, the only robot contact with a domino
+    # when, from the winning push on, the only robot contact with a domino
     # is a fingertip on the pushed green, the real cascade stands with no
     # counterfactual replay, since a replay has no arm contact to remove.
     # Any other contact leaves the verdict to the replay. A knife-edge
