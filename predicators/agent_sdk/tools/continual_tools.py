@@ -40,7 +40,7 @@ from predicators.run.conditions import DURING, END, START, Conditions, \
 from predicators.run.episode import EpisodeOver, EpisodeState
 from predicators.run.interaction import ExecutePlan, ExecuteSkill, \
     ExecutionObserver, ExecutionProgress, ExecutionRequest, GiveUp, \
-    PrimitiveAction, RequestReset, SkillExecution
+    PrimitiveAction, RequestReset, SkillExecution, raw_control_disallowed
 from predicators.run.recording import states_close
 from predicators.settings import CFG
 from predicators.structs import GroundAtom, Predicate, State, Task, _Option, \
@@ -70,11 +70,11 @@ RAW_CONTROL_TOOL_NAMES = ("env_step", )
 
 
 def play_tool_names(names: Sequence[str]) -> List[str]:
-    """A skill agent's tool list under ``CFG.continual_raw_control``: the given
-    names, minus the raw-control tools when the flag is off."""
-    if CFG.continual_raw_control:
-        return list(names)
-    return [n for n in names if n not in RAW_CONTROL_TOOL_NAMES]
+    """An agent's tool list: the given names, minus the raw-control tools where
+    ``continual_raw_control_disallowed`` rules them out on every level."""
+    if raw_control_disallowed():
+        return [n for n in names if n not in RAW_CONTROL_TOOL_NAMES]
+    return list(names)
 
 
 # How many draws a refusal names with their parameter values.
@@ -490,8 +490,9 @@ def build_continual_tools(
     from claude_agent_sdk import tool
 
     # pylint: enable=import-outside-toplevel
-    wanted = set(tool_names) if tool_names is not None else set(
-        CONTINUAL_TOOL_NAMES)
+    wanted = set(
+        play_tool_names(
+            CONTINUAL_TOOL_NAMES if tool_names is None else tool_names))
 
     def _ended() -> Optional[Dict[str, Any]]:
         if session.executor.busy:
@@ -1729,7 +1730,12 @@ def build_continual_tools(
         # Skill agents need current proprioception too, including before
         # the first action and after reset. Avoid repeating object data.
         full = primitive_observation(session)
-        control = {k: full[k] for k in ("joint_positions", "action_space")}
+        control = {"joint_positions": full["joint_positions"]}
+        if not raw_control_disallowed():
+            control["action_space"] = full["action_space"]
+        elif "joint_names" in full["action_space"]:
+            # What the positions are of; the rest describes raw actions.
+            control["joint_names"] = full["action_space"]["joint_names"]
         carried = getattr(obs.frame, "simulator_state", None)
         wrench = (carried.get("wrist_wrench")
                   if isinstance(carried, dict) else None)
@@ -1746,7 +1752,9 @@ def build_continual_tools(
     @tool("env_observe",
           "The current observation: episode state, level and goal, the "
           "environment's atoms, your predicates' atoms, every object's "
-          "features, current robot joint positions and action-space order, "
+          "features, current robot joint positions and " +
+          ("their names, "
+           if raw_control_disallowed() else "action-space order, ") +
           "a render of the scene, and the ledger. Free.", {
               "type": "object",
               "properties": {},
@@ -1770,19 +1778,21 @@ def build_continual_tools(
     @tool(
         "env_step",
         "Apply ONE primitive action: a low-level action vector of the "
-        "environment's action space. Counts one step." + speed_rule, {
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "array",
-                    "items": {
-                        "type": "number"
-                    },
-                    "description": "the action vector"
-                }
-            },
-            "required": ["action"],
-        })
+        "environment's action space. Counts one step." + speed_rule +
+        (" Refused on a test level, uncharged."
+         if raw_control_disallowed("test") else ""), {
+             "type": "object",
+             "properties": {
+                 "action": {
+                     "type": "array",
+                     "items": {
+                         "type": "number"
+                     },
+                     "description": "the action vector"
+                 }
+             },
+             "required": ["action"],
+         })
     async def env_step(args: Dict[str, Any]) -> Dict[str, Any]:
         ended = _ended()
         if ended is not None:

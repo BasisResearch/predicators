@@ -417,16 +417,14 @@ Observations also show the reading as `wrist_wrench` in the `[control]` JSON, an
 
 Your first attempt at a training level is free.
 After a reset of a level you have not won, `skills_invoke` and `skills_execute_plan` wait as on a test level: for a loaded, fitted `./simulator.py`, and for a rehearsal on the joint draws from the current observation of a plan that begins with the request.
-Raw control waits for the model too.
-No P-hat is required, so an experiment runs once you have rehearsed it.
+__RAW_CONTROL__No P-hat is required, so an experiment runs once you have rehearsed it.
 
 <!-- section: practise_after_reset_declared -->
 ### A reset training level asks for a rehearsal
 
 Your first attempt at a training level is free.
 After a reset of a level you have not won, `skills_invoke` and `skills_execute_plan` wait as on a test level: for a loaded `./simulator.py`, and for a rehearsal on the joint draws from the current observation of a plan that begins with the request.
-Raw control waits for the model too.
-No P-hat is required, so an experiment runs once you have rehearsed it.
+__RAW_CONTROL__No P-hat is required, so an experiment runs once you have rehearsed it.
 
 <!-- section: claim_check -->
 ### Claim checks
@@ -562,7 +560,7 @@ It does not gate the skill before execution; a mismatch is reported as a diverge
 The optional integer parameter is a step count, not seconds.
 A positive count stops at that count, an annotated subgoal, or the execution cap, whichever comes first.
 `Wait(robot:robot)[]` and `[0]` retain the default stopping behavior.
-Current `joint_positions` and their action-space order appear in the observation's `[control]` JSON, including before the first action and after a reset.
+Current `joint_positions` and their __JOINT_ORDER__ appear in the observation's `[control]` JSON, including before the first action and after a reset.
 
 <!-- section: sandbox -->
 ## Working files

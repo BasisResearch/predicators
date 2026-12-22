@@ -100,8 +100,6 @@ def test_agent_arm_starts_under_the_primitive_library(tmp_path: Any,
         0,
         "skill_library":
         "primitive",
-        "continual_raw_control":
-        False,
         "experiment_protocol":
         "continual",
         "continual_render":
@@ -135,5 +133,4 @@ def test_agent_arm_starts_under_the_primitive_library(tmp_path: Any,
     finally:
         utils.update_config({
             "skill_library": "composite",
-            "continual_raw_control": True
         })

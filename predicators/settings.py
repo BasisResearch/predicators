@@ -89,13 +89,16 @@ class GlobalSettings:
     # per-episode GAME_OVER (tests of that path, ablations); the phased
     # loop's `horizon` is not read here.
     continual_episode_horizon: Optional[int] = None
-    # Whether the continual agents also get raw joint control: the
-    # env_step tool (one action vector of the env's action space). True
-    # keeps that side door open; False makes the comparison skills
-    # against skills, so a broken or missing skill cannot be worked
-    # around by one arm driving the joints by hand (the Sept 16, 2026
-    # Boil pilots).
-    continual_raw_control = True
+    # Where the continual agents are NOT allowed raw joint control, the
+    # env_step tool (one action vector of the env's action space):
+    # "all" (every level; no arm has the tool or reads of it, so skills
+    # and Wait lines are the only ways to act), "test" (the tool is
+    # refused on a test level, charging nothing), or "off" (allowed
+    # everywhere). "all" since 2026-12-22: no rehearsal covers a raw
+    # action, and in round es1 an agent drove by hand the test-level push
+    # that the rehearsal gate had refused (Balloons seed 0). The run's
+    # scorecard records the value.
+    continual_raw_control_disallowed = "all"
     # Whether the model arm (agent_continual) must have a deployable
     # ./simulator.py before it may invoke a skill on a TEST level. On,
     # skills_invoke and skills_execute_plan refuse on a test level,
@@ -103,7 +106,7 @@ class GlobalSettings:
     # declares RESIDUAL_FEATURES (what the round's end needs to deploy
     # it; fitting stays the agent's call). Train levels stay free for
     # evidence collection, and env_step is not gated
-    # (continual_raw_control governs that). Off keeps modelling
+    # (continual_raw_control_disallowed governs that). Off keeps modelling
     # advisory. The model-free arm has no model and is never gated.
     continual_require_model_on_test = False
     # Whether a model arm's skill requests on a TEST level wait for a

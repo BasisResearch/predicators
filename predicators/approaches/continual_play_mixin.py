@@ -425,7 +425,7 @@ class ContinualPlayMixin:
             skills=(render_options_digest(
                 ctx.options, gt_options_ref_path=ctx.gt_options_ref_path)
                     if "skills_list" in self._continual_tool_names() else
-                    "(none; use low-level actions)"),
+                    "(none)"),
             predicates=self._render_predicates(),
             types=render_types_digest(ctx.types),
             model=self._model_status(session),

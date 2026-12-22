@@ -67,14 +67,15 @@ def _scripted_flags(cfg: SingleSeedRunConfig, tmp_path: Any) -> Dict[str, Any]:
     """The benchmark flags of ``cfg`` for a scripted session with local
     outputs.
 
-    The scripts step raw actions further than the robot moves in one
-    step and end with give_up on a training level, so the two shared
-    rules that refuse those are off here; they have their own tests.
+    The scripts take raw steps, some further than the robot moves in one
+    step, and end with give_up on a training level, so the shared rules
+    that refuse those are off here; they have their own tests.
     """
     flags = {k: v for k, v in cfg.flags.items() if k != "log"}
     flags.update(continual_render=False,
                  continual_make_video=False,
                  continual_runs_dir=str(tmp_path / "runs"),
+                 continual_raw_control_disallowed="off",
                  continual_raw_step_limit=False,
                  continual_refuse_training_give_up=False,
                  env=cfg.env,

@@ -34,6 +34,9 @@ from tests.code_sim_learning.test_subclass_model_state import _MemoryModel
 
 def _config(tmp_path: Any, **overrides: Any) -> None:
     utils.reset_config({
+        # The scripted agents act with cheap raw steps.
+        "continual_raw_control_disallowed":
+        "off",
         "env":
         "pybullet_boil",
         "approach":

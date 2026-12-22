@@ -39,7 +39,8 @@ from predicators.run import paths
 from predicators.run.conditions import DURING_PATIENCE, Conditions
 from predicators.run.episode import EpisodeOver, EpisodeRunner, EpisodeState, \
     InvocationOutcome, StepOutcome, public_skill_failure
-from predicators.run.interaction import InteractionExecutor
+from predicators.run.interaction import RAW_CONTROL_DISALLOWED, \
+    InteractionExecutor
 from predicators.run.recording import LevelRecording, restore_actions, \
     sanitize_state, states_close
 from predicators.run.scorecard import EpisodeRecord, LevelCard, RunCard, \
@@ -2226,6 +2227,13 @@ class ContinualRun:
                     "account %s to %s", card.claude_account or "(none)",
                     account or "(none)")
             card.use_claude_account(account)
+            if card.raw_control_disallowed:
+                # A run counts as free of raw control only when every one of
+                # its launches was.
+                card.raw_control_disallowed = min(
+                    card.raw_control_disallowed,
+                    CFG.continual_raw_control_disallowed,
+                    key=RAW_CONTROL_DISALLOWED.index)
             return card
         levels = [
             LevelCard(index=s.index,
@@ -2247,6 +2255,7 @@ class ContinualRun:
             obs_noise_orientation=float(CFG.continual_obs_noise_orientation),
             obs_noise_scalar=float(CFG.continual_obs_noise_scalar),
             obs_noise_declared=bool(CFG.continual_obs_noise_declared),
+            raw_control_disallowed=CFG.continual_raw_control_disallowed,
         )
 
 

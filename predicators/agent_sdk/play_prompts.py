@@ -14,6 +14,7 @@ from predicators.agent_sdk.prompt_templates import load_sections
 from predicators.agent_sdk.prompt_templates import render as _render_shared
 from predicators.code_sim_learning.scene_base import plausible_materials_text
 from predicators.observation_noise import ObservationNoise
+from predicators.run.interaction import raw_control_disallowed
 from predicators.settings import CFG
 
 # Tool descriptions shown in the system prompt, in this order. The
@@ -126,10 +127,29 @@ def render_tool_list(tool_names: Iterable[str],
             blurb = _RUN_PYTHON_BASE_SIMULATOR_BLURB
         elif name == "run_python" and not fit_available:
             blurb = _RUN_PYTHON_NO_FIT_BLURB
+        if name == "env_step" and raw_control_disallowed("test"):
+            blurb += " Refused on a test level, uncharged."
+        if name == "env_observe" and "env_step" not in names:
+            blurb = blurb.replace(" and their action-space order",
+                                  " and joint_names")
         if not advice and name in _TOOL_BLURB_ADVICE:
             blurb = _without(blurb, *_TOOL_BLURB_ADVICE[name])
         lines.append(f"- `{name}`: {blurb}")
     return "\n".join(lines)
+
+
+def joint_order(tool_names: Iterable[str]) -> str:
+    """What an observation's ``[control]`` says of its joints: the order of an
+    action's entries only where ``env_step`` takes one."""
+    return ("action-space order"
+            if "env_step" in tool_names else "names (`joint_names`)")
+
+
+def render_grammar(tool_names: Iterable[str]) -> str:
+    """The plan grammar, and what an observation's ``[control]`` holds."""
+    return render("play_system",
+                  "grammar",
+                  joint_order=joint_order(tool_names))
 
 
 def build_play_system_prompt(
@@ -389,9 +409,11 @@ def build_play_system_prompt(
             sections.append(render("play_system", "wrist_wrench"))
         if CFG.continual_practise_after_reset and joint:
             sections.append(
-                render(
-                    "play_system", "practise_after_reset_declared"
-                    if declared_text else "practise_after_reset"))
+                render("play_system",
+                       "practise_after_reset_declared"
+                       if declared_text else "practise_after_reset",
+                       raw_control=("Raw control waits for the model too.\n"
+                                    if "env_step" in names else "")))
         if CFG.continual_claim_check:
             sections.append(
                 render("play_system",
@@ -443,7 +465,7 @@ def build_play_system_prompt(
                                           fit_available=fit_available,
                                           base_simulator=base_simulator,
                                           advice=model)),
-        render("play_system", "grammar"),
+        render_grammar(names),
         render("play_system",
                "sandbox",
                model_files=render("play_system", files)),

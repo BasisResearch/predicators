@@ -11,7 +11,8 @@ import pytest
 
 from predicators import utils
 from predicators.agent_sdk.sandbox_setup import trajectories_path
-from predicators.agent_sdk.tools.continual_tools import CONTINUAL_TOOL_NAMES
+from predicators.agent_sdk.tools.continual_tools import CONTINUAL_TOOL_NAMES, \
+    play_tool_names
 from predicators.approaches import BaseApproach, create_approach
 from predicators.approaches.agent_continual_approach import \
     AgentContinualApproach, AgentContinualDirectApproach
@@ -29,6 +30,9 @@ MODEL_FREE_TOOLS = [n for n in CONTINUAL_TOOL_NAMES if n != "learn_run"]
 
 def _config(tmp_path: Any, **overrides: Any) -> None:
     utils.reset_config({
+        # The scripted agents act with cheap raw steps.
+        "continual_raw_control_disallowed":
+        "off",
         "env":
         "pybullet_boil",
         "approach":
@@ -355,7 +359,7 @@ def test_both_arms_start_with_no_predicates(tmp_path: Any) -> None:
     assert isinstance(learner, AgentContinualApproach)
     assert learner._get_all_predicates() == set()  # pylint: disable=protected-access
     names = learner._get_solve_tool_names()  # pylint: disable=protected-access
-    assert names == ["run_python"] + list(CONTINUAL_TOOL_NAMES)
+    assert names == ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES)
     prompt = learner._get_agent_system_prompt()  # pylint: disable=protected-access
     assert "only supplied environment predicates in your vocabulary" in prompt
     assert "## Model workbench" in prompt and "`sim`" in prompt
@@ -380,7 +384,9 @@ def test_play_round_under_the_primitive_library(tmp_path: Any,
     Sept 16, 2026 pilots crashed there), the library is the five primitives,
     env_step is absent, and a primitive skill runs."""
     # pylint: disable=protected-access
-    _config(tmp_path, skill_library="primitive", continual_raw_control=False)
+    _config(tmp_path,
+            skill_library="primitive",
+            continual_raw_control_disallowed="all")
     try:
         env, approach = _make_approach(name)
         outputs: List[str] = []
@@ -406,5 +412,5 @@ def test_play_round_under_the_primitive_library(tmp_path: Any,
     finally:
         utils.update_config({
             "skill_library": "composite",
-            "continual_raw_control": True
+            "continual_raw_control_disallowed": "all"
         })

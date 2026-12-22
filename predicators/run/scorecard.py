@@ -162,6 +162,11 @@ class RunCard:
     # The scalar-reading class, in the readings' own units.
     obs_noise_scalar: float = 0.0
     obs_noise_declared: bool = True
+    # Where the run's agent was not allowed raw joint control
+    # (CFG.continual_raw_control_disallowed: "all", "test" or "off"), the
+    # least strict value of its launches; empty on a card written before the
+    # value was recorded.
+    raw_control_disallowed: str = ""
     schema: int = SCHEMA_VERSION
     started_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)

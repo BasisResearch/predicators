@@ -161,6 +161,7 @@ def _arm_flags(settings_of: str = "pybullet_boil") -> Dict[str, Any]:
     flags.update(FROM_ASSETS_FLAGS,
                  approach="agent_continual_from_assets",
                  env="pybullet_boil",
+                 continual_raw_control_disallowed="off",
                  continual_render=False,
                  continual_make_video=False)
     return flags

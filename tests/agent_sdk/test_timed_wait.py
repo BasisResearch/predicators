@@ -25,6 +25,7 @@ def test_wait_lengths_and_current_joints(tmp_path: Any, arm: str) -> None:
     utils.reset_config({
         "env": "pybullet_boil",
         "approach": arm,
+        "continual_raw_control_disallowed": "off",
         "seed": 0,
         "num_train_tasks": 1,
         "num_test_tasks": 1,

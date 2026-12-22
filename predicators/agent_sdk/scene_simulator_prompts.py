@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Mapping, Sequence, Tuple
 
-from predicators.agent_sdk.play_prompts import TOOL_BLURBS
+from predicators.agent_sdk.play_prompts import TOOL_BLURBS, joint_order
 from predicators.agent_sdk.prompt_templates import render
 from predicators.agent_sdk.sandbox_prompts import build_claude_md
 from predicators.observation_noise import ObservationNoise
@@ -173,7 +173,7 @@ def build_scene_simulator_system_prompt(
         sections.append(render(_ARM, "predictive_check"))
     sections += [
         _shared("tools", tool_list=_tool_list(tool_names)),
-        _shared("grammar"),
+        _shared("grammar", joint_order=joint_order(tool_names)),
         _shared("sandbox", model_files=render(_ARM, "files")),
         _shared("journal_model_free"),
         _shared("context"),

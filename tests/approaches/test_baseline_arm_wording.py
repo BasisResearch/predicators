@@ -472,10 +472,7 @@ def _agent_texts(arm: str, env_name: str, tmp_path: Any,
         tools = create_mcp_tools(ctx, tool_names=names)
         assert sorted(t.name for t in tools) == sorted(names)
         texts["tools"] = _tool_text(tools)
-        results.append(
-            _call(approach,
-                  "env_step",
-                  action=[0.0] * env.action_space.shape[0]))
+        assert "env_step" not in names
         results.append(_call(approach, "env_observe"))
         results.append(_call(approach, "skills_list"))
         if "evaluate_trajectory" in names:

@@ -85,8 +85,7 @@ On a test level, and on a training level after its first reset, a motion request
 
 - Each motion line of the request carries a `during {...}` condition.
 - The last motion line of the request carries an expected outcome `-> {...}`.
-- Each condition of the request holds in at least 90% of all draws; a draw that did not reach the line counts as a failure, and so does a condition that the rehearsed plan does not carry.
-- Of the draws that reach the expected outcome, at least 75% go on to win the rehearsed plan, so rehearse the request followed by the rest of your plan up to the goal.
+- Each condition of the request holds in at least 90% of all draws; a draw that did not reach the line counts as a failure, and so does a condition that the rehearsed plan does not carry. - Of the draws that reach the expected outcome, at least 75% go on to win the rehearsed plan, so rehearse the request followed by the rest of your plan up to the goal.
 - When a draw fails during the request (a GAME_OVER, a failed skill, or a missed goal when the request ends the plan), at least one such draw breaks a condition of the request.
 - When no draw fails during the request, the expected outcome does not hold already before the request runs.
 
@@ -124,7 +123,7 @@ Each state carries the reading of a force and torque sensor at the hand: `state.
 
 ### A reset training level asks for a rehearsal
 
-Your first attempt at a training level is free. After a reset of a level you have not won, `skills_invoke` and `skills_execute_plan` wait as on a test level: for a loaded `./simulator.py`, and for a rehearsal on the joint draws from the current observation of a plan that begins with the request. Raw control waits for the model too. No P-hat is required, so an experiment runs once you have rehearsed it.
+Your first attempt at a training level is free. After a reset of a level you have not won, `skills_invoke` and `skills_execute_plan` wait as on a test level: for a loaded `./simulator.py`, and for a rehearsal on the joint draws from the current observation of a plan that begins with the request. No P-hat is required, so an experiment runs once you have rehearsed it.
 
 ### Claim checks
 
@@ -154,8 +153,7 @@ Record candidate comparisons, rejected hypotheses and unresolved uncertainty in 
 ## Tools
 
 - `run_python`: code in the sandbox with the `sim` probe over your model files (`sim.residuals`, `sim.run`, `sim.refine`, ...). Free.
-- `env_observe`: the current observation: episode state, goal, environment atoms, your predicates, object features, current joint_positions and their action-space order, a render, the ledger. Free.
-- `env_step`: one primitive action (a low-level action vector). One step.
+- `env_observe`: the current observation: episode state, goal, environment atoms, your predicates, object features, current joint_positions and joint_names, a render, the ledger. Free.
 - `env_reset`: restart the current level from its initial state. One step and one reset, and a last resort. The only valid action after GAME_OVER on a level with resets.
 - `give_up`: give up: end the run for this environment and forfeit every remaining level (takes effect when you stop). A last resort.
 - `skills_list`: the skill library: signatures, parameter meanings and ranges. Free.
@@ -170,7 +168,7 @@ Skill(obj1:type1, obj2:type2)[p1, p2] -> {Atom(obj:type), NOT Other(obj:type)}
 
 Use typed object references and exact continuous parameters; write `[]` for a skill with no parameters. A plan has one skill per line. `skills_list` gives signatures, parameter meanings, and ranges. The optional expectation lists atoms that should be true or false afterward. It does not gate the skill before execution; a mismatch is reported as a divergence and normally stops the remaining plan.
 
-`Wait(robot:robot)[1]` advances one environment step while holding the arm. The optional integer parameter is a step count, not seconds. A positive count stops at that count, an annotated subgoal, or the execution cap, whichever comes first. `Wait(robot:robot)[]` and `[0]` retain the default stopping behavior. Current `joint_positions` and their action-space order appear in the observation's `[control]` JSON, including before the first action and after a reset.
+`Wait(robot:robot)[1]` advances one environment step while holding the arm. The optional integer parameter is a step count, not seconds. A positive count stops at that count, an annotated subgoal, or the execution cap, whichever comes first. `Wait(robot:robot)[]` and `[0]` retain the default stopping behavior. Current `joint_positions` and their names (`joint_names`) appear in the observation's `[control]` JSON, including before the first action and after a reset.
 
 ## Working files
 

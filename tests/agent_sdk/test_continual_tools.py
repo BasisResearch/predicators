@@ -33,6 +33,8 @@ from predicators.ground_truth_models import get_gt_options
 from predicators.run.continual import ContinualRun, InvocationResult, \
     ProtocolSession, RunEnded, StepRefused
 from predicators.run.episode import EpisodeState
+from predicators.run.interaction import ExecutionProgress, PrimitiveAction
+from predicators.run.scorecard import RunCard
 from predicators.settings import CFG
 from predicators.structs import Action, GroundAtom, ParameterizedOption, \
     State, _Option
@@ -53,6 +55,9 @@ class _Driver:
 
 def _setup(tmp_path: Any, **overrides: Any) -> Any:
     utils.reset_config({
+        # The tests of the step accounting act with raw steps.
+        "continual_raw_control_disallowed":
+        "off",
         "env":
         "cover",
         "approach":
@@ -756,16 +761,19 @@ def test_belief_lines_in_the_frame(tmp_path: Any, monkeypatch: Any) -> None:
 
 
 def test_play_tool_names_drop_raw_control_when_disabled() -> None:
-    """With continual_raw_control off, skill agents lose env_step; on (the
-    default) the list is unchanged."""
-    utils.reset_config({"continual_raw_control": True})
-    assert play_tool_names(CONTINUAL_TOOL_NAMES) == CONTINUAL_TOOL_NAMES
-    utils.reset_config({"continual_raw_control": False})
+    """No agent has env_step unless continual_raw_control_disallowed says so:
+    with "test" and "off" the list is unchanged."""
+    for where in ("off", "test"):
+        utils.reset_config({"continual_raw_control_disallowed": where})
+        assert play_tool_names(CONTINUAL_TOOL_NAMES) == CONTINUAL_TOOL_NAMES
+    utils.reset_config({"continual_raw_control_disallowed": "never"})
+    with pytest.raises(ValueError, match="one of"):
+        play_tool_names(CONTINUAL_TOOL_NAMES)
+    utils.reset_config()
     names = play_tool_names(CONTINUAL_TOOL_NAMES)
     assert "env_step" not in names
     assert names == [n for n in CONTINUAL_TOOL_NAMES if n != "env_step"]
     assert "skills_invoke" in names and "env_observe" in names
-    utils.reset_config({"continual_raw_control": True})
 
 
 def test_skill_gate_refuses_without_charging(tmp_path: Any) -> None:
@@ -1921,6 +1929,8 @@ def test_a_raw_jump_past_the_robots_speed_is_refused_uncharged(
         "fan_test_num_walls_per_task": [0],
         "continual_raw_step_limit":
         True,
+        "continual_raw_control_disallowed":
+        "off",
     })
     env = PyBulletFanEnv(use_gui=False)
     options = get_gt_options(env.get_name())
@@ -2340,3 +2350,67 @@ def test_any_win_is_for_a_real_part_of_a_plan(tmp_path: Any) -> None:
         utils.reset_config()
         env.dispose()
     assert seen["ok"]
+
+
+@pytest.mark.parametrize("where", ["off", "test", "all"])
+def test_raw_control_is_refused_where_it_is_disallowed(tmp_path: Any,
+                                                       where: str) -> None:
+    """Under continual_raw_control_disallowed "all" no agent has env_step, even
+    where a caller names it, and an observation shows no action space; under
+    "test" a test level refuses it, charging nothing and naming the route.
+
+    The executor refuses a raw action too, so the missing tool is not
+    the only barrier. Skills run everywhere, and the scorecard records
+    the setting.
+    """
+    env, approach, ctx = _setup(tmp_path,
+                                continual_raw_control_disallowed=where)
+    ctx.options = set(ctx.options) | {_wait_option()}
+    plan = _oracle_plan_text(approach, env.get_train_tasks()[0].task)
+    driver = _Driver()
+    splits = []
+
+    def body(session: ProtocolSession) -> None:
+        split = session.observe().level.split
+        splits.append(split)
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None,
+                                      tool_names=CONTINUAL_TOOL_NAMES)
+        allowed = where == "off" or (where == "test" and split == "train")
+        assert ("env_step" in [t.name for t in tools]) == (where != "all")
+        seen = _call(tools, "env_observe")
+        assert ("action_space" in seen) == (where != "all")
+        assert "joint_positions" in seen
+        steps = session.level_card().steps
+        if where != "all":
+            out = _call(tools, "env_step", action=[0.5])
+            assert ("step applied" in out) == allowed
+            if not allowed:
+                assert "skills_invoke" in out and "Wait" in out
+                assert "Nothing was charged" in out
+        if not allowed:
+            progress = ExecutionProgress()
+            with pytest.raises(StepRefused, match="not allowed"):
+                asyncio.run(
+                    session.executor.execute(
+                        PrimitiveAction(Action(np.zeros(1, dtype=np.float32))),
+                        progress))
+            assert progress.attempts == 0
+            assert session.level_card().steps == steps
+        assert "succeeded" in _call(tools, "skills_invoke", skill="Wait()[1]")
+        if split == "train":
+            _call(tools, "skills_execute_plan", plan=plan)
+        else:
+            session.end_run("checked")
+
+    driver.body = body
+    try:
+        card = ContinualRun(env, approach, driver).run()
+        assert card.raw_control_disallowed == where
+        assert RunCard.from_dict(card.to_dict()) == card
+    finally:
+        utils.reset_config()
+        env.dispose()
+    assert splits == ["train", "test"]

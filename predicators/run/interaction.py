@@ -13,11 +13,24 @@ from typing import TYPE_CHECKING, Callable, List, Optional, Set, Tuple, Union
 
 from predicators.run.conditions import Conditions
 from predicators.run.episode import EpisodeState, StepOutcome
+from predicators.settings import CFG
 from predicators.structs import Action, GroundAtom, State, _Option
 
 if TYPE_CHECKING:
     from predicators.run.continual import InvocationResult, \
         ProtocolObservation, ProtocolSession
+
+RAW_CONTROL_DISALLOWED = ("off", "test", "all")
+
+
+def raw_control_disallowed(split: Optional[str] = None) -> bool:
+    """Whether an agent may not apply raw actions on a level of ``split``, or
+    without one on every level (``continual_raw_control_disallowed``)."""
+    where = CFG.continual_raw_control_disallowed
+    if where not in RAW_CONTROL_DISALLOWED:
+        raise ValueError("continual_raw_control_disallowed is one of "
+                         f"{RAW_CONTROL_DISALLOWED}, not {where!r}")
+    return where == "all" or (where == "test" and split == "test")
 
 
 @dataclass(frozen=True)
@@ -140,11 +153,21 @@ class InteractionExecutor:
 
         Protocol exceptions propagate unchanged for the caller to
         report. The finally block also runs on cancellation and
-        preemption.
+        preemption. A raw action is refused here too, uncharged, where
+        ``continual_raw_control_disallowed`` rules it out, so no caller
+        gets around the missing tool.
         """
         if self._busy:
             raise InteractionBusy("A policy is running")
         card = self._session.level_card()
+        if isinstance(request, PrimitiveAction) and \
+                raw_control_disallowed(card.split):
+            # pylint: disable-next=import-outside-toplevel
+            from predicators.run.continual import StepRefused
+            raise StepRefused(
+                "Raw joint control is not allowed on this level. Move the "
+                "robot with skills_invoke or skills_execute_plan, and let "
+                "time pass with a Wait line. Nothing was charged.")
         steps, resets = card.steps, card.resets
         observer = observer or ExecutionObserver()
         self._busy = True
