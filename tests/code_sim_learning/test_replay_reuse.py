@@ -289,7 +289,6 @@ def test_a_fit_is_the_same_with_reuse(tmp_path: Any) -> None:
         utils.update_config({
             **small,
             "code_sim_learning_reuse_replays": reuse,
-            "code_sim_learning_reuse_physics": reuse,
         })
         before = num_rollouts_run()
         outcome = run_rollout_sysid(factory, trajectories, _SPECS, _FEATURES)

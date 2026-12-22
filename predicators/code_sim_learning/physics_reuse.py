@@ -1,5 +1,5 @@
 """Reuse of recorded physics between replays of one segment
-(``code_sim_learning_reuse_physics``).
+(``code_sim_learning_reuse_replays``).
 
 Nearly all of a replay's time is spent inside the physics engine, while many
 of a model's parameters only change what its own code computes: how fast a jug
