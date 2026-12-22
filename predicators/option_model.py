@@ -210,21 +210,29 @@ class _OracleOptionModel(_OptionModelBase):
         last_state = DefaultState
 
         wait_steps = 0
+        # A skill may hold a path waypoint for this many steps before it
+        # goes on to the next one. Nothing moves in the last of them, and
+        # the skill is not stuck: the real skill goes on.
+        max_still_steps = max(CFG.pybullet_birrt_replay_max_hold_steps,
+                              CFG.pybullet_direct_path_max_hold_steps)
+        still_steps = 0
 
         def _terminal(s: State) -> bool:
-            nonlocal last_state, wait_steps
+            nonlocal last_state, wait_steps, still_steps
             if option_copy.terminal(s):
                 logging.debug("Option reached terminal state.")
                 return True
+            still = (last_state is not DefaultState and last_state.allclose(s)
+                     and not _joints_moved(last_state, s))
+            still_steps = still_steps + 1 if still else 0
             if (CFG.option_model_terminate_on_repeat
                     and not option_copy.memory.get("wait_num_steps", 0)
-                    and last_state is not DefaultState
-                    and last_state.allclose(s)
-                    and not _joints_moved(last_state, s)):
+                    and still_steps > max_still_steps):
                 logging.debug("Option got stuck.")
                 raise utils.OptionExecutionFailure(
                     f"Option '{option_copy.name}' got stuck: the "
-                    f"policy's action did not change the state. "
+                    f"policy's last {still_steps} actions did not change "
+                    f"the state. "
                     f"This usually means the first motion phase "
                     f"produced a no-op (e.g. IK returned current "
                     f"joints, or finger command matched current "
