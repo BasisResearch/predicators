@@ -420,6 +420,7 @@ def test_agent_builds_the_scene_and_rehearses_in_it(tmp_path: Any,
         # while the run has steps left to learn with; a test level has
         # its own gate.
         level_now = SimpleNamespace(level=SimpleNamespace(split="train"),
+                                    held=False,
                                     ledger=SimpleNamespace(run_steps=10,
                                                            step_cap=100))
         waits = approach._make_training_rehearsal_gate(
