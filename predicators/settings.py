@@ -1541,6 +1541,11 @@ class GlobalSettings:
     # A second downhill ramp of this length, in metres, in front of the
     # target deck (and of the slot, when there is one).
     fan_test_second_ramp_length = 0.0
+    # The length of the target deck, in metres, the same on every test level.
+    # The deck then moves with the start row and the target stands 7 cm from
+    # its near end. At 0 the deck ends at a fixed far edge, so its length
+    # varies with the start row.
+    fan_test_deck_length = 0.0
     # Mirror the test course left to right: its first ramp then descends
     # toward -x, the opposite of the training level's ramp.
     fan_test_mirror_x = False
