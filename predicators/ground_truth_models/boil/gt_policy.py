@@ -165,12 +165,12 @@ class BoilGroundTruthPolicy(GroundTruthPolicy):
         short of the switch.
         """
         for _ in range(_REHEARSALS):
-            steps = []
+            taken = []
             for turn_on in (True, False):
                 result = yield self._switch_push(state, faucet, turn_on,
                                                  _SHORT_STROKE)
-                steps.append(result.steps)
-            if max(steps) <= _DIRECT_STEPS:
+                taken.append(result.steps)
+            if max(taken) <= _DIRECT_STEPS:
                 break
         state = yield from self._switch(state, faucet, True)
         full = _ENV.jug_filled_volume(state, jug)
