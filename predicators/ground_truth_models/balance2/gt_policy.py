@@ -28,8 +28,11 @@ _GRASP_DZ = 0.018
 _JOINT_GAP = 0.002
 # The hand opens this far above the resting height.
 _DROP = 0.003
-# Heights over the leg, one after the other, on the way down to it.
-_LOWER_HEIGHTS = (0.03, 0.0, 0.0, 0.0, 0.0)
+# The way down to the leg: the height over it of the first move, the most
+# moves, and by how much to go higher when the way down is blocked.
+_LOWER_HEIGHT = 0.03
+_LOWER_MOVES = 8
+_TILT_STEP = 0.002
 _LOWER_WAIT = 4
 _TOUCHING = 0.01
 # The centre of mass may be this far off the middle of the leg.
@@ -112,12 +115,15 @@ class Balance2GroundTruthPolicy(GroundTruthPolicy):
             blk, "half_z")
         error = np.zeros(2)
         travel_z = _LEG_TRAVEL_Z
-        for height in _LOWER_HEIGHTS:
+        height = _LOWER_HEIGHT
+        for _ in range(_LOWER_MOVES):
             x, y = self._balanced_at(state, blk, leg, row) + error
             result = yield move_to(x, y, rest + height, yaw, travel_z)
             if held(result.state) is None:
                 return result.state
             if not result.ok:
+                # A tilted beam meets the leg sooner than a level one.
+                height += _TILT_STEP
                 travel_z = _LEG_TRAVEL_Z
                 continue
             result = yield wait(_LOWER_WAIT)
@@ -127,6 +133,7 @@ class Balance2GroundTruthPolicy(GroundTruthPolicy):
             ]
             if height < _TOUCHING and np.hypot(*miss) < _BALANCED:
                 break
+            height = min(height, 0.0)
             error += np.clip(miss, -_LARGEST_FIX, _LARGEST_FIX)
             robot, = objects_of(state, "robot")
             travel_z = state.get(robot, "z") + _LOW_LIFT
