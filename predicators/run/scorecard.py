@@ -92,6 +92,9 @@ class LevelCard:
     held_steps: int = 0
     held_resets: int = 0
     held_wall_clock: float = 0.0
+    # How far the level was from that check when its hold ended without a
+    # passing plan (continual_training_hold_step_share); empty otherwise.
+    opened_unproven: str = ""
 
     @property
     def current_episode(self) -> Optional[EpisodeRecord]:

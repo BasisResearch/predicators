@@ -23,6 +23,7 @@ MODEL_CHECKS = ("continual_rehearsal_runnable_plan", "continual_wait_check",
                 "continual_plan_conditions_strict",
                 "continual_training_ready_gate",
                 "continual_training_whole_plan_check",
+                "continual_training_hold_step_share",
                 "continual_plan_function", "continual_memory_noise_redraws",
                 "pybullet_wrist_wrench")
 FIT = ("code_sim_learning_prior_spans_bounds", "belief_material_lines",
@@ -87,6 +88,7 @@ def test_empiric_is_the_joint_belief_with_its_workflow() -> None:
         "continual_plan_conditions_strict": True,
         "continual_training_ready_gate": True,
         "continual_training_whole_plan_check": True,
+        "continual_training_hold_step_share": 0.5,
         "continual_plan_function": True,
         "continual_memory_noise_redraws": 8,
         "pybullet_wrist_wrench": True,
@@ -213,6 +215,8 @@ def test_empiric_and_direct_launch_with_the_same_flags(name: str) -> None:
         }
         utils.reset_config(dict(flags, approach=approach))
         assert CFG.continual_training_whole_plan_check is holds
+        assert CFG.continual_training_hold_step_share == (0.5
+                                                          if holds else 1.0)
         assert CFG.continual_plan_function is holds
         assert CFG.continual_exact_first_observation is True
         assert CFG.continual_raw_control_disallowed == "all"

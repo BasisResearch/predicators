@@ -54,6 +54,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Set, \
     Tuple
 
 from predicators.agent_sdk import journal as journal_mod
+from predicators.agent_sdk import training_check
 from predicators.agent_sdk.play_prompts import build_play_query, \
     build_play_system_prompt, render_data_status
 from predicators.agent_sdk.session_base import AgentSessionFatalError, \
@@ -245,8 +246,12 @@ class ContinualPlayMixin:
         while True:
             obs = session.observe()
             if session.level_card().held:
-                if self._whole_plan_passed(session):
+                short = self._whole_plan_shortfall(session)
+                if short is None:
                     session.release_level()
+                elif training_check.hold_spent(obs.ledger.run_steps,
+                                               obs.ledger.step_cap):
+                    session.release_level(short)
                 else:
                     # The agent may work on its model for many rounds here
                     # without a step, and only a step checks the caps.
@@ -281,15 +286,23 @@ class ContinualPlayMixin:
             idle = 0 if productive else idle + 1
             self.save(session.level_index)
             if idle >= CFG.continual_max_idle_rounds:
+                if session.level_card().held and training_check.hold_can_end():
+                    # A stall in the hold opens the next level too.
+                    session.release_level(
+                        self._whole_plan_shortfall(session) or "")
+                    continue
                 raise _run_ended(
                     "agent_ended", f"stalled: {idle} consecutive rounds "
                     "without an environment step or model work")
 
-    def _whole_plan_passed(self, session: ProtocolSession) -> bool:
-        """Whether the hold on the won level in progress is over; an arm whose
-        levels are held (``holds_won_training_levels``) overrides it."""
-        del session
-        return True
+    def _whole_plan_shortfall(self, session: ProtocolSession) -> Optional[str]:
+        """How far the held level in progress is from a passing whole plan,
+        None once one has passed.
+
+        Only an arm whose levels are held
+        (``holds_won_training_levels``) is asked.
+        """
+        raise NotImplementedError
 
     # -- One conversation round ---------------------------------------------
 

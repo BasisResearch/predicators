@@ -193,6 +193,21 @@ def context_status(ctx: ToolContext) -> str:
             f"compacted {ctx.context_compactions}x")
 
 
+def _hold_over_text(ctx: ToolContext) -> str:
+    """What the agent hears once the hold of its won training level has used
+    its share of the run's steps."""
+    share = f"{CFG.continual_training_hold_step_share:.0%}"
+    if training_check.missing(ctx) is None:
+        return ("[check] You have won this level and a whole plan passed: "
+                "write your notes and stop, and the next level opens.")
+    return ("[check] You have won this level, but no whole plan has passed "
+            f"its check. {training_check.shortfall(ctx)} {share} of the run's "
+            "steps are used, so no more real steps are possible here, and "
+            "the next level opens once you stop. A test level allows no "
+            "experiment, so first improve your model on the recordings you "
+            "have, and rehearse again. Then write your notes and stop.")
+
+
 def format_observation(obs: "ProtocolObservation",
                        ctx: ToolContext,
                        *,
@@ -221,12 +236,17 @@ def format_observation(obs: "ProtocolObservation",
         else:
             lines.append("[episode] NOT_FINISHED")
         waits = training_check.missing(ctx)
-        lines.append("[check] You have won this level and the win is "
-                     "recorded. The next level opens once one whole plan, "
-                     "the lines you ran joined together or another plan, wins "
-                     "in a rehearsal from this level's start on your current "
-                     f"model: in {share} of the draws, losing none. " +
-                     (waits or "One passed: write your notes and stop."))
+        if waits and training_check.hold_spent(obs.ledger.run_steps,
+                                               obs.ledger.step_cap):
+            lines.append(_hold_over_text(ctx))
+        else:
+            lines.append("[check] You have won this level and the win is "
+                         "recorded. The next level opens once one whole "
+                         "plan, the lines you ran joined together or another "
+                         "plan, wins in a rehearsal from this level's start "
+                         f"on your current model: in {share} of the draws, "
+                         "losing none. " +
+                         (waits or "One passed: write your notes and stop."))
     elif obs.state is EpisodeState.WIN:
         lines.append("[episode] WIN: the level is won. Write your notes "
                      "and stop.")
@@ -247,6 +267,12 @@ def format_observation(obs: "ProtocolObservation",
     noise = ObservationNoise.from_cfg()
     if noise.enabled and noise.declared:
         lines.append(f"[noise] {noise.summary()}")
+    if obs.unproven:
+        lines.append("[unproven] The last training level ended without a "
+                     "whole plan that passed its check. "
+                     f"{obs.unproven} So trust your model less here: "
+                     "rehearse with care and keep margins. The checks of this "
+                     "level are the same as ever.")
     if obs.evaluation is not None:
         lines.append(f"[evaluation] reward {obs.evaluation.reward:.3f}, "
                      f"terminated {obs.evaluation.terminated}")
@@ -517,6 +543,19 @@ def build_continual_tools(
                     context_status(ctx))
         except EpisodeOver:
             return ""
+
+    def _hold_over() -> Optional[Dict[str, Any]]:
+        """A refusal that charges nothing once the hold of a won training
+        level has used its share of the run's steps
+        (``continual_training_hold_step_share``): the rest is the next
+        level's."""
+        if not session.level_card().held:
+            return None
+        ledger = session.observe().ledger
+        if not training_check.hold_spent(ledger.run_steps, ledger.step_cap):
+            return None
+        return _error_result("Refused: " + _hold_over_text(ctx) +
+                             " Nothing was charged." + _footer())
 
     def _gated() -> Optional[Dict[str, Any]]:
         """The arm's skill gate, when it installed one: a refusal that charges
@@ -1773,7 +1812,7 @@ def build_continual_tools(
              "required": ["action"],
          })
     async def env_step(args: Dict[str, Any]) -> Dict[str, Any]:
-        ended = _ended()
+        ended = _ended() or _hold_over()
         if ended is not None:
             return ended
         gated = _raw_gated()
@@ -1811,7 +1850,7 @@ def build_continual_tools(
             },
         })
     async def env_reset(args: Dict[str, Any]) -> Dict[str, Any]:
-        ended = _ended()
+        ended = _ended() or _hold_over()
         if ended is not None:
             return ended
         try:
@@ -1846,6 +1885,9 @@ def build_continual_tools(
         if ended is not None:
             return ended
         if session.level_card().held:
+            over = _hold_over()
+            if over is not None:
+                return over
             return _error_result(
                 "Refused: you have won this training level, and it stays "
                 "open until one whole plan passes. " +
@@ -1897,7 +1939,7 @@ def build_continual_tools(
             "required": ["skill"],
         })
     async def skills_invoke(args: Dict[str, Any]) -> Dict[str, Any]:
-        ended = _ended()
+        ended = _ended() or _hold_over()
         if ended is not None:
             return ended
         gated = _gated()
@@ -1997,7 +2039,7 @@ def build_continual_tools(
             "required": ["plan"],
         })
     async def skills_execute_plan(args: Dict[str, Any]) -> Dict[str, Any]:
-        ended = _ended()
+        ended = _ended() or _hold_over()
         if ended is not None:
             return ended
         gated = _gated()

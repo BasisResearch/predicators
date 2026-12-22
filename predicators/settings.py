@@ -232,9 +232,16 @@ class GlobalSettings:
     # start state (training_check.py): in continual_training_win_share of the
     # draws, losing none. While it is held the agent can reset it, experiment
     # and fit again. The win and its step count stay as recorded; later steps
-    # count against the run's budget. Nothing else ends the hold: a run whose
-    # steps, time or idle rounds run out ends there, with the level won.
+    # count against the run's budget.
     continual_training_whole_plan_check = False
+    # The share of the run's steps after which such a hold ends without a
+    # passing plan: real requests are then refused, and the next level opens
+    # once the agent stops. It opens too when the agent's idle rounds run out.
+    # The agent is told that no plan passed and the scorecard keeps it
+    # (LevelCard.opened_unproven); no check of a test level changes. At 1.0
+    # nothing but a passing plan ends the hold: a run whose steps, time or
+    # idle rounds run out ends there, with the level won.
+    continual_training_hold_step_share = 1.0
     # Whether such a rehearsal also names the parameters that the recordings
     # have hardly narrowed and that change what the plan does, so that the
     # agent knows what to measure next.

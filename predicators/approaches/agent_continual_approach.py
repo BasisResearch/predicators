@@ -706,12 +706,12 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
                   if state.get("digest") == digest else None)
         return level, digest, fitted
 
-    def _whole_plan_passed(self, session: ProtocolSession) -> bool:
+    def _whole_plan_shortfall(self, session: ProtocolSession) -> Optional[str]:
         ctx = self._tool_context
         # The round that ended took its providers with it.
         self._install_whole_plan_check(session)
         try:
-            return training_check.missing(ctx) is None
+            return training_check.shortfall(ctx)
         finally:
             self._remove_whole_plan_check()
 

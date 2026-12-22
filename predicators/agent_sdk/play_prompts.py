@@ -167,6 +167,16 @@ def joint_order(tool_names: Iterable[str]) -> str:
             if "env_step" in tool_names else "names (`joint_names`)")
 
 
+def _hold_end_text() -> str:
+    """What ends the hold of a won training level other than a passing plan
+    (``continual_training_hold_step_share``)."""
+    share = float(CFG.continual_training_hold_step_share)
+    if share >= 1.0:
+        return render("play_system", "training_hold_to_the_end").strip()
+    return render("play_system", "training_hold_share",
+                  spent=f"{share:.0%}").strip()
+
+
 def render_grammar(tool_names: Iterable[str]) -> str:
     """The plan grammar, and what an observation's ``[control]`` holds."""
     return render("play_system",
@@ -425,7 +435,8 @@ def build_play_system_prompt(
                 sections.append(
                     render("play_system",
                            "training_whole_plan_check",
-                           win=f"{CFG.continual_training_win_share:.0%}"))
+                           win=f"{CFG.continual_training_win_share:.0%}",
+                           otherwise=_hold_end_text()))
         if CFG.pybullet_wrist_wrench:
             sections.append(render("play_system", "wrist_wrench"))
         if CFG.continual_practise_after_reset and joint:

@@ -140,6 +140,46 @@ def passing_plan(ctx: ToolContext) -> Optional[StartRehearsal]:
                  if done.knowledge == now and passes(done)), None)
 
 
+def hold_can_end() -> bool:
+    """Whether a hold can end without a passing plan
+    (``continual_training_hold_step_share``)."""
+    return float(CFG.continual_training_hold_step_share) < 1.0
+
+
+def hold_spent(run_steps: int, step_cap: int) -> bool:
+    """Whether the run has used the steps after which a hold ends without a
+    passing plan."""
+    share = float(CFG.continual_training_hold_step_share)
+    return hold_can_end() and run_steps >= share * step_cap
+
+
+def _best(ctx: ToolContext) -> Optional[str]:
+    """How the best plan rehearsed from the start of the level in progress did
+    on the model as it is now, or None without one."""
+    now = ctx.knowledge_provider() if ctx.knowledge_provider else None
+    tried = [done for done in ctx.start_rehearsals if done.knowledge == now]
+    if not tried:
+        return None
+    best = max(tried,
+               key=lambda done:
+               (not done.lost, sum(done.wins) / max(len(done.wins), 1)))
+    return (f"The best of {len(tried)} rehearsed from the start on the "
+            f"current model won in {sum(best.wins)} of {len(best.wins)} "
+            f"draws and lost {best.lost}.")
+
+
+def shortfall(ctx: ToolContext) -> Optional[str]:
+    """How far the won training level in progress is from its check, for the
+    record; None once a whole plan has passed on a model that can act."""
+    if missing(ctx) is None:
+        return None
+    if ctx.model_problem_provider is not None and \
+            ctx.model_problem_provider() is not None:
+        return "The model could not be used on a test level."
+    return _best(ctx) or ("No whole plan was rehearsed from the start on the "
+                          "current model.")
+
+
 def missing(ctx: ToolContext) -> Optional[str]:
     """What the won training level in progress still waits for, and how to get
     there; None once a whole plan has passed on a model that can act."""
@@ -149,20 +189,10 @@ def missing(ctx: ToolContext) -> Optional[str]:
         return problem
     if passing_plan(ctx) is not None:
         return None
-    now = ctx.knowledge_provider() if ctx.knowledge_provider else None
-    tried = [done for done in ctx.start_rehearsals if done.knowledge == now]
-    if tried:
-        best = max(tried,
-                   key=lambda done:
-                   (not done.lost, sum(done.wins) / max(len(done.wins), 1)))
-        text = (f"The best of {len(tried)} rehearsed from the start on the "
-                f"current model won in {sum(best.wins)} of {len(best.wins)} "
-                f"draws and lost {best.lost}.")
-    elif ctx.start_rehearsals:
-        text = ("Your model or its values changed after the last rehearsal "
-                "from the start, so rehearse a whole plan again.")
-    else:
-        text = "No whole plan has been rehearsed from the start yet."
+    text = _best(ctx) or (
+        "Your model or its values changed after the last rehearsal from the "
+        "start, so rehearse a whole plan again." if ctx.start_rehearsals else
+        "No whole plan has been rehearsed from the start yet.")
     return (text + " In run_python, print(sim.reset().run(plan)). When no "
             "plan passes, reset the level, experiment, improve your "
             "model and rehearse again.")

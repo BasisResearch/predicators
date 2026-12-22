@@ -374,8 +374,16 @@ The plan can be the lines you ran, joined together, or another plan, or a plan f
 Rehearse it with `print(sim.reset().run(plan))`; its draws vary the parameters and where the bodies start.
 When no plan passes, the level stays open and the win stays recorded: reset it, run experiments, improve your model and rehearse again.
 Each step still counts against the run's budget.
+__OTHERWISE__
+
+<!-- section: training_hold_to_the_end -->
 No other way leads to the next level: when the run's budget runs out first, the run ends here.
 So keep enough of it for the test level.
+
+<!-- section: training_hold_share -->
+When no plan has passed after __SPENT__ of the run's steps, no more real steps are possible on this level, and the next level opens once you stop.
+That is a last way out: you then take a model to the test level that has not shown it can plan the way there, and no experiment there can repair it.
+The checks of the test level stay the same.
 
 <!-- section: wait_check -->
 On a test level the harness rehearses a `Wait` request of __STEPS__ steps or more on your model when you did not, and checks the real outcome against that rehearsal in the same way.

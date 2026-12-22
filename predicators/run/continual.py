@@ -194,6 +194,9 @@ class ProtocolObservation:
     # Whether the level is won and waits for a whole plan that wins in
     # rehearsal (continual_training_whole_plan_check).
     held: bool = False
+    # How far the last training level that opened without such a plan was
+    # from it (continual_training_hold_step_share); empty when none did.
+    unproven: str = ""
 
 
 @dataclass(frozen=True)
@@ -564,10 +567,11 @@ class ProtocolSession:
         """``num`` draws of where the bodies of the level in progress start."""
         return self._run.start_draws(num)
 
-    def release_level(self) -> None:
+    def release_level(self, unproven: str = "") -> None:
         """End the hold on the won level in progress (see
-        ``continual_training_whole_plan_check``)."""
-        self._run.release_level()
+        ``continual_training_whole_plan_check``); ``unproven`` says how far it
+        was from a passing plan, when none passed."""
+        self._run.release_level(unproven)
 
     def check_caps(self) -> None:
         """End the run when its steps or its time are used up, for a player
@@ -1074,13 +1078,18 @@ class ContinualRun:
         rng = step_rng(CFG.seed, lv.index, 0, 0, (5, ))
         return [belief_draw(belief, rng) for _ in range(num)]
 
-    def release_level(self) -> None:
+    def release_level(self, unproven: str = "") -> None:
         """End the hold on the won level in progress: the next level opens once
-        its player returns."""
+        its player returns.
+
+        ``unproven`` says how far the level was from a passing plan,
+        when none passed.
+        """
         _, lv = self._require_level()
         assert lv.held
         self._tick_clock()
         lv.held = False
+        lv.opened_unproven = unproven
         self._close_episode("level_over")
         self._index({
             "event": "level_released",
@@ -1089,10 +1098,13 @@ class ContinualRun:
             "held_steps": lv.held_steps,
             "held_resets": lv.held_resets,
             "held_seconds": round(lv.held_wall_clock),
+            "unproven": unproven,
         })
         logging.info(
-            "[Continual] won level %d: a whole plan passed its rehearsal "
-            "after %d more steps, %d resets and %.0f s", lv.index + 1,
+            "[Continual] won level %d: %s after %d more steps, %d resets and "
+            "%.0f s", lv.index + 1,
+            f"opened with no passing whole plan ({unproven})"
+            if unproven else "a whole plan passed its rehearsal",
             lv.held_steps, lv.held_resets, lv.held_wall_clock)
         self._flush()
 
@@ -1449,6 +1461,9 @@ class ContinualRun:
             skills=self.skills,
             belief=belief,
             held=lv.held,
+            unproven=next((past.opened_unproven
+                           for past in reversed(self._card.levels[:lv.index])
+                           if past.opened_unproven), ""),
         )
 
     def ledger(self) -> Ledger:

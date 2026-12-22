@@ -106,6 +106,9 @@ MODEL_CHECKS: Settings = {
     # A training level won in pieces stays open until a whole plan passes
     # a rehearsal from the level's start.
     "continual_training_whole_plan_check": True,
+    # Without such a plan it opens the next level after half of the run's
+    # steps, so that every run that wins training reaches a test level.
+    "continual_training_hold_step_share": 0.5,
     # A rehearsal takes a plan function, whose draws each choose their
     # lines from what the lines before left.
     "continual_plan_function": True,

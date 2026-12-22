@@ -1143,6 +1143,89 @@ def test_a_held_level_ends_the_run_with_the_budget(tmp_path: Any,
     assert level.won and level.held and level.won_at_step == 2
 
 
+def test_a_hold_ends_after_its_share_of_the_steps(tmp_path: Any) -> None:
+    """Under continual_training_hold_step_share a level whose plans never pass
+    opens the next one once the run has used that share of its steps, so a test
+    level always gets the rest: real requests are refused from then on, the
+    agent hears that no plan passed, on both levels, and the scorecard keeps
+    how far it was."""
+
+    def wins(run: _HeldRun) -> None:
+        out = run.win()
+        assert "The next level opens once one whole plan" in out
+        run.rehearse(13)
+
+    def spends(run: _HeldRun) -> None:
+        # Steps 3 to 5 of the 10: half of the run's steps.
+        out = run.call("env_reset", note="more")
+        assert "The next level opens once one whole plan" in out
+        out = run.win()
+        assert "no more real steps are possible here" in out
+        assert "won in 13 of 16 draws and lost 0" in out
+        for name, args in (("env_reset", {
+                "note": "more"
+        }), ("env_step", {
+                "action": [0.0]
+        }), ("skills_invoke", {
+                "skill": "x"
+        }), ("skills_execute_plan", {
+                "plan": "x"
+        }), ("give_up", {
+                "note": "x"
+        })):
+            out = run.call(name, **args)
+            assert out.startswith("ERROR: Refused: [check]"), (name, out)
+            assert "Nothing was charged" in out
+        assert run.run.card.total_steps == 5
+
+    def tests(run: _HeldRun) -> None:
+        assert "[level] 2/2" in run.messages[-1]
+        assert "[unproven]" in run.messages[-1]
+        assert "won in 13 of 16 draws and lost 0" in run.messages[-1]
+        assert "5 remaining" in run.messages[-1]
+        run.call("give_up", note="done")
+
+    run = _HeldRun(tmp_path, [wins, spends, tests],
+                   continual_steps_per_level=5,
+                   continual_training_hold_step_share=0.5)
+    card = run.run.run()
+    assert len(run.messages) == 3 and card.end_note == "done"
+    level = card.levels[0]
+    assert level.won and not level.held and level.won_at_step == 2
+    assert "13 of 16" in level.opened_unproven
+    assert card.levels[1].attempted and not card.levels[1].opened_unproven
+
+
+def test_a_stall_in_the_hold_opens_the_next_level(tmp_path: Any) -> None:
+    """With a hold that can end, an agent that stops working on a held level
+    moves on; a plan that passes leaves no note, also late in the run."""
+
+    def idles(run: _HeldRun) -> None:
+        assert "[level] 1/2" in run.messages[-1]
+
+    run = _HeldRun(tmp_path / "idle", [lambda run: run.win(), idles, idles],
+                   continual_max_idle_rounds=2,
+                   continual_training_hold_step_share=0.5)
+    card = run.run.run()
+    assert "[level] 2/2" in run.messages[-1] and len(run.messages) == 4
+    assert "No whole plan was rehearsed" in card.levels[0].opened_unproven
+    assert "[unproven]" in run.messages[-1]
+
+    def passes_late(run: _HeldRun) -> None:
+        run.win()
+        assert "no more real steps" in run.call("env_observe")
+        run.rehearse(16)
+        assert "One passed: write your notes" in run.call("env_observe")
+
+    run = _HeldRun(tmp_path / "late", [passes_late],
+                   continual_steps_per_level=2,
+                   continual_training_hold_step_share=0.5)
+    card = run.run.run()
+    assert "[level] 2/2" in run.messages[-1]
+    assert "[unproven]" not in run.messages[-1]
+    assert card.levels[0].opened_unproven == ""
+
+
 @pytest.mark.parametrize("reset", [False, True])
 def test_a_hold_survives_a_restart(tmp_path: Any, reset: bool) -> None:
     """A run stopped while its won level is held resumes on that level, held,
