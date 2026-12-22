@@ -186,6 +186,9 @@ class ToolContext:
     # them, newest last.
     start_draws_provider: Optional[Callable[[int], List[State]]] = None
     start_rehearsals: List[StartRehearsal] = field(default_factory=list)
+    # Under ``continual_training_ready_experiment``: each declared range of
+    # the parameters a rollout can set.
+    param_ranges_provider: Optional[Callable[[], Dict[str, Any]]] = None
     # The checks of training_readiness.py, kept from round to round.
     training_readiness: Any = None
     # Installed by the model arm under continual_practise_after_reset:

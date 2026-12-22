@@ -1854,7 +1854,8 @@ class _ProbeCore(_RolloutCore):
     def run_points(self,
                    plan_text: str,
                    points: Sequence[Dict[str, float]],
-                   seed: Optional[int] = None) -> List[Dict[str, Any]]:
+                   seed: Optional[int] = None,
+                   final: bool = False) -> List[Dict[str, Any]]:
         """Run ``plan_text`` from the current state once per point of physical
         parameter values, each on a fresh env at those values with every other
         value at the planning model's.
@@ -1863,7 +1864,7 @@ class _ProbeCore(_RolloutCore):
         them differ in their parameters alone. Returns one record per
         point, a joint draw's (``params``, ``success``, ``solved``,
         ``lost``, ``lost_line``, ``failure``); fewer when the time
-        budget ends the runs early.
+        budget ends the runs early. ``final`` adds the state each ended in.
         """
         _check_time_budget(self._ctx)
         probe_task, sketch_steps, all_predicates, _ = \
@@ -1874,6 +1875,7 @@ class _ProbeCore(_RolloutCore):
                                        all_predicates,
                                        len(points),
                                        seed, [],
+                                       return_final=final,
                                        points=points)
         return list(result.draws)
 

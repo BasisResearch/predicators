@@ -364,6 +364,13 @@ A rehearsal from the current state scores the lines that are left, and the test 
 So once a motion has run in the episode, a request that is ready to win also needs a whole plan that wins from the level's start in at least __WIN__ of the draws, on the model as it is now.
 Rehearse it with `print(sim.reset().run(plan))`; its draws vary the parameters and where the bodies start.
 
+<!-- section: training_ready_experiment -->
+A plan can be tuned until it wins over a wide range of a parameter you have never measured, and that range is as wide again on the test level.
+So a request that is ready to win waits while a parameter whose draws still cover most of its declared range changes what the plan does.
+The refusal names those parameters and, when you have rehearsed one, a request that does not win and that tells them apart.
+Run such a request, fit again, and then win.
+`sim.run_points(plan, [{"name": low}, {"name": high}])` runs a plan from the current state at given parameter values, with everything else the same.
+
 <!-- section: wait_check -->
 On a test level the harness rehearses a `Wait` request of __STEPS__ steps or more on your model when you did not, and checks the real outcome against that rehearsal in the same way.
 The model must also predict a scene that the robot only watches.

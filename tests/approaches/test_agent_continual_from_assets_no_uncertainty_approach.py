@@ -231,6 +231,7 @@ REFUSED_SWITCHES = (
     "belief_keep_cut_ranges",
     "continual_training_ready_after_wait",
     "continual_training_ready_whole_plan",
+    "continual_training_ready_experiment",
     "continual_rehearsal_still_start",
     "continual_rehearsal_win_first",
     "continual_rehearsal_game_over_gate",

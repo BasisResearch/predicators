@@ -51,6 +51,7 @@ from predicators.agent_sdk.tools.exploration import ProbeSurface
 from predicators.agent_sdk.tools.sandbox_guard import \
     _screen_text_for_sandbox_escape
 from predicators.agent_sdk.tools.synthesis import create_synthesis_tools
+from predicators.agent_sdk.training_readiness import ParamRange
 from predicators.approaches.agent_base_approach import AgentBaseApproach
 from predicators.approaches.agent_sim_learning_approach import \
     count_residual_hits, residual_hint_from_hits, \
@@ -61,6 +62,7 @@ from predicators.approaches.continual_play_mixin import ContinualPlayMixin
 from predicators.approaches.scene_package_mixin import ScenePackageMixin
 from predicators.code_sim_learning.config import DEFAULT_NOISE_SIGMA, \
     SysIdConfig
+from predicators.code_sim_learning.fitting import ParamSpec
 from predicators.code_sim_learning.parameter_belief import ParameterBelief
 from predicators.code_sim_learning.rollout_env import dispose_env
 from predicators.code_sim_learning.scene_manifest import files_only_legend
@@ -385,6 +387,9 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
             trajectories) if (CFG.continual_training_ready_gate
                               and ctx.rehearsal_gate is not None) else None)
         ctx.knowledge_provider = lambda: self._knowledge(session)
+        ctx.param_ranges_provider = (self._param_ranges if (
+            CFG.continual_training_ready_experiment
+            and ctx.training_rehearsal_gate is not None) else None)
         ctx.start_draws_provider = (session.start_draws if (
             CFG.continual_training_ready_whole_plan
             and ctx.training_rehearsal_gate is not None) else None)
@@ -552,6 +557,7 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
         ctx.training_rehearsal_gate = None
         ctx.knowledge_provider = None
         ctx.start_draws_provider = None
+        ctx.param_ranges_provider = None
         ctx.scored_features_provider = None
         ctx.feature_width_provider = None
         ctx.recorded_ranges_provider = None
@@ -671,6 +677,20 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
         fitted = (state.get("recorded_steps")
                   if state.get("digest") == digest else None)
         return session.level_index, digest, fitted
+
+    def _param_ranges(self) -> Dict[str, ParamRange]:
+        """The declared range of each parameter a rollout's world applies
+        (``ToolContext.param_ranges_provider``)."""
+        return {
+            spec.name: ParamRange(float(spec.lo), float(spec.hi),
+                                  spec.scale == "log")
+            for spec in self._world_param_specs()
+            if spec.lo is not None and spec.hi is not None
+        }
+
+    def _world_param_specs(self) -> List[ParamSpec]:
+        """The parameters a rollout's world applies."""
+        return list(self._physical_param_specs)
 
     def _scored_features(self) -> Optional[Dict[str, List[str]]]:
         """The features the loaded model's fit scores (its RESIDUAL_FEATURES),

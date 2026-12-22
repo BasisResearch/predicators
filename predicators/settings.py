@@ -242,6 +242,13 @@ class GlobalSettings:
     # level's start (sim.reset().run(plan)), whose draws also start from
     # draws of the opening frames' belief.
     continual_training_ready_whole_plan = False
+    # Whether a request that is ready to win also waits while a parameter the
+    # recordings have hardly narrowed changes what the plan does. A plan can
+    # be tuned until it wins across such a range with nothing learned, and
+    # the range is as wide again on the test level, where no experiment is
+    # allowed. The refusal names the parameters, and a rehearsed request that
+    # wins in no draw and tells them apart when there is one.
+    continual_training_ready_experiment = False
     continual_training_ready_rounds = 3
     # Whether sim.run rehearses a plan function (agent_sdk/plan_function.py):
     # a Python generator that yields plan lines and reads predicates between

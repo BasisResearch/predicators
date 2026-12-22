@@ -31,7 +31,7 @@ from predicators.agent_sdk.tools.python_exec import _resolve_sandbox_file
 from predicators.agent_sdk.tools.results import _error_result, _text_result
 from predicators.agent_sdk.tools.reward_model import PREDICTION_STARTS, \
     level_task, load_prediction_file, score_prediction
-from predicators.agent_sdk.training_readiness import TrainingReadiness
+from predicators.agent_sdk.training_readiness import Effect, TrainingReadiness
 from predicators.observation_belief import atom_fractions, \
     describe_fractions, uncertain_atoms
 from predicators.observation_noise import ObservationNoise
@@ -428,6 +428,36 @@ def _wait_steps(
     return total
 
 
+def _effect_text(effect: Effect) -> str:
+    param = effect.param
+    return (f"{param.name} (from {param.low:.3g} to {param.high:.3g} it "
+            f"changes {effect.what})")
+
+
+def _experiment_first(untested: List[Effect],
+                      experiment: Optional[Tuple[str, List[Effect]]]) -> str:
+    """The refusal of a plan ready to win while the parameters ``untested``
+    are wide and matter to it."""
+    text = (
+        "Training level: this plan is ready to win, but your recordings have "
+        "hardly narrowed parameters that change what it does: " +
+        "; ".join(_effect_text(effect) for effect in untested) +
+        ". A win ends this level, and the test level allows no experiment, "
+        "so measure them here first. ")
+    if experiment is not None:
+        plan, told = experiment
+        text += ("Of the requests you rehearsed from here that do not win, "
+                 "this one tells apart " +
+                 "; ".join(_effect_text(effect)
+                           for effect in told) + f":\n{plan}\nRun it, ")
+    else:
+        text += ("Rehearse from here a request that wins in no draw and that "
+                 "these parameters change: compare "
+                 "sim.run_points(plan, [{name: low}, {name: high}]). Run it, ")
+    return text + ("then fit again, and rehearse the winning plan again. "
+                   "Nothing was charged.")
+
+
 def _wait_line(ctx: ToolContext, frame: State, steps: int) -> Optional[str]:
     """A plan line that waits ``steps`` steps, or None when the session has no
     Wait skill that takes a step count."""
@@ -682,9 +712,9 @@ def build_continual_tools(
             episode and str(entry.get("skill")).startswith("Wait("))
         return session.observe().ledger.episode_steps > waited
 
-    def _win_unready() -> Optional[Dict[str, Any]]:
-        """The further checks of a request ready to win by its own
-        rehearsal."""
+    def _win_unready(ready: LiveRehearsal) -> Optional[Dict[str, Any]]:
+        """The further checks of a request that ``ready``, its own rehearsal,
+        says is ready to win."""
         checks = _readiness()
         if checks is None:
             return None
@@ -706,6 +736,14 @@ def build_continual_tools(
                     f"{known}. In run_python, print(sim.reset().run(plan)) "
                     "with every line of the plan, or with a plan function. "
                     "Nothing was charged." + _footer())
+        if CFG.continual_training_ready_experiment:
+            untested = checks.untested(ready)
+            if untested:
+                checks.refuse(session.observe().ledger.run_steps)
+                return _error_result(
+                    _experiment_first(untested,
+                                      checks.experiment(untested, ready)) +
+                    _footer())
         return None
 
     def _wins_waiting(parsed: List[Tuple[_Option, Set[GroundAtom],
@@ -737,7 +775,7 @@ def build_continual_tools(
         if won <= few * draws + 1e-9:
             return None
         if won >= share * draws - 1e-9:
-            return _win_unready()
+            return _win_unready(waited)
         ledger = session.observe().ledger
         checks.refuse(ledger.run_steps)
         return _error_result(
@@ -785,7 +823,7 @@ def build_continual_tools(
         won, draws = sum(bool(win) for win in wins), len(wins)
         share = float(CFG.continual_training_win_share)
         if won >= share * draws - 1e-9:
-            return _win_unready()
+            return _win_unready(match.rehearsal)
         if won == 0:
             return _wins_waiting(parsed, match, text)
         return _error_result(

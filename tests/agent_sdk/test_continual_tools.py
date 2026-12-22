@@ -24,6 +24,7 @@ from predicators.agent_sdk.tools.continual_tools import \
     ALL_CONTINUAL_TOOL_NAMES, CONTINUAL_TOOL_NAMES, PlayState, \
     build_continual_tools, context_status, format_observation, \
     parse_plan_conditions, parse_plan_lines, play_tool_names
+from predicators.agent_sdk.training_readiness import ParamRange
 from predicators.approaches import create_approach
 from predicators.approaches.agent_continual_approach import \
     AgentContinualDirectApproach
@@ -2261,6 +2262,130 @@ def test_a_late_training_win_needs_the_whole_plan_to_win(
         ctx.start_rehearsals.append(
             StartRehearsal("model 1", "a plan", [True] * 15 + [False]))
         assert "Nothing was charged" not in ask(place, 16)
+
+    driver.body = body
+    card = ContinualRun(env, approach, driver).run()
+    assert card.levels[0].won
+
+
+class _PointProbe(_WaitingProbe):
+    """Stands in for the probe's run_points: ``moves`` says how far each plan's
+    outcome moves per unit of each parameter."""
+    moves: Dict[str, Dict[str, float]] = {}
+    ran: List[str] = []
+
+    def run_points(self,
+                   text: str,
+                   points: List[Dict[str, float]],
+                   final: bool = False) -> List[Dict[str, Any]]:
+        """Each point's outcome: where the first block ends."""
+        assert final
+        self.ran.append(text)
+        out = []
+        for point in points:
+            state = self._ctx.current_observation.copy()
+            block = next(o for o in state if o.type.name == "block")
+            shift = sum(self.moves[text].get(name, 0.0) * value
+                        for name, value in point.items())
+            state.set(block, "pose", state.get(block, "pose") + shift)
+            out.append({"success": True, "final": state})
+        return out
+
+
+def test_a_ready_win_waits_for_an_experiment_on_what_is_unmeasured(
+        tmp_path: Any, monkeypatch: Any) -> None:
+    """A plan that wins in every draw while a parameter that matters to it is
+    as wide as its declared range has been tuned, not learned: Domino seed 2 of
+    round es1 won training so and had no plan for its test level.
+
+    Under continual_training_ready_experiment it waits, and the refusal
+    names the parameter and the rehearsed request that tells it apart. A
+    parameter the recordings have narrowed, or one that changes nothing,
+    holds nothing up.
+    """
+    env, approach, ctx = _setup(tmp_path)
+    task = env.get_train_tasks()[0].task
+    plan = _oracle_plan_text(approach, task)
+    first, *_ = plan.splitlines()
+    ctx.options = set(ctx.options) | {_wait_option()}
+    monkeypatch.setattr("predicators.agent_sdk.belief_probe.BeliefProbe",
+                        _PointProbe)
+    monkeypatch.setattr(_PointProbe, "ran", [])
+    weak, telling = first + "\nWait()[1]", first + "\nWait()[2]"
+    monkeypatch.setattr(
+        _PointProbe, "moves", {
+            plan: {
+                "friction": 0.5,
+                "mass": 0.5
+            },
+            weak: {
+                "friction": 0.01
+            },
+            telling: {
+                "friction": 0.5
+            }
+        })
+    driver = _Driver()
+
+    def rehearsal(ctx: ToolContext, text: str, won: int,
+                  top: float) -> LiveRehearsal:
+        """Draws of friction up to ``top`` of its range, mass measured, and a
+        third parameter that is wide and changes nothing."""
+        out = _rehearsal_of_16(ctx.current_observation, text, won)
+        out.draw_params = [{
+            "friction": top * (k + 0.5) / 16,
+            "mass": 1.0 + 0.01 * k,
+            "idle": (k + 0.5) / 16,
+        } for k in range(16)]
+        return out
+
+    def body(session: ProtocolSession) -> None:
+        if session.observe().level.split != "train":
+            session.end_run("checked")
+            return
+        utils.update_config({
+            "continual_training_ready_gate": True,
+            "continual_training_ready_experiment": True,
+        })
+        knowledge = ["model 1"]
+        ctx.knowledge_provider = lambda: knowledge[0]
+        ctx.training_rehearsal_gate = lambda: True
+        ctx.param_ranges_provider = lambda: {
+            "friction": ParamRange(0.0, 1.0),
+            "mass": ParamRange(0.5, 5.0, True),
+            "idle": ParamRange(0.0, 1.0),
+        }
+        ctx.feature_width_provider = lambda: {("block", "pose"): 0.01}
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+        ctx.current_observation = session.observe().frame
+        steps = session.observe().ledger.level_steps
+        ctx.live_rehearsals.append(rehearsal(ctx, plan, 16, 1.0))
+        out = _call(tools, "skills_execute_plan", plan=plan)
+        assert "friction (from 0.1" in out and "block" in out
+        assert "mass" not in out and "idle" not in out
+        assert "run_points" in out and "Nothing was charged" in out
+        # With an experiment rehearsed from here, it is the one named; the
+        # answer for the plan itself is not computed again.
+        for text in (telling, weak):
+            ctx.live_rehearsals.append(rehearsal(ctx, text, 0, 1.0))
+        ctx.live_rehearsals.append(rehearsal(ctx, plan, 16, 1.0))
+        out = _call(tools, "skills_execute_plan", plan=plan)
+        assert telling in out and "Run it, then fit again" in out
+        assert _PointProbe.ran == [plan, weak, telling]
+        assert session.observe().ledger.level_steps == steps
+        # The experiment itself passes, and a fit that narrows the parameter
+        # lets the win through.
+        assert "Nothing was charged" not in _call(tools,
+                                                  "skills_execute_plan",
+                                                  plan="Wait()[1]")
+        knowledge[0] = "model 2"
+        ctx.current_observation = session.observe().frame
+        ctx.live_rehearsals.append(rehearsal(ctx, plan, 16, 0.2))
+        out = _call(tools, "skills_execute_plan", plan=plan)
+        assert "Nothing was charged" not in out
 
     driver.body = body
     card = ContinualRun(env, approach, driver).run()
