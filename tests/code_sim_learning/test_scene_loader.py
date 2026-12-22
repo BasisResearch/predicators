@@ -412,7 +412,7 @@ def test_scene_creates_its_bodies_in_the_deployment_s_order(
         assert listed == [body for body in created if body in listed]
         loaded = load_scene(rebuilt, SceneLayout("test", manifest),
                             _asset(tmp_path))
-        by_id = {
+        by_id: Dict[int, Any] = {
             body: name
             for name, body in loaded.bodies.items() if body is not None
         }
