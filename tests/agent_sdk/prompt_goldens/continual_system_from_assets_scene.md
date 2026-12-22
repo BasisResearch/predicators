@@ -58,7 +58,7 @@ When a request that a joint rehearsal from the current observation began with ru
 ## Tools
 
 - `run_python`: code in the sandbox with `sim`, the simulator of the scene (`sim.run`, `sim.refine`, `sim.belief`, ...). Free.
-- `env_observe`: the current observation: episode state, goal, environment atoms, your predicates, object features, current joint_positions and their action-space order, a render, the ledger. Free.
+- `env_observe`: the current observation: episode state, goal, environment atoms, your predicates, object features, current joint_positions and joint_names, a render, the ledger. Free.
 - `env_reset`: restart the current level from its initial state. One step and one reset, and a last resort. The only valid action after GAME_OVER on a level with resets.
 - `give_up`: give up: end the run for this environment and forfeit every remaining level (takes effect when you stop). A last resort.
 - `skills_list`: the skill library: signatures, parameter meanings and ranges. Free.

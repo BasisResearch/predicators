@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Mapping, Sequence, Tuple
 
-from predicators.agent_sdk.play_prompts import TOOL_BLURBS, joint_order
+from predicators.agent_sdk.play_prompts import joint_order, render_tool_list
 from predicators.agent_sdk.prompt_templates import render
 from predicators.agent_sdk.sandbox_prompts import build_claude_md
 from predicators.observation_noise import ObservationNoise
@@ -116,18 +116,6 @@ def _shared(section: str, **values: str) -> str:
     return _reworded(text, wording, f"play_system.md#{section}")
 
 
-def _tool_list(tool_names: Sequence[str]) -> str:
-    """One bullet per tool of the session, as the shared list words them, with
-    this arm's line for ``run_python``."""
-    lines = []
-    for name in tool_names:
-        blurb = RUN_PYTHON_BLURB if name == "run_python" else \
-            TOOL_BLURBS.get(name)
-        if blurb is not None:
-            lines.append(f"- `{name}`: {blurb}")
-    return "\n".join(lines)
-
-
 def build_scene_simulator_system_prompt(
     tool_names: Sequence[str],
     scene_refs: Sequence[str],
@@ -172,7 +160,9 @@ def build_scene_simulator_system_prompt(
     if CFG.continual_predictive_check:
         sections.append(render(_ARM, "predictive_check"))
     sections += [
-        _shared("tools", tool_list=_tool_list(tool_names)),
+        _shared("tools",
+                tool_list=render_tool_list(tool_names,
+                                           run_python=RUN_PYTHON_BLURB)),
         _shared("grammar", joint_order=joint_order(tool_names)),
         _shared("sandbox", model_files=render(_ARM, "files")),
         _shared("journal_model_free"),

@@ -8,7 +8,7 @@ cannot drift.
 """
 from __future__ import annotations
 
-from typing import Any, Iterable, List, Mapping, Sequence
+from typing import Any, Iterable, List, Mapping, Optional, Sequence
 
 from predicators.agent_sdk.prompt_templates import load_sections
 from predicators.agent_sdk.prompt_templates import render as _render_shared
@@ -108,14 +108,15 @@ def _without(text: str, passage: str, replacement: str = "") -> str:
 def render_tool_list(tool_names: Iterable[str],
                      fit_available: bool = True,
                      base_simulator: bool = False,
-                     advice: bool = True) -> str:
+                     advice: bool = True,
+                     run_python: Optional[str] = None) -> str:
     """One bullet per tool the session exposes.
 
     ``fit_available`` False drops ``sim.fit`` from the ``run_python`` blurb,
     for the arms whose probe refuses to fit. ``base_simulator`` gives
     ``run_python`` the blurb of the direct agent with the supplied base
     simulator. ``advice`` False leaves out the advice on when to call a tool,
-    for the direct agents.
+    for the direct agents. ``run_python`` is an arm's own blurb for that tool.
     """
     names = list(tool_names)
     lines = []
@@ -123,7 +124,9 @@ def render_tool_list(tool_names: Iterable[str],
         blurb = TOOL_BLURBS.get(name)
         if blurb is None:
             continue
-        if name == "run_python" and base_simulator:
+        if name == "run_python" and run_python is not None:
+            blurb = run_python
+        elif name == "run_python" and base_simulator:
             blurb = _RUN_PYTHON_BASE_SIMULATOR_BLURB
         elif name == "run_python" and not fit_available:
             blurb = _RUN_PYTHON_NO_FIT_BLURB
