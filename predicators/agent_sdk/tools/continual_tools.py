@@ -1104,27 +1104,6 @@ def build_continual_tools(
             read += 1
         return read > 0
 
-    def _reaches_goal(rehearsal: LiveRehearsal,
-                      rehearsed: List[Tuple[_Option, Set[GroundAtom],
-                                            Set[GroundAtom]]],
-                      last: int) -> bool:
-        """Whether most of the winning draws have reached the goal once the
-        plan's line ``last``, and the Wait lines that directly follow it, have
-        run: lines after those add nothing to the win, so a request up to
-        ``last`` finishes the plan."""
-        while (last + 1 < len(rehearsed)
-               and rehearsed[last + 1][0].name == "Wait"):
-            last += 1
-        task = _level_task()
-        winning = there = 0
-        for won, states in zip(rehearsal.wins, rehearsal.line_states):
-            if not won:
-                continue
-            winning += 1
-            state = states[last] if last < len(states) else None
-            there += state is not None and task.goal_holds(state)
-        return 2 * there > winning
-
     def _strict_conditions(parsed: List[Tuple[_Option, Set[GroundAtom],
                                               Set[GroundAtom]]],
                            match: Optional[_RehearsalMatch],
@@ -1138,11 +1117,9 @@ def build_continual_tools(
         expected outcome, and each motion line a during-condition. (2)
         Each condition of the request holds in enough of all draws. (3)
         Enough of the draws that reach the expected outcome go on to win
-        the rehearsed plan; under ``continual_partial_plan_any_win`` one
-        is enough for a request that is only a part of the plan. (4) A
-        draw that fails during the request breaks one of its conditions;
-        with no such draw, the expected outcome must not hold already
-        before the request.
+        the rehearsed plan. (4) A draw that fails during the request
+        breaks one of its conditions; with no such draw, the expected
+        outcome must not hold already before the request.
 
         A request of Wait lines alone commands no motion and passes.
         """
@@ -1216,29 +1193,8 @@ def build_continual_tools(
             draw for draw in reached
             if draw < len(rehearsal.wins) and rehearsal.wins[draw]
         ]
-        try:
-            rehearsed = parse_plan_lines(rehearsal.plan_text, ctx,
-                                         _level_task())
-        except ValueError:
-            rehearsed = []
-        end = match.start + len(parsed)
-        # A plan function's draws go on after the lines they share, so a
-        # request of those lines is a part of the plan.
-        whole = (_motion_lines(rehearsed) <= end and not rehearsal.open_ended)
         share = float(CFG.continual_rehearsal_win_share)
-        if (CFG.continual_partial_plan_any_win and not whole
-                and not _reaches_goal(rehearsal, rehearsed, last)):
-            if not won:
-                return _error_result(
-                    f"{head} none of the {len(reached)} draws that reach "
-                    "this request's expected outcome goes on to win the "
-                    "rehearsed plan, so nothing shows that the goal can "
-                    "still be reached after it. Rehearse the request "
-                    "followed by the rest of your plan, up to the goal; if "
-                    "the rest then fails in every draw, change the plan or "
-                    "tighten the expected outcome to what the rest needs. "
-                    "Nothing was charged." + _footer())
-        elif len(won) < share * len(reached) - 1e-9:
+        if len(won) < share * len(reached) - 1e-9:
             stuck = [draw for draw in reached if draw not in won]
             return _error_result(
                 f"{head} of the {len(reached)} draws that reach this "
@@ -1253,6 +1209,15 @@ def build_continual_tools(
                 f"{_draw_names(rehearsal, stuck)}. Nothing was charged." +
                 _footer())
         # (4) The conditions tell a failing draw from the others.
+        try:
+            rehearsed = parse_plan_lines(rehearsal.plan_text, ctx,
+                                         _level_task())
+        except ValueError:
+            rehearsed = []
+        end = match.start + len(parsed)
+        # A plan function's draws go on after the lines they share, so a
+        # request of those lines is a part of the plan.
+        whole = (_motion_lines(rehearsed) <= end and not rehearsal.open_ended)
         bad = []
         for draw in range(total):
             lost = (rehearsal.lost_lines[draw]

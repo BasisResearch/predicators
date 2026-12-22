@@ -213,15 +213,6 @@ class GlobalSettings:
     continual_plan_conditions_strict = False
     continual_condition_kept_share = 0.9
     continual_rehearsal_win_share = 0.75
-    # Whether, under continual_plan_conditions_strict, a request that is only
-    # a part of its rehearsed plan needs just one of the draws that reach its
-    # expected outcome to win the plan, in place of
-    # continual_rehearsal_win_share of them: the agent looks again after the
-    # part and rehearses the rest anew. A request that finishes the plan keeps
-    # that share, and so does one after which most winning draws have already
-    # reached the goal, whatever lines the plan adds behind it. The other
-    # conditions, and continual_rehearsal_safe_plan, stay as they are.
-    continual_partial_plan_any_win = False
     # Whether a motion request on a training level waits, charging
     # nothing, when the plan of its rehearsal from the current observation
     # wins in some draws and in fewer than continual_training_win_share of

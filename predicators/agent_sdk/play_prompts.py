@@ -373,16 +373,10 @@ def build_play_system_prompt(
                 sections.append(render("play_system", "rehearsal_margins"))
             if CFG.continual_plan_conditions_strict:
                 sections.append(
-                    render(
-                        "play_system",
-                        "plan_conditions_strict",
-                        kept=f"{CFG.continual_condition_kept_share:.0%}",
-                        continues=render(
-                            "play_system",
-                            "plan_continues_any"
-                            if CFG.continual_partial_plan_any_win else
-                            "plan_continues_share",
-                            win=f"{CFG.continual_rehearsal_win_share:.0%}")))
+                    render("play_system",
+                           "plan_conditions_strict",
+                           kept=f"{CFG.continual_condition_kept_share:.0%}",
+                           win=f"{CFG.continual_rehearsal_win_share:.0%}"))
             elif CFG.continual_plan_conditions_required:
                 sections.append(render("play_system", "plan_conditions"))
                 sections.append(

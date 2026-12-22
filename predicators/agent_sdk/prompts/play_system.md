@@ -303,19 +303,12 @@ A request of `Wait` lines alone passes.
 - Each motion line of the request carries a `during {...}` condition.
 - The last motion line of the request carries an expected outcome `-> {...}`.
 - Each condition of the request holds in at least __KEPT__ of all draws; a draw that did not reach the line counts as a failure, and so does a condition that the rehearsed plan does not carry.
-__CONTINUES__
+- Of the draws that reach the expected outcome, at least __WIN__ go on to win the rehearsed plan, so rehearse the request followed by the rest of your plan up to the goal.
 - When a draw fails during the request (a GAME_OVER, a failed skill, or a missed goal when the request ends the plan), at least one such draw breaks a condition of the request.
 - When no draw fails during the request, the expected outcome does not hold already before the request runs.
 
 Each refusal names the draws it is about with their parameter values.
 A failed rule points to the plan, the model or the condition: read what differs in the named draws before you choose which to change.
-
-<!-- section: plan_continues_share -->
-- Of the draws that reach the expected outcome, at least __WIN__ go on to win the rehearsed plan, so rehearse the request followed by the rest of your plan up to the goal.
-
-<!-- section: plan_continues_any -->
-- You may send only the first lines of a rehearsed plan, look at the real result, and rehearse the rest again from there. Rehearse such a request followed by the rest of your plan, up to the goal: at least one draw that reaches the expected outcome must go on to win.
-- A request that finishes the plan, or after which most winning draws have already reached the goal, needs more: at least __WIN__ of the draws that reach the expected outcome win.
 
 <!-- section: plan_function -->
 ### A plan that reacts: rehearse a plan function

@@ -85,7 +85,8 @@ On a test level, and on a training level after its first reset, a motion request
 
 - Each motion line of the request carries a `during {...}` condition.
 - The last motion line of the request carries an expected outcome `-> {...}`.
-- Each condition of the request holds in at least 90% of all draws; a draw that did not reach the line counts as a failure, and so does a condition that the rehearsed plan does not carry. - Of the draws that reach the expected outcome, at least 75% go on to win the rehearsed plan, so rehearse the request followed by the rest of your plan up to the goal.
+- Each condition of the request holds in at least 90% of all draws; a draw that did not reach the line counts as a failure, and so does a condition that the rehearsed plan does not carry.
+- Of the draws that reach the expected outcome, at least 75% go on to win the rehearsed plan, so rehearse the request followed by the rest of your plan up to the goal.
 - When a draw fails during the request (a GAME_OVER, a failed skill, or a missed goal when the request ends the plan), at least one such draw breaks a condition of the request.
 - When no draw fails during the request, the expected outcome does not hold already before the request runs.
 

@@ -507,31 +507,6 @@ def test_golden_continual_system_ablation(arm):
     utils.reset_config({})
 
 
-def test_gate_flags_change_what_the_prompt_says_of_the_gate():
-    """continual_partial_plan_any_win puts its rule into the system prompt, and
-    only when it is on."""
-    base = {
-        "continual_rehearsal_gate": True,
-        "belief_joint_draws": 16,
-        "continual_uncertainty_decisions": True,
-        "continual_plan_conditions_strict": True,
-        "continual_obs_noise_position": 0.005,
-    }
-    tools = ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES)
-    share = "at least 75% go on to win the rehearsed plan"
-    part = "You may send only the first lines of a rehearsed plan"
-    utils.reset_config(base)
-    text = play_prompts.build_play_system_prompt(tools)
-    assert share in text and part not in text
-    utils.reset_config({**base, "continual_partial_plan_any_win": True})
-    text = play_prompts.build_play_system_prompt(tools)
-    assert share not in text and part in text
-    assert "at least 75% of the draws that reach the expected outcome win" \
-        in text
-    assert not re.search(r"__[A-Z]+__", text)
-    utils.reset_config()
-
-
 def test_no_arm_reads_of_raw_control():
     """With raw control disallowed, the default, no system prompt names the
     tool, a raw action or the action space."""
