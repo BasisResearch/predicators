@@ -245,9 +245,9 @@ def run_rollout_sysid(
     from_cache = core is not None
     if core is None:
         # One template world serves every fork wave of the fit.
-        with fork_template(fit_env), reuse_replays(
-                bool(CFG.code_sim_learning_reuse_replays),
-                bool(CFG.code_sim_learning_reuse_physics)):
+        with fork_template(fit_env), reuse_replays(bool(
+                CFG.code_sim_learning_reuse_replays),
+                                                   record_physics=True):
             core = _compute_fit(fit_env, rollouts, physical_specs,
                                 residual_features, rules, rule_specs,
                                 latent_init, anchors, rms_cache, config,
