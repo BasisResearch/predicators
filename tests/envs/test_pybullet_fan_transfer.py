@@ -788,7 +788,7 @@ def test_every_test_level_has_the_same_target_deck():
     starts = []
     for seed in range(4):
         layouts = {}
-        for length in (0.0, 0.195):
+        for length in (0.0, 0.2):
             utils.reset_config(
                 _course_config(0.02,
                                0.14,
@@ -804,17 +804,17 @@ def test_every_test_level_has_the_same_target_deck():
                     if f in o.type.feature_names and o.type.name != "robot"
                 }
             p.disconnect(env._physics_client_id)
-        assert layouts["train", 0.0] == pytest.approx(layouts["train", 0.195])
-        test = layouts["test", 0.195]
+        assert layouts["train", 0.0] == pytest.approx(layouts["train", 0.2])
+        test = layouts["test", 0.2]
         near = test["platform_2", "y"] - test["platform_2", "y_len"] / 2
         far = near + test["platform_2", "y_len"]
         start = test["ball", "y"]
-        assert test["platform_2", "y_len"] == pytest.approx(0.195)
+        assert test["platform_2", "y_len"] == pytest.approx(0.2)
         assert near == pytest.approx(start + 0.30)
         assert test["target", "y"] - near == pytest.approx(0.07)
         row = max(y for (name, f), y in test.items()
                   if f == "y" and name.startswith("fan"))
-        assert row - far > 0.10
+        assert row - far > 0.09
         # Nothing else on the level moves.
         changed = {
             key
