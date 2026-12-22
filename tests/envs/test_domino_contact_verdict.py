@@ -88,8 +88,11 @@ def test_the_goal_text_states_the_rule_in_force() -> None:
 
 @pytest.mark.parametrize(
     "generate, ending",
-    [("_generate_train_tasks", "the attempt ends and does not count."),
-     ("_generate_test_tasks", "the level is lost.")])
+    [("_generate_train_tasks", "the attempt ends and does not count. If "
+      "a push topples other dominoes but not the purple one, this attempt can "
+      "no longer count; reset to try again."),
+     ("_generate_test_tasks", "the level is lost. If a push topples other "
+      "dominoes but not the purple one, the level can no longer be won.")])
 def test_the_goal_says_what_a_rejected_solve_does(monkeypatch: Any,
                                                   generate: str,
                                                   ending: str) -> None:

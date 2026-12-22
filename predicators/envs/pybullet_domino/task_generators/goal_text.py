@@ -35,13 +35,19 @@ CONTACT_VERIFICATION_NL = (
 # (CFG.domino_goal_names_rehearsal).
 REHEARSAL_REPLAY_NL = " A rehearsal always makes that replay."
 
-# What a solve that the evaluator rejects does to the level. A test level
-# has no resets.
+# What a solve that the evaluator rejects does to the level, and what a
+# cascade that stops short does: the dominoes it felled break the rule that
+# the scene stays standing until the winning push. A test level has no
+# resets.
 _REJECTED_NL = (" If the purple domino topples after any of these rules is "
                 "broken, ")
-REJECTED_IN_TRAINING_NL = (_REJECTED_NL +
-                           "the attempt ends and does not count.")
-REJECTED_IN_TEST_NL = _REJECTED_NL + "the level is lost."
+_STOPS_SHORT_NL = (
+    " If a push topples other dominoes but not the purple one, ")
+REJECTED_IN_TRAINING_NL = (
+    _REJECTED_NL + "the attempt ends and does not count." + _STOPS_SHORT_NL +
+    "this attempt can no longer count; reset to try again.")
+REJECTED_IN_TEST_NL = (_REJECTED_NL + "the level is lost." + _STOPS_SHORT_NL +
+                       "the level can no longer be won.")
 
 
 def configured(goal_nl: str) -> str:
