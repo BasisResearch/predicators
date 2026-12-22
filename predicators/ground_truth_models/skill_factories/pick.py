@@ -46,6 +46,7 @@ from typing import Callable, Optional, Sequence, Tuple
 
 import numpy as np
 
+from predicators import utils
 from predicators.ground_truth_models.skill_factories.base import Phase, \
     PhaseAction, PhaseSkill, SkillConfig, TargetPoseFn, build_params_space
 from predicators.ground_truth_models.skill_factories.move_to import \
@@ -69,6 +70,14 @@ _PICK_PARAMS = [
 # pad has started to tip drops millimetres at once, well before it
 # passes its tipping point, so stopping here leaves it standing.
 _DESCEND_DISTURBANCE_TOL = 0.004
+
+
+def _nothing_held_error(state: State) -> Optional[Tuple[str, str]]:
+    """The failure of a pick that ends with no object in the hand."""
+    if utils.held_object(state) is not None:
+        return None
+    return ("the fingers closed on nothing: no object is held at the end of "
+            "the lift", "The fingers closed, but the hand holds no object.")
 
 
 def create_pick_skill(
@@ -111,6 +120,7 @@ def create_pick_skill(
            toward it and is never reached. Where a grasp lands on a
            handle varies by millimetres with the arm's path, so a
            lift that follows the object fails or succeeds by chance.
+           A lift that ends with no object held fails the option.
 
     Continuous parameters:
         ``(grasp_z_offset,)`` -- offset added to z returned by
@@ -332,6 +342,7 @@ def create_pick_skill(
             _slight_lift_pose,
             "closed",
             allow_shallow_held_object_contacts=True,
+            outcome_error_fn=_nothing_held_error,
             verify_fn=_object_rose_with_gripper if verify_lift else None,
             verify_failure_msg=(
                 "grasp verification failed: the object did not rise "

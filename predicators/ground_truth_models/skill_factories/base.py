@@ -475,6 +475,13 @@ class Phase:
     # object did not rise with the gripper: pressing on only defers the
     # failure to a downstream option with less context to report it.
     verify_failure_msg: Optional[str] = None
+    # What the phase must have reached when it ends. Called at its end; a
+    # returned ``(detail, public)`` pair ends the option there with an
+    # ``OptionExecutionFailure``: ``detail`` for the logs, ``public`` for
+    # the agent (see ``utils.PUBLIC_REASON``). Unlike ``verify_fn`` it has
+    # no retry, and a stalled stroke that meets it is still a stall.
+    outcome_error_fn: Optional[Callable[[State], Optional[Tuple[str,
+                                                                str]]]] = None
 
 
 class PhaseSkill:
@@ -570,6 +577,13 @@ class PhaseSkill:
                 memory[dwell_key] = dwelled + 1
                 return self._execute_phase(phase, state, memory, objects,
                                            params)
+            error = None if phase.outcome_error_fn is None else \
+                phase.outcome_error_fn(state)
+            if error is not None:
+                detail, public = error
+                raise utils.OptionExecutionFailure(
+                    f"[{self._name}/{phase.name}] {detail}",
+                    info={utils.PUBLIC_REASON: public})
             retry_action = self._maybe_retry_phase(phase, state, memory,
                                                    objects, params)
             if retry_action is not None:
@@ -624,7 +638,11 @@ class PhaseSkill:
         # honest failure is still pending, the option is not done -- the
         # next policy call resolves it (rewinds, or raises
         # verify_failure_msg). Only a best-effort phase (no failure
-        # message, budget spent) terminates unverified.
+        # message, budget spent) terminates unverified. The same goes for
+        # an outcome the phase did not reach (outcome_error_fn).
+        if phase.outcome_error_fn is not None and \
+                phase.outcome_error_fn(state) is not None:
+            return False
         if phase.verify_fn is None:
             return True
         if phase.verify_fn(state, objects, params, self._config):
@@ -1279,6 +1297,7 @@ class PhaseSkill:
                     # option's parameters is itself infeasible - no path
                     # could ever reach it, so say that instead of blaming
                     # path planning.
+                    info = None
                     if any(
                             d.startswith("GOAL")
                             for d in self._last_plan_diagnostics):
@@ -1302,12 +1321,18 @@ class PhaseSkill:
                         headline = (
                             "start configuration in collision: the robot "
                             "begins this phase already in contact")
+                        info = {
+                            utils.PUBLIC_REASON:
+                            "The move could not start: the hand, or what it "
+                            "holds, is pressed against something."
+                        }
                     else:
                         headline = ("motion planning failed (no "
                                     "collision-free path)")
                     raise utils.OptionExecutionFailure(
                         f"[{self._name}/{phase.name}] BiRRT collision: "
-                        f"{headline}.{detail}")
+                        f"{headline}.{detail}",
+                        info=info)
             else:
                 # Skip the first waypoint — BiRRT includes the start
                 # position (current joints) as traj[0].  Commanding the

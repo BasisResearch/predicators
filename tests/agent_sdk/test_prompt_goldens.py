@@ -519,3 +519,17 @@ def test_no_arm_reads_of_raw_control():
             r"env_step|[Rr]aw (control|action|joint)|"
             r"action.space", text)
         assert found is None, (path, found)
+
+
+@pytest.mark.parametrize("advice", [True, False])
+def test_the_run_rules_speak_of_time_only_under_a_limit(advice: bool) -> None:
+    """A run with no limit on its time does not mention it."""
+    utils.reset_config({"continual_wall_clock_hours": 48.0})
+    limited = play_prompts.render_protocol(advice)  # pylint: disable=protected-access
+    assert "but uses wall-clock time." in limited
+    assert "reset availability, wall-clock time, and any" in limited
+    utils.update_config({"continual_wall_clock_hours": 0.0})
+    free = play_prompts.render_protocol(advice)  # pylint: disable=protected-access
+    assert "time" not in free.split("`GAME_OVER`")[0]
+    assert "costs no environment steps or resets.\n" in free
+    assert "reset availability, and any episode horizon" in free

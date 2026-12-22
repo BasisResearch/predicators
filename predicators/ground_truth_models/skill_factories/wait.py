@@ -91,12 +91,12 @@ def create_wait_option(
 
         current_joint = config.fingers_state_to_joint(
             robot, state.get(robot_obj, "fingers"))
-        if utils.held_object(state) is not None:
-            finger_delta = 0.0
-        elif current_joint > mid_point:  # currently open -- nudge open
-            finger_delta = config.finger_action_nudge_magnitude
-        else:  # currently closed -- nudge closed
+        if current_joint <= mid_point:  # currently closed -- nudge closed
             finger_delta = -config.finger_action_nudge_magnitude
+        elif utils.held_object(state) is None:  # open -- nudge open
+            finger_delta = config.finger_action_nudge_magnitude
+        else:  # a wide object in the hand -- keep the fingers there
+            finger_delta = 0.0
 
         pb_state = cast(utils.PyBulletState, state)
         joint_positions = pb_state.joint_positions.copy()

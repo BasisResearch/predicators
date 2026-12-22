@@ -29,7 +29,7 @@ Example::
     )
 """
 
-from typing import Callable, Optional, Sequence, Set, Tuple
+from typing import Callable, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 import pybullet as p
@@ -39,7 +39,7 @@ from predicators.ground_truth_models.skill_factories.base import \
     _RELEASE_CLEAR_SLACK, _RELEASE_OPEN_STEP, Phase, PhaseAction, PhaseSkill, \
     SkillConfig, build_params_space
 from predicators.ground_truth_models.skill_factories.move_to import \
-    make_move_to_phase
+    TargetPoseFn, make_move_to_phase
 from predicators.structs import Array, Object, ParameterizedOption, State, Type
 
 # Contact distances below this count as touching for the guarded
@@ -111,6 +111,156 @@ def _held_assembly_contact_force(state: State) -> float:
     """
     return sum(cp[9] for cp in _held_assembly_external_contacts(state)
                if cp[8] < _SETTLE_CONTACT_DIST)
+
+
+def _open_fingers_target(
+    state: State,
+    objects: Sequence[Object],
+    params: Array,
+    cfg: SkillConfig,
+) -> Tuple[float, float]:
+    del params
+    robot_obj = objects[0]
+    current = cfg.fingers_state_to_joint(cfg.robot,
+                                         state.get(robot_obj, "fingers"))
+    target = cfg.open_fingers_joint
+    return current, target
+
+
+def _current_fingers(state: State, robot_obj: Object,
+                     cfg: SkillConfig) -> float:
+    return cfg.fingers_state_to_joint(cfg.robot,
+                                      state.get(robot_obj, "fingers"))
+
+
+def _release_open_target(
+    state: State,
+    objects: Sequence[Object],
+    params: Array,
+    cfg: SkillConfig,
+) -> Tuple[float, float]:
+    # One anchored opening step from the measured grasp width - big
+    # enough to exceed every env's _finger_action_tol so the
+    # simulator drops the grasp constraint on the first action; the
+    # phase terminates (via _nothing_held) as soon as the state
+    # reflects the release, so the width stays bounded by
+    # grasp + _RELEASE_OPEN_STEP. Anchored (see
+    # Phase.anchor_finger_target) so the target does not ratchet
+    # while waiting for is_held to flip.
+    del params
+    current = _current_fingers(state, objects[0], cfg)
+    return current, min(cfg.open_fingers_joint, current + _RELEASE_OPEN_STEP)
+
+
+def _clear_fingers_target(
+    state: State,
+    objects: Sequence[Object],
+    params: Array,
+    cfg: SkillConfig,
+) -> Tuple[float, float]:
+    # Anchored at phase entry (see Phase.anchor_finger_target): the
+    # width at which the release was observed, plus slack so the pads
+    # clear the released object before the hold-width retreat.
+    del params
+    current = _current_fingers(state, objects[0], cfg)
+    return current, min(cfg.open_fingers_joint, current + _RELEASE_CLEAR_SLACK)
+
+
+def _nothing_held(
+    state: State,
+    objects: Sequence[Object],
+    params: Array,
+    cfg: SkillConfig,
+) -> bool:
+    del objects, params, cfg
+    for obj in state:
+        if "is_held" in obj.type.feature_names and \
+                state.get(obj, "is_held") > 0.5:
+            return False
+    return True
+
+
+def _release_phases(config: SkillConfig, retreat_pose: TargetPoseFn,
+                    from_release_point: bool) -> List[Phase]:
+    """Let go where the hand is, then lift straight to ``retreat_pose``.
+
+    With ``from_release_point`` that pose is read once, at the start of
+    the lift (see ``retreat_from_release_point`` of
+    ``create_place_skill``).
+    """
+    # With release_until_ungrasped, the drop-pose opening is
+    # grasp-relative instead of full-span: open gradually until the
+    # simulator drops the grasp constraint, open a few millimetres more
+    # to clear the pads, retreat HOLDING that width (an "open" nudge
+    # would keep widening next to the placed object's neighbors, and a
+    # "closed" nudge would re-pinch it), and only open fully once back
+    # at transport height, clear of the scene.
+    if config.release_until_ungrasped:
+        return [
+            Phase(
+                name="OpenFingers",
+                action_type=PhaseAction.CHANGE_FINGERS,
+                target_fn=_release_open_target,
+                finger_direction="open",
+                terminal_fn=_nothing_held,
+                anchor_finger_target=True,
+            ),
+            Phase(
+                name="ClearFingers",
+                action_type=PhaseAction.CHANGE_FINGERS,
+                target_fn=_clear_fingers_target,
+                finger_direction="open",
+                anchor_finger_target=True,
+                # The default grasp_tol accepts ~2 cm of finger error -
+                # wider than the whole clear-slack travel, which would
+                # terminate the phase before the fingers move.
+                finger_tol=1e-6,
+            ),
+            # Straight vertical lift back to transport height by
+            # incremental IK, never a planned path. Retreat only rises
+            # from the gripper's current xy (``_retreat_pose``), so it
+            # never needs to route around anything: a BiRRT retreat here
+            # can instead fail to plan - stranding the arm at hold width
+            # straddling the just-released object, so ``FullyOpenFingers``
+            # never runs and the next motion drags it - or detour
+            # laterally and rake the scene. A straight lift moves only up
+            # and off the object, then opens clear of the neighbours at
+            # transport height (domino seed-0 L2, 2026-09-07: a planned
+            # Retreat failed and left the gripper pinching a placed
+            # domino, and the recovery move swept a staged blue off the
+            # table before the push, voiding an otherwise-clean cascade).
+            make_move_to_phase(
+                "Retreat",
+                retreat_pose,
+                "hold",
+                use_motion_planning=False,
+                freeze_target=from_release_point,
+                relax_orientation_at_joint_limits=from_release_point),
+            Phase(
+                name="FullyOpenFingers",
+                action_type=PhaseAction.CHANGE_FINGERS,
+                target_fn=_open_fingers_target,
+                finger_direction="open",
+            ),
+        ]
+    return [
+        Phase(
+            name="OpenFingers",
+            action_type=PhaseAction.CHANGE_FINGERS,
+            target_fn=_open_fingers_target,
+            finger_direction="open",
+        ),
+        # Straight vertical lift (see the partial-release Retreat):
+        # rise from the gripper's xy by incremental IK, never a
+        # planned detour that could rake the scene as the fingers open.
+        make_move_to_phase(
+            "Retreat",
+            retreat_pose,
+            "open",
+            use_motion_planning=False,
+            freeze_target=from_release_point,
+            relax_orientation_at_joint_limits=from_release_point),
+    ]
 
 
 # Canonical continuous parameters for Place.
@@ -290,70 +440,6 @@ def create_place_skill(
 
     params_space, params_description = build_params_space(param_defs)
 
-    def _open_fingers_target(
-        state: State,
-        objects: Sequence[Object],
-        params: Array,
-        cfg: SkillConfig,
-    ) -> Tuple[float, float]:
-        del params
-        robot_obj = objects[0]
-        current = cfg.fingers_state_to_joint(cfg.robot,
-                                             state.get(robot_obj, "fingers"))
-        target = cfg.open_fingers_joint
-        return current, target
-
-    def _current_fingers(state: State, robot_obj: Object,
-                         cfg: SkillConfig) -> float:
-        return cfg.fingers_state_to_joint(cfg.robot,
-                                          state.get(robot_obj, "fingers"))
-
-    def _release_open_target(
-        state: State,
-        objects: Sequence[Object],
-        params: Array,
-        cfg: SkillConfig,
-    ) -> Tuple[float, float]:
-        # One anchored opening step from the measured grasp width - big
-        # enough to exceed every env's _finger_action_tol so the
-        # simulator drops the grasp constraint on the first action; the
-        # phase terminates (via _nothing_held) as soon as the state
-        # reflects the release, so the width stays bounded by
-        # grasp + _RELEASE_OPEN_STEP. Anchored (see
-        # Phase.anchor_finger_target) so the target does not ratchet
-        # while waiting for is_held to flip.
-        del params
-        current = _current_fingers(state, objects[0], cfg)
-        return current, min(cfg.open_fingers_joint,
-                            current + _RELEASE_OPEN_STEP)
-
-    def _clear_fingers_target(
-        state: State,
-        objects: Sequence[Object],
-        params: Array,
-        cfg: SkillConfig,
-    ) -> Tuple[float, float]:
-        # Anchored at phase entry (see Phase.anchor_finger_target): the
-        # width at which the release was observed, plus slack so the pads
-        # clear the released object before the hold-width retreat.
-        del params
-        current = _current_fingers(state, objects[0], cfg)
-        return current, min(cfg.open_fingers_joint,
-                            current + _RELEASE_CLEAR_SLACK)
-
-    def _nothing_held(
-        state: State,
-        objects: Sequence[Object],
-        params: Array,
-        cfg: SkillConfig,
-    ) -> bool:
-        del objects, params, cfg
-        for obj in state:
-            if "is_held" in obj.type.feature_names and \
-                    state.get(obj, "is_held") > 0.5:
-                return False
-        return True
-
     def _held_offset(state: State, robot_obj: Object, target_yaw: float,
                      cfg: SkillConfig) -> Tuple[float, float, float]:
         """(EE - held object) offset at the target yaw, or zeros if nothing
@@ -435,15 +521,6 @@ def create_place_skill(
         robot = objects[0]
         return (state.get(robot, "x"), state.get(robot, "y"),
                 _travel_z(params, cfg), _yaw(params))
-
-    # With release_until_ungrasped, the drop-pose opening is
-    # grasp-relative instead of full-span: open gradually until the
-    # simulator drops the grasp constraint, open a few millimetres more
-    # to clear the pads, retreat HOLDING that width (an "open" nudge
-    # would keep widening next to the placed object's neighbors, and a
-    # "closed" nudge would re-pinch it), and only open fully once back
-    # at transport height, clear of the scene.
-    partial_release = config.release_until_ungrasped
 
     def _settle_pose(
         state: State,
@@ -592,78 +669,51 @@ def create_place_skill(
                                                else "MoveToDrop"),
                                max_retries=(verify_max_retries if verify_xy_tol
                                             is not None else 0)))
-    if partial_release:
-        phases.extend([
-            Phase(
-                name="OpenFingers",
-                action_type=PhaseAction.CHANGE_FINGERS,
-                target_fn=_release_open_target,
-                finger_direction="open",
-                terminal_fn=_nothing_held,
-                anchor_finger_target=True,
-            ),
-            Phase(
-                name="ClearFingers",
-                action_type=PhaseAction.CHANGE_FINGERS,
-                target_fn=_clear_fingers_target,
-                finger_direction="open",
-                anchor_finger_target=True,
-                # The default grasp_tol accepts ~2 cm of finger error -
-                # wider than the whole clear-slack travel, which would
-                # terminate the phase before the fingers move.
-                finger_tol=1e-6,
-            ),
-            # Straight vertical lift back to transport height by
-            # incremental IK, never a planned path. Retreat only rises
-            # from the gripper's current xy (``_retreat_pose``), so it
-            # never needs to route around anything: a BiRRT retreat here
-            # can instead fail to plan - stranding the arm at hold width
-            # straddling the just-released object, so ``FullyOpenFingers``
-            # never runs and the next motion drags it - or detour
-            # laterally and rake the scene. A straight lift moves only up
-            # and off the object, then opens clear of the neighbours at
-            # transport height (domino seed-0 L2, 2026-09-07: a planned
-            # Retreat failed and left the gripper pinching a placed
-            # domino, and the recovery move swept a staged blue off the
-            # table before the push, voiding an otherwise-clean cascade).
-            make_move_to_phase(
-                "Retreat",
-                _retreat_pose,
-                "hold",
-                use_motion_planning=False,
-                freeze_target=retreat_from_release_point,
-                relax_orientation_at_joint_limits=retreat_from_release_point),
-            Phase(
-                name="FullyOpenFingers",
-                action_type=PhaseAction.CHANGE_FINGERS,
-                target_fn=_open_fingers_target,
-                finger_direction="open",
-            ),
-        ])
-    else:
-        phases.extend([
-            Phase(
-                name="OpenFingers",
-                action_type=PhaseAction.CHANGE_FINGERS,
-                target_fn=_open_fingers_target,
-                finger_direction="open",
-            ),
-            # Straight vertical lift (see the partial-release Retreat):
-            # rise from the gripper's xy by incremental IK, never a
-            # planned detour that could rake the scene as the fingers open.
-            make_move_to_phase(
-                "Retreat",
-                _retreat_pose,
-                "open",
-                use_motion_planning=False,
-                freeze_target=retreat_from_release_point,
-                relax_orientation_at_joint_limits=retreat_from_release_point),
-        ])
+    phases.extend(
+        _release_phases(config, _retreat_pose, retreat_from_release_point))
 
     return PhaseSkill(name,
                       types,
                       params_space,
                       config,
                       phases,
+                      params_description=params_description,
+                      base_mode="home").build()
+
+
+def create_release_skill(
+    name: str,
+    types: Sequence[Type],
+    config: SkillConfig,
+    param_def: Tuple[str, float, float],
+) -> ParameterizedOption:
+    """Let go where the hand is, and lift the hand straight up.
+
+    The end of a place, with no move before it: the fingers open at the
+    hand's present pose and the hand rises to the height that the one
+    parameter gives, or stays at its height when it is above that. No
+    phase plans a path, so a start in contact cannot refuse the skill.
+    It is the way out for a hand that is jammed on what it holds: every
+    skill that begins with a planned move refuses such a start.
+    """
+    params_space, params_description = build_params_space([param_def])
+
+    def _retreat_pose(
+        state: State,
+        objects: Sequence[Object],
+        params: Array,
+        cfg: SkillConfig,
+    ) -> Tuple[float, float, float, float]:
+        del cfg
+        robot = objects[0]
+        z = state.get(robot, "z")
+        return (state.get(robot, "x"), state.get(robot, "y"),
+                max(z, float(params[0])), state.get(robot, "wrist"))
+
+    return PhaseSkill(name,
+                      types,
+                      params_space,
+                      config,
+                      _release_phases(config, _retreat_pose, True),
                       params_description=params_description,
                       base_mode="home").build()

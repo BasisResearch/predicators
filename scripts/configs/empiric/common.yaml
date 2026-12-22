@@ -39,7 +39,7 @@ FLAGS:
   experiment_protocol: continual
   continual_levels: train_then_test
   continual_steps_per_level: 5000
-  continual_wall_clock_hours: 48.0
+  continual_wall_clock_hours: 0.0  # no limit: the step cap alone ends a run
   continual_render: true
   continual_make_video: true
   test_fresh_env_per_episode: true

@@ -116,7 +116,7 @@ The clips on the project page come from the benchmark settings or from scripted 
 - `"primitive"` is one domain-general library, identical in every environment that supports it: `MoveTo[x, y, z, yaw, tilt]`, `MoveLinear[dx, dy, dz, step]`, `MoveUntilContact[dx, dy, dz, step]`, `Gripper[width, force]` and `Wait[steps]` (see [`skill_factories/primitives.py`](../ground_truth_models/skill_factories/primitives.py)).
   The agent supplies the grasp points, push strokes and release moments itself.
   Balloons, Boil, Bridge, Domino and Fan support it.
-- `"general"` is the level between the two, with the same skills in every environment that supports the primitive library: `MoveTo[x, y, z, yaw, travel_z]`, `Pick[x, y, z, yaw, travel_z, descend_fingers]`, `Place[x, y, z, yaw, travel_z]`, `Push[x, y, z, yaw, travel_z, push_distance]` and `Wait[steps]` (see [`skill_factories/general.py`](../ground_truth_models/skill_factories/general.py)).
+- `"general"` is the level between the two, with the same skills in every environment that supports the primitive library: `MoveTo[x, y, z, yaw, travel_z]`, `Pick[x, y, z, yaw, travel_z, descend_fingers]`, `Place[x, y, z, yaw, travel_z]`, `Push[x, y, z, yaw, travel_z, push_distance]`, `Release[travel_z]` and `Wait[steps]` (see [`skill_factories/general.py`](../ground_truth_models/skill_factories/general.py)).
   The motion is that of the composite skills, and the agent supplies the grasp, release and push poses.
 
 Parameters of the general skills, in order.
@@ -139,10 +139,12 @@ Positions are world coordinates in metres, and angles are in radians.
 | | `yaw` | Direction of the push: the hand moves along `(sin(yaw), cos(yaw))`. |
 | | `travel_z` | Travel height before the descent. |
 | | `push_distance` | How far the hand moves along the push direction. |
+| `Release` | `travel_z` | Height the hand rises to after the fingers open where it is. It works from any pose, also when the hand is jammed on what it holds. |
 | `Wait` | `steps` | Number of steps to hold still. |
 
 The lift after a grasp is fixed at 3 cm.
 Pick does not check that the object rose, and Place does not lower until contact.
+A Pick that ends with nothing in the hand fails.
 
 ## Per-environment configuration
 

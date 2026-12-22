@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, List, \
 import numpy as np
 
 from predicators.agent_sdk.belief_probe import _ProbeCore
-from predicators.agent_sdk.play_prompts import render_grammar, render_tool_list
+from predicators.agent_sdk.play_prompts import render_grammar, \
+    render_protocol, render_tool_list
 from predicators.agent_sdk.prompt_templates import render
 from predicators.agent_sdk.sandbox_setup import ReferenceFiles
 from predicators.agent_sdk.tools import _SnapshotTarget
@@ -147,7 +148,7 @@ class AgentContinualProgramWorldModelApproach(ContinualPlayMixin,
         invent = CFG.program_world_model_invent_predicates
         sections = [
             render("play_system", "identity_model_free"),
-            render("play_system", "protocol"),
+            render_protocol(),
             # With no invented predicate, the reading of the atoms the
             # direct arms have.
             render("play_system",

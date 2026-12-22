@@ -9,6 +9,7 @@ Available factories
 -------------------
 - ``create_pick_skill``   -- Pick up an object.
 - ``create_place_skill``  -- Place a held object.
+- ``create_release_skill``-- Let go where the hand is and lift it.
 - ``create_push_skill``   -- Push through waypoints.
 - ``create_pour_skill``   -- Pour from a held container.
 - ``create_move_to_skill``-- Move EE to a target pose.
@@ -87,7 +88,7 @@ from predicators.ground_truth_models.skill_factories.move_to import \
 from predicators.ground_truth_models.skill_factories.pick import \
     create_pick_skill
 from predicators.ground_truth_models.skill_factories.place import \
-    create_place_skill
+    create_place_skill, create_release_skill
 from predicators.ground_truth_models.skill_factories.pour import \
     create_pour_skill
 from predicators.ground_truth_models.skill_factories.primitives import \
@@ -111,6 +112,7 @@ __all__ = [
     "make_move_to_phase",
     "create_pick_skill",
     "create_place_skill",
+    "create_release_skill",
     "create_pour_skill",
     "create_push_skill",
     "create_wait_option",

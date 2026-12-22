@@ -434,7 +434,7 @@ ENVS:
       fan_test_mirror_x: true
       fan_far_row_setback: 0.10
   # The settings above with the general skill library: MoveTo, Pick,
-  # Place, Push and Wait, each with every target given as parameters.
+  # Place, Push, Release and Wait, each with every target given as parameters.
   # The switch type is not hidden from the agent's state view here,
   # since a push on a switch needs the pose of the switch.
   domino_turn_v2_general:

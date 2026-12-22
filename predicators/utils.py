@@ -1610,6 +1610,12 @@ class ExceptionWithInfo(Exception):
         self.info = info
 
 
+# The key of an option failure's ``info`` for the reason an agent may read. It
+# says what kind of thing went wrong and gives no contact or distance the
+# agent could not see.
+PUBLIC_REASON = "public_reason"
+
+
 class OptionExecutionFailure(ExceptionWithInfo):
     """An exception raised by an option policy in the course of execution."""
 

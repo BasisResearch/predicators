@@ -549,8 +549,9 @@ def test_arm_reads_nothing_about_what_it_lacks(arm: str, env_name: str,
         assert f"{heading}\n\n" in texts[query], query
     assert "Recorded episodes so far: 0 (0 steps)" in texts["first query"]
     if env_name == "pybullet_domino":
-        # The goal states the rule on the push and stops there.
-        assert "topples that needed the arm's body earn nothing.\n" in \
+        # The goal states the rule on the push, then the rules of the
+        # attempt.
+        assert "topples that needed the arm's body earn nothing. " in \
             texts["first query"]
     violations = _violations(arm, texts)
     # The reports of the task and of the score carry the domain's own
