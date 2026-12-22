@@ -103,6 +103,9 @@ MODEL_CHECKS: Settings = {
     # A training-level plan that can win waits until it wins in most
     # draws, so the model is ready before the level ends.
     "continual_training_ready_gate": True,
+    # A training level won in pieces stays open until a whole plan passes
+    # a rehearsal from the level's start.
+    "continual_training_whole_plan_check": True,
     # A rehearsal takes a plan function, whose draws each choose their
     # lines from what the lines before left.
     "continual_plan_function": True,
