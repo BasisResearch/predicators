@@ -146,16 +146,16 @@ def _get_current_ee_pose(state: State, robot_obj: Object) -> Pose:
 
 def _get_finger_status(state: State, robot_obj: Object,
                        cfg: SkillConfig) -> str:
-    """Infer 'open' or 'closed' from the current finger state, or 'hold' with
-    an object in the hand: a wide object keeps the fingers nearer to open than
-    to closed, and an opening command would drop it."""
-    if utils.held_object(state) is not None:
-        return "hold"
+    """Infer 'open' or 'closed' from the current finger state.
+
+    A wide object in the hand keeps the fingers nearer to open than to
+    closed, and an opening command would drop it: 'hold' then.
+    """
     current_fingers = state.get(robot_obj, "fingers")
     finger_joint = cfg.fingers_state_to_joint(cfg.robot, current_fingers)
     if abs(finger_joint - cfg.open_fingers_joint) < \
             abs(finger_joint - cfg.closed_fingers_joint):
-        return "open"
+        return "open" if utils.held_object(state) is None else "hold"
     return "closed"
 
 

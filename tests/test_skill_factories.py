@@ -18,7 +18,7 @@ from predicators.ground_truth_models.skill_factories.base import \
     _BIRRT_HOLD_KEY, _BIRRT_STEP_KEY, _BIRRT_TRAJ_KEY, Phase, PhaseAction, \
     PhaseSkill, SkillConfig, _fmt_option_params
 from predicators.ground_truth_models.skill_factories.move_to import \
-    create_move_to_skill, make_move_to_phase
+    _get_finger_status, create_move_to_skill, make_move_to_phase
 from predicators.ground_truth_models.skill_factories.pick import \
     create_pick_skill
 from predicators.ground_truth_models.skill_factories.place import \
@@ -1243,6 +1243,29 @@ class TestWaitOption:
                                  obj=block,
                                  obj_xyz=(0.5, 0.0, 0.0))
             assert not grounded.terminal(state)
+
+    @pytest.mark.parametrize("closed", [True, False])
+    def test_a_held_object_never_opens_the_hand_and_keeps_its_grip(
+            self, robot_scene, closed):
+        """With an object in the hand, fingers near closed keep pressing on it,
+        and fingers near open, on a wide object, stay where they are."""
+        _, robot = robot_scene
+        config = _make_config(robot)
+        block_type = Type("block", ["is_held"])
+        robot_obj, block = _make_robot_obj(), Object("block0", block_type)
+        finger = _CLOSED_STATE if closed else _OPEN_STATE
+        state = _build_state(robot_obj, robot, *_EE_HOME, finger_state=finger)
+        state.data[block] = np.array([1.0], dtype=np.float32)
+        option = create_wait_option("Wait",
+                                    config, _ROBOT_TYPE).ground([robot_obj],
+                                                                np.zeros(0))
+        assert option.initiable(state)
+        moved = option.policy(state).arr[robot.left_finger_joint_idx] - \
+            state.joint_positions[robot.left_finger_joint_idx]
+        nudge = config.finger_action_nudge_magnitude
+        assert moved == pytest.approx(-nudge if closed else 0.0, abs=1e-6)
+        assert _get_finger_status(state, robot_obj,
+                                  config) == ("closed" if closed else "hold")
 
     def test_wait_custom_name(self, robot_scene):
         """Test wait custom name."""
