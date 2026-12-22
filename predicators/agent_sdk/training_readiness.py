@@ -2,10 +2,12 @@
 (``continual_training_ready_gate``).
 
 A win ends a training level, and a test level allows no experiment. The
-win share of one rehearsal misses this, a flag of its own:
+win share of one rehearsal misses these, each a flag of its own:
 
 - ``continual_training_ready_after_wait``: a push that wins in no draw can
   still win during the Wait that follows it.
+- ``continual_training_ready_whole_plan``: the rehearsal starts from the
+  current state, so late in an episode it scores the plan's last lines.
 
 The checks here never leave a run without a request that passes: a motion that
 wins in no draw passes, a check that cannot run lets the request through,
@@ -68,6 +70,15 @@ class TrainingReadiness:
         """Count a refusal of one of these checks."""
         if self.refused_at is None:
             self.refused_at = _Since(self._knowledge(), run_steps)
+
+    def best_from_start(self) -> Optional[float]:
+        """The largest share of draws a plan won in from the level's start on
+        the model as it is now, or None when none was rehearsed."""
+        now = self._knowledge()
+        return max((sum(done.wins) / len(done.wins)
+                    for done in self.ctx.start_rehearsals
+                    if done.wins and done.knowledge == now),
+                   default=None)
 
     def after_wait(self, match: LiveRehearsal,
                    text: str) -> Optional[LiveRehearsal]:

@@ -1212,8 +1212,18 @@ def test_a_reached_level_s_start_pools_its_episodes_opening_frames(
                 error = abs(
                     pooled.get(block, "pose") - truth.get(block, "pose"))
                 assert error < 4 * sigma / np.sqrt(12)
+            # Draws of the level in progress spread around its start, and a
+            # second call returns the same ones.
+            here = session.observed_tasks()[1].init
+            draws = session.start_draws(200)
+            block = next(o for o in here if o.type.name == "block")
+            poses = [draw.get(block, "pose") for draw in draws]
+            assert abs(np.mean(poses) - here.get(block, "pose")) < sigma / 2
+            assert 0.0 < np.std(poses) < 1.5 * sigma
+            assert session.start_draws(3)[2].allclose(draws[2])
             utils.update_config({"continual_pooled_level_init": False})
             assert session.observed_tasks()[0].init.allclose(episodes[0][0])
+            assert not session.start_draws(3)
             utils.update_config({"continual_pooled_level_init": True})
             OracleLevelPlayer(approach).play_level(session)
             seen["ok"] = True

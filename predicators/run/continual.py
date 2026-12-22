@@ -528,6 +528,10 @@ class ProtocolSession:
         """The recording index of the level in progress."""
         return self._run.index_entries()
 
+    def start_draws(self, num: int) -> List[State]:
+        """``num`` draws of where the bodies of the level in progress start."""
+        return self._run.start_draws(num)
+
     def skill_record(self) -> Dict[str, Tuple[int, int]]:
         """Per skill name, how many of this run's real calls of it, over every
         level so far, succeeded and how many failed; a call an episode's end
@@ -625,7 +629,8 @@ class ContinualRun:
         self._prefix_cache: Dict[Tuple[int, int], Dict[int, State]] = {}
         # A level's pooled initial frame, keyed by the level and the
         # opening frames each of its episodes had (level_initial_frame).
-        self._initial_cache: Dict[Tuple[int, Tuple[int, ...]], State] = {}
+        self._initial_cache: Dict[Tuple[int, Tuple[int, ...]],
+                                  BeliefFrame] = {}
         # The execution-time belief (observation_belief.py) rides on a
         # declared channel only: with exact observations the frame is
         # the belief, and an undeclared channel is the agent's problem.
@@ -844,6 +849,12 @@ class ContinualRun:
         (:func:`observation_belief.initial_frame_belief`)."""
         if not (CFG.continual_pooled_level_init and self._belief_on):
             return episodes[0][0].copy()
+        return self._level_initial_belief(level, episodes).frame.copy()
+
+    def _level_initial_belief(
+            self, level: int,
+            episodes: Sequence[Sequence[State]]) -> BeliefFrame:
+        """The pooled belief over level ``level``'s initial state."""
         assert self._noise is not None
         window = max(int(CFG.continual_belief_window), 1)
         key = (level, tuple(min(len(frames), window) for frames in episodes))
@@ -851,9 +862,29 @@ class ContinualRun:
         if cached is None:
             cached = initial_frame_belief(
                 episodes, self._noise, window,
-                float(CFG.continual_belief_motion_hazard)).frame
+                float(CFG.continual_belief_motion_hazard))
             self._initial_cache[key] = cached
-        return cached.copy()
+        return cached
+
+    def start_draws(self, num: int) -> List[State]:
+        """Draws of the initial state of the level in progress, from the pooled
+        belief over its episodes' opening frames.
+
+        None without that belief (see :meth:`level_initial_frame`).
+        Repeated calls return the same draws while no opening frame is
+        added.
+        """
+        if not (CFG.continual_pooled_level_init and self._belief_on):
+            return []
+        _, lv = self._require_level()
+        episodes = [
+            ep["states"] for ep in self.level_episodes() if ep["states"]
+        ]
+        if not episodes:
+            return []
+        belief = self._level_initial_belief(lv.index, episodes)
+        rng = step_rng(CFG.seed, lv.index, 0, 0, (5, ))
+        return [belief_draw(belief, rng) for _ in range(num)]
 
     def _raw_step_problem(self, runner: EpisodeRunner,
                           action: Action) -> Optional[str]:

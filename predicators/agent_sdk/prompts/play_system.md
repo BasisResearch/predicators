@@ -359,6 +359,11 @@ So when no draw of a request's rehearsal wins, the harness rehearses the request
 If it then wins in more than __FEW__ and in fewer than __WIN__ of the draws, it is refused, charging nothing.
 Rehearse a push together with the `Wait` you plan after it, and make an experiment one that cannot win.
 
+<!-- section: training_ready_whole_plan -->
+A rehearsal from the current state scores the lines that are left, and the test level is solved from its start.
+So once a motion has run in the episode, a request that is ready to win also needs a whole plan that wins from the level's start in at least __WIN__ of the draws, on the model as it is now.
+Rehearse it with `print(sim.reset().run(plan))`; its draws vary the parameters and where the bodies start.
+
 <!-- section: wait_check -->
 On a test level the harness rehearses a `Wait` request of __STEPS__ steps or more on your model when you did not, and checks the real outcome against that rehearsal in the same way.
 The model must also predict a scene that the robot only watches.

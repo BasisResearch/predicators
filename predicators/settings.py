@@ -235,6 +235,13 @@ class GlobalSettings:
     continual_training_ready_after_wait = False
     continual_training_wait_steps = 300
     continual_training_experiment_share = 0.1
+    # Whether a request that wins late in a training episode also needs the
+    # whole plan to win: its own rehearsal starts from the current state, so
+    # after the first motions it scores the last lines alone, and a test
+    # level is solved from its start. The run then rehearses a plan from the
+    # level's start (sim.reset().run(plan)), whose draws also start from
+    # draws of the opening frames' belief.
+    continual_training_ready_whole_plan = False
     continual_training_ready_rounds = 3
     # Whether sim.run rehearses a plan function (agent_sdk/plan_function.py):
     # a Python generator that yields plan lines and reads predicates between

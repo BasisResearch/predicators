@@ -385,6 +385,9 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
             trajectories) if (CFG.continual_training_ready_gate
                               and ctx.rehearsal_gate is not None) else None)
         ctx.knowledge_provider = lambda: self._knowledge(session)
+        ctx.start_draws_provider = (session.start_draws if (
+            CFG.continual_training_ready_whole_plan
+            and ctx.training_rehearsal_gate is not None) else None)
         # The predictive check scores a request's outcome on the features
         # the current model scores, against draws whose program and
         # temperature each rehearsal records.
@@ -548,6 +551,7 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
         ctx.rehearsal_gate = None
         ctx.training_rehearsal_gate = None
         ctx.knowledge_provider = None
+        ctx.start_draws_provider = None
         ctx.scored_features_provider = None
         ctx.feature_width_provider = None
         ctx.recorded_ranges_provider = None

@@ -18,8 +18,8 @@ from predicators.agent_sdk.belief_probe import BeliefProbe
 from predicators.agent_sdk.play_prompts import build_model_contract, \
     build_play_query, build_play_system_prompt, render_data_status
 from predicators.agent_sdk.tools.claim_check import ClaimCheck
-from predicators.agent_sdk.tools.context import LiveRehearsal, ToolContext, \
-    mark_notes_shown
+from predicators.agent_sdk.tools.context import LiveRehearsal, \
+    StartRehearsal, ToolContext, mark_notes_shown
 from predicators.agent_sdk.tools.continual_tools import \
     ALL_CONTINUAL_TOOL_NAMES, CONTINUAL_TOOL_NAMES, PlayState, \
     build_continual_tools, context_status, format_observation, \
@@ -2203,6 +2203,67 @@ def test_a_training_win_during_the_wait_after_a_push_is_seen(
     driver.body = body
     card = ContinualRun(env, approach, driver).run()
     assert "Nothing was charged" not in seen["wait"]
+    assert card.levels[0].won
+
+
+def test_a_late_training_win_needs_the_whole_plan_to_win(
+        tmp_path: Any) -> None:
+    """The rehearsal of an episode's last lines says nothing of the lines
+    before them, so under continual_training_ready_whole_plan a request ready
+    to win also needs a plan that wins from the level's start on the model as
+    it is now.
+
+    An episode's first motion is rehearsed from there already.
+    """
+    env, approach, ctx = _setup(tmp_path)
+    task = env.get_train_tasks()[0].task
+    *before, place = _oracle_plan_text(approach, task).splitlines()
+    pick = "\n".join(before)
+    ctx.options = set(ctx.options) | {_wait_option()}
+    driver = _Driver()
+
+    def body(session: ProtocolSession) -> None:
+        if session.observe().level.split != "train":
+            session.end_run("checked")
+            return
+        utils.update_config({
+            "continual_training_ready_gate": True,
+            "continual_training_ready_whole_plan": True,
+        })
+        knowledge = ["model 1"]
+        ctx.knowledge_provider = lambda: knowledge[0]
+        ctx.training_rehearsal_gate = lambda: True
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+
+        def ask(line: str, won: int) -> str:
+            ctx.current_observation = session.observe().frame
+            ctx.live_rehearsals.append(
+                _rehearsal_of_16(ctx.current_observation, line, won))
+            return _call(tools, "skills_execute_plan", plan=line)
+
+        # A Wait moves nothing, so the pick is still the first motion.
+        _call(tools, "skills_execute_plan", plan="Wait()[2]")
+        assert "Nothing was charged" not in ask(pick, 16)
+        steps = session.observe().ledger.level_steps
+        out = ask(place, 16)
+        assert "no plan was rehearsed from there" in out
+        ctx.start_rehearsals.append(
+            StartRehearsal("model 1", "a plan", [True] * 12 + [False] * 4))
+        assert "wins in 75% of the draws" in ask(place, 16)
+        # One that won on an earlier model counts no more.
+        ctx.start_rehearsals.append(
+            StartRehearsal("model 0", "a plan", [True] * 16))
+        assert "wins in 75% of the draws" in ask(place, 16)
+        assert session.observe().ledger.level_steps == steps
+        ctx.start_rehearsals.append(
+            StartRehearsal("model 1", "a plan", [True] * 15 + [False]))
+        assert "Nothing was charged" not in ask(place, 16)
+
+    driver.body = body
+    card = ContinualRun(env, approach, driver).run()
     assert card.levels[0].won
 
 

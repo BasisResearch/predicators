@@ -136,6 +136,54 @@ def test_run_points_runs_each_point_from_the_same_start_and_seed():
     utils.reset_config({})
 
 
+def test_a_rehearsal_from_the_level_start_varies_the_start_and_is_kept():
+    """With a session that keeps them, a rehearsal from the level's start draws
+    where the bodies start and records its wins with what the model knew.
+
+    One from a changed state, or without such a session, does neither.
+    """
+    ctx, model, _, _ = _joint_ctx()
+    ctx.current_observation = BeliefProbe(ctx).reset()._require_state()
+    ctx.current_observation = ctx.current_observation.copy()
+    ctx.current_observation.set(_block, "x", 0.4)
+    starts = []
+    real = model.get_next_state_and_num_actions
+
+    def spy(state, *args, **kwargs):
+        starts.append(round(float(state.get(_block, "x")), 3))
+        return real(state, *args, **kwargs)
+
+    model.get_next_state_and_num_actions = spy
+    BeliefProbe(ctx).reset().run(_PLAN, render=False)
+    assert starts[:4] == [0.0] * 4 and not ctx.start_rehearsals
+
+    def draws(num):
+        out = []
+        for k in range(num):
+            state = BeliefProbe(ctx).reset()._require_state().copy()
+            state.set(_block, "x", 0.01 * k)
+            out.append(state)
+        return out
+
+    ctx.start_draws_provider = draws
+    ctx.knowledge_provider = lambda: "model 1"
+    starts.clear()
+    res = BeliefProbe(ctx).reset().run(_PLAN, render=False)
+    assert starts[:4] == [0.0, 0.01, 0.02, 0.03]
+    assert not res.from_observation and not ctx.live_rehearsals
+    [kept] = ctx.start_rehearsals
+    assert kept.knowledge == "model 1" and kept.plan_text == _PLAN
+    assert kept.wins == [True, False, True, False]
+    starts.clear()
+    BeliefProbe(ctx).reset(mods={
+        "block0": {
+            "x": 0.2
+        }
+    }).run(_PLAN, render=False)
+    assert starts[:4] == [0.2] * 4 and len(ctx.start_rehearsals) == 1
+    utils.reset_config({})
+
+
 def test_line_states_skip_lines_a_draw_did_not_run():
     """A line a draw ran cleanly leaves its state; one whose controller failed
     there, or that was not initiable, leaves none: the draw did not rehearse

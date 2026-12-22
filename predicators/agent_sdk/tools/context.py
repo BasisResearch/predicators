@@ -72,6 +72,16 @@ class LiveRehearsal:
     open_ended: bool = False
 
 
+@dataclass
+class StartRehearsal:
+    """A plan rehearsed on the joint draws from the start of the level in
+    progress, not from its live observation: what it rested on
+    (``ToolContext.knowledge_provider``) and which draws won."""
+    knowledge: Any
+    plan_text: str
+    wins: List[bool]
+
+
 def unrunnable_share(stopped: int, draws: int) -> bool:
     """Whether ``stopped`` draws out of ``draws`` are enough to say the model
     could not run the plan: more than half."""
@@ -171,6 +181,11 @@ class ToolContext:
     # of its simulator.py and how many recorded steps its last fit read. A
     # change says that the run has learned something.
     knowledge_provider: Optional[Callable[[], Any]] = None
+    # Installed under ``continual_training_ready_whole_plan``: draws of the
+    # state the level in progress starts from, and the plans rehearsed from
+    # them, newest last.
+    start_draws_provider: Optional[Callable[[int], List[State]]] = None
+    start_rehearsals: List[StartRehearsal] = field(default_factory=list)
     # The checks of training_readiness.py, kept from round to round.
     training_readiness: Any = None
     # Installed by the model arm under continual_practise_after_reset:

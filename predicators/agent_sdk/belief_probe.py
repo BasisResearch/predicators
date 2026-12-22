@@ -26,6 +26,7 @@ annotation failed to hold).
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import functools
 import json
@@ -47,8 +48,8 @@ from predicators.agent_sdk.rollout_probe import _RUN_MEMORY_LEAD, \
     _motion_failure_note, _motion_failures, _RolloutCore, _skill_record, \
     moved_before
 from predicators.agent_sdk.tools.context import LiveRehearsal, \
-    absolute_rollout_seed, decorrelated_rollout_seed, kept_draws_needed, \
-    unrunnable_share
+    StartRehearsal, absolute_rollout_seed, decorrelated_rollout_seed, \
+    kept_draws_needed, unrunnable_share
 from predicators.agent_sdk.tools.verdicts import ConditionKey, \
     _EvalStateCollector, condition_table, evaluate_states_with, \
     make_solved_check, score_conditions, step_conditions, task_evaluator
@@ -1466,6 +1467,12 @@ class _ProbeCore(_RolloutCore):
             # rollout): the parameters still vary, the state is the
             # probe's own.
             draws = [(theta, probe_task.init.copy()) for theta, _ in draws]
+            starts = (self._level_start_draws(num_draws)
+                      if points is None else [])
+            if starts:
+                draws = [(theta, starts[k % len(starts)].copy())
+                         for k, (theta, _) in enumerate(draws)]
+                settle = ObservationNoise.from_cfg().enabled
         fresh_scope = self._fresh_scope()
         if fresh_scope is None:
             raise ValueError(
@@ -1743,6 +1750,25 @@ class _ProbeCore(_RolloutCore):
                                 leads=leads,
                                 added=added)
 
+    def _at_level_start(self) -> bool:
+        """Whether the probe sits on the unchanged start of the level in
+        progress and the session keeps the rehearsals run there."""
+        return (self._ctx.start_draws_provider is not None and self._pristine
+                and self._tracking_current_task)
+
+    def _level_start_draws(self, num: int) -> List[State]:
+        """``num`` draws of where the bodies of the level in progress start,
+        with the memory of the probe's own start; none when the probe is not
+        there."""
+        if not self._at_level_start():
+            return []
+        provider = self._ctx.start_draws_provider
+        assert provider is not None
+        starts = [state.copy() for state in provider(num)]
+        for state in starts:
+            state.latent = copy.deepcopy(self._require_state().latent)
+        return starts
+
     def _require_solved_evaluator(self, flag: str) -> Any:
         """Precondition gate shared by ``run(solved=True)`` and
         ``refine(require_solved=True)``, so the two evaluator-scored surfaces
@@ -1938,6 +1964,13 @@ class _ProbeCore(_RolloutCore):
                                            seed,
                                            notices,
                                            changes=changes)
+        if not result.from_observation and self._at_level_start():
+            # Before the rollout below moves the probe on.
+            knowledge = ctx.knowledge_provider
+            ctx.start_rehearsals.append(
+                StartRehearsal(knowledge() if knowledge else None, plan_text,
+                               [bool(d["success"]) for d in result.draws]))
+            del ctx.start_rehearsals[:-_LIVE_REHEARSALS_KEPT]
         # The step-by-step rollout starts from the belief mean when the
         # probe sits on the current observation (run moves it there).
         if mean_text:

@@ -671,6 +671,43 @@ def build_continual_tools(
         released = checks.released(ledger.level_index, ledger.run_steps)
         return None if released else checks
 
+    def _moved_in_episode() -> bool:
+        """Whether the episode in progress has steps other than a Wait's."""
+        entries = session.index_entries()
+        episode = max((int(entry.get("episode") or 0) for entry in entries),
+                      default=0)
+        waited = sum(
+            int(entry.get("steps") or 0) for entry in entries
+            if entry.get("event") == "invoke" and entry.get("episode") ==
+            episode and str(entry.get("skill")).startswith("Wait("))
+        return session.observe().ledger.episode_steps > waited
+
+    def _win_unready() -> Optional[Dict[str, Any]]:
+        """The further checks of a request ready to win by its own
+        rehearsal."""
+        checks = _readiness()
+        if checks is None:
+            return None
+        share = float(CFG.continual_training_win_share)
+        if CFG.continual_training_ready_whole_plan and _moved_in_episode():
+            best = checks.best_from_start()
+            if best is None or best < share - 1e-9:
+                checks.refuse(session.observe().ledger.run_steps)
+                known = ("no plan was rehearsed from there on this model"
+                         if best is None else
+                         f"the best plan rehearsed from there on this model "
+                         f"wins in {best:.0%} of the draws")
+                return _error_result(
+                    "Training level: this request wins from the current "
+                    "state, and that rehearsal scores only your plan's last "
+                    "lines. A win ends this level, and the test level is "
+                    "solved from its start. So the whole plan must win from "
+                    f"this level's start in {share:.0%} of the draws, and "
+                    f"{known}. In run_python, print(sim.reset().run(plan)) "
+                    "with every line of the plan, or with a plan function. "
+                    "Nothing was charged." + _footer())
+        return None
+
     def _wins_waiting(parsed: List[Tuple[_Option, Set[GroundAtom],
                                          Set[GroundAtom]]],
                       match: _RehearsalMatch,
@@ -697,8 +734,10 @@ def build_continual_tools(
         won, draws = sum(bool(win) for win in waited.wins), len(waited.wins)
         few = float(CFG.continual_training_experiment_share)
         share = float(CFG.continual_training_win_share)
-        if won <= few * draws + 1e-9 or won >= share * draws - 1e-9:
+        if won <= few * draws + 1e-9:
             return None
+        if won >= share * draws - 1e-9:
+            return _win_unready()
         ledger = session.observe().ledger
         checks.refuse(ledger.run_steps)
         return _error_result(
@@ -746,7 +785,7 @@ def build_continual_tools(
         won, draws = sum(bool(win) for win in wins), len(wins)
         share = float(CFG.continual_training_win_share)
         if won >= share * draws - 1e-9:
-            return None
+            return _win_unready()
         if won == 0:
             return _wins_waiting(parsed, match, text)
         return _error_result(
