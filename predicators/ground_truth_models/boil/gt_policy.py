@@ -32,14 +32,13 @@ _TABLE_TRAVEL_Z = 0.66
 # is the same on jugs of every height.
 _GRIP_Z = 0.088
 _GRIP_FINGERS = 0.03
-# A jug passes this point, at this height of its centre and of the hand, on
-# its way to and from the spout.
+# A jug passes the first point on its way to the spout and the second on its
+# way back, at this height of its centre and of the hand. The second is
+# farther from the shelf, so that the arm does not touch a jug there.
 _BESIDE_SPOUT = (0.90, 1.40)
+_FROM_SPOUT = (0.90, 1.30)
 _LOW_JUG_Z = 0.50
 _LOW_TRAVEL_Z = 0.53
-# From the spout to the burner a jug goes over the burner's edge, but not so
-# high that the arm touches a jug that still stands on the shelf.
-_FROM_SPOUT_TRAVEL_Z = 0.60
 # The hand opens this far above the height at which it closed.
 _DROP = 0.004
 # A switch push starts this far from the switch, on the side it leaves, and
@@ -132,11 +131,10 @@ class BoilGroundTruthPolicy(GroundTruthPolicy):
                 continue
             if under_spout or leaves_spout:
                 result = yield move_to(
-                    *_BESIDE_SPOUT, _LOW_JUG_Z, rot,
-                    _LOW_TRAVEL_Z if leaves_spout else travel)
+                    *(_BESIDE_SPOUT if under_spout else _FROM_SPOUT),
+                    _LOW_JUG_Z, rot, _LOW_TRAVEL_Z if leaves_spout else travel)
                 state = result.state
-                travel = (_LOW_TRAVEL_Z
-                          if under_spout else _FROM_SPOUT_TRAVEL_Z)
+                travel = _LOW_TRAVEL_Z if under_spout else _TABLE_TRAVEL_Z
             result = yield place(*target, _ENV.table_height + _GRIP_Z + _DROP,
                                  rot, travel)
             state = result.state
