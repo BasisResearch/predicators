@@ -257,10 +257,21 @@ def build_play_system_prompt(
     declared_text = bool(CFG.agent_sim_learn_fit_invisible)
     identity = ("identity_frozen" if supplied else "identity_real_to_sim"
                 if scene_built else "identity" if model else "identity_direct")
+    if CFG.continual_rgbd_observation:
+        observations = render(
+            "play_system",
+            "observations_rgbd",
+            cameras=render(
+                "play_system", "rgbd_cameras_wrist"
+                if CFG.continual_rgbd_wrist_camera else "rgbd_cameras_fixed"),
+            stride=str(CFG.continual_rgbd_frame_stride),
+            depth_noise=f"{CFG.continual_rgbd_depth_noise * 1000:g}")
+    else:
+        observations = render("play_system", "observations" + variant)
     sections = [
         render("play_system", identity),
         render_protocol(advice=model),
-        render("play_system", "observations" + variant),
+        observations,
     ]
     noise = ObservationNoise.from_cfg()
     if noise.enabled and noise.declared:

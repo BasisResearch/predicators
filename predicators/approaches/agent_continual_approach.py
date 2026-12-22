@@ -1160,7 +1160,10 @@ class AgentContinualDirectApproach(ContinualPlayMixin, ScenePackageMixin,
 
     def _continual_tool_names(self) -> List[str]:
         names = play_tool_names(CONTINUAL_TOOL_NAMES)
-        if CFG.continual_provide_reward_model:
+        # The reward model scores object features, which no agent reads
+        # under continual_rgbd_observation.
+        if CFG.continual_provide_reward_model and \
+                not CFG.continual_rgbd_observation:
             # The level's reward model, with no engine behind it.
             names += REWARD_MODEL_TOOL_NAMES
         return names
@@ -1187,6 +1190,8 @@ class AgentContinualDirectApproach(ContinualPlayMixin, ScenePackageMixin,
         files = super()._get_sandbox_reference_files()
         if CFG.continual_provide_scene_package:
             files.update(self._scene_asset_files())
+        if CFG.continual_rgbd_observation:
+            files["rgbd_tools.py"] = "predicators/rgbd/rgbd_tools.py"
         return files
 
     def _scene_manifest_legend(self, legend: Dict[str, str]) -> Dict[str, str]:
