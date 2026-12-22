@@ -240,7 +240,8 @@ def run_motion_planning(
 
     ``unbounded_shallow_bodies`` (used with
     ``allow_shallow_held_object_contacts``): bodies -- static supports
-    like tables -- whose START-state contacts with the held assembly
+    like tables, in addition to every body of mass 0 -- whose START-state
+    contacts with the held assembly
     are allowed at ANY depth, not just down to the shallow margin. A
     lift-off phase legitimately begins with the held assembly resting
     on its support, and planning-time modeling artifacts can show that
@@ -336,8 +337,9 @@ def run_motion_planning(
             if not penetrating:
                 continue
             start_depth = min(penetrating)
-            if unbounded_shallow_bodies is not None and \
-                    body in unbounded_shallow_bodies:
+            if body in (unbounded_shallow_bodies or ()) or \
+                    p.getDynamicsInfo(
+                        body, -1, physicsClientId=physics_client_id)[0] == 0:
                 allowed_shallow_held_margins[body] = min(
                     shallow_margin, start_depth - 0.003)
             elif start_depth >= shallow_margin:

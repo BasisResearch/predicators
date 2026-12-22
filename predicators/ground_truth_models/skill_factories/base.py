@@ -1297,6 +1297,7 @@ class PhaseSkill:
                     # option's parameters is itself infeasible - no path
                     # could ever reach it, so say that instead of blaming
                     # path planning.
+                    info = None
                     if any(
                             d.startswith("GOAL")
                             for d in self._last_plan_diagnostics):
@@ -1320,12 +1321,18 @@ class PhaseSkill:
                         headline = (
                             "start configuration in collision: the robot "
                             "begins this phase already in contact")
+                        info = {
+                            utils.PUBLIC_REASON:
+                            "The move could not start: the hand, or what it "
+                            "holds, is pressed against something."
+                        }
                     else:
                         headline = ("motion planning failed (no "
                                     "collision-free path)")
                     raise utils.OptionExecutionFailure(
                         f"[{self._name}/{phase.name}] BiRRT collision: "
-                        f"{headline}.{detail}")
+                        f"{headline}.{detail}",
+                        info=info)
             else:
                 # Skip the first waypoint — BiRRT includes the start
                 # position (current joints) as traj[0].  Commanding the

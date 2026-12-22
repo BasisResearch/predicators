@@ -108,7 +108,12 @@ def create_move_to_skill(
 
     phases = []
     if use_move_above:
-        phases.append(make_move_to_phase("MoveAbove", _above_pose))
+        # As a place's first move: it can start where a pick ended, with
+        # what the hand holds still on its support.
+        phases.append(
+            make_move_to_phase("MoveAbove",
+                               _above_pose,
+                               allow_shallow_held_object_contacts=True))
     phases.append(
         make_move_to_phase("Move",
                            get_target_pose_fn,

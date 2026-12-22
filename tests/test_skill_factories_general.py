@@ -58,7 +58,7 @@ def test_general_is_a_skill_library_value() -> None:
 
 
 def test_library_contents(env: PyBulletBoilEnv) -> None:
-    """The library is the five named skills.
+    """The library is the six named skills.
 
     Each takes only the robot, so no skill reads a target object.
     """
@@ -70,7 +70,14 @@ def test_library_contents(env: PyBulletBoilEnv) -> None:
         name: option.params_space.shape[0]
         for name, option in options.items()
     }
-    assert sizes == {"MoveTo": 5, "Pick": 6, "Place": 5, "Push": 6, "Wait": 1}
+    assert sizes == {
+        "MoveTo": 5,
+        "Pick": 6,
+        "Place": 5,
+        "Push": 6,
+        "Release": 1,
+        "Wait": 1
+    }
     # Positions span the env's workspace.
     low, high = options["Pick"].params_space.low, options[
         "Pick"].params_space.high

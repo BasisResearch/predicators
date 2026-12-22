@@ -25,6 +25,10 @@ supplies the grasp pose, the release pose and the push stroke itself:
   fingers, descend to ``(x, y, z)`` and move the hand ``push_distance``
   along ``yaw``. A push that moves at least 2 cm and then stops
   against what it pushes is complete.
+- ``Release(robot)[travel_z]`` -- open the fingers where the hand is and
+  retreat straight up to ``travel_z``. It works from any pose, also when
+  the hand or what it holds is pressed against something, where a skill
+  that starts with a planned move cannot start.
 - ``Wait(robot)[steps]`` -- the shared wait skill.
 
 The parameters of each skill, in order:
@@ -43,6 +47,7 @@ The parameters of each skill, in order:
   starts), ``yaw`` (direction of the push: the hand moves along
   ``(sin(yaw), cos(yaw))``), ``travel_z``, ``push_distance`` (length of
   the push).
+- ``Release``: ``travel_z``.
 - ``Wait``: ``steps``.
 
 Positions span the environment's workspace (the Push start and the
@@ -75,7 +80,7 @@ from predicators.ground_truth_models.skill_factories.move_to import \
 from predicators.ground_truth_models.skill_factories.pick import \
     create_pick_skill
 from predicators.ground_truth_models.skill_factories.place import \
-    create_place_skill
+    create_place_skill, create_release_skill
 from predicators.ground_truth_models.skill_factories.primitives import \
     _env_workspace  # pylint: disable=protected-access
 from predicators.ground_truth_models.skill_factories.push import \
@@ -86,7 +91,7 @@ from predicators.structs import Array, Object, ParameterizedOption, State, Type
 
 # Skill names of the general library, in the order the digest lists them
 # (alphabetical, as render_options_digest sorts).
-GENERAL_SKILL_NAMES = ("MoveTo", "Pick", "Place", "Push", "Wait")
+GENERAL_SKILL_NAMES = ("MoveTo", "Pick", "Place", "Push", "Release", "Wait")
 
 # Angles are wrapped to -pi..pi inside the skills, so the range is a full
 # turn each way: rot + pi / 2 of any object is a valid yaw as it is.
@@ -295,6 +300,15 @@ def create_general_skills(
                           standard_params=False,
                           stroke_overshoot_fn=_push_distance_from_params,
                           stroke_verify_fn=_push_moved_from_start),
+        create_release_skill(
+            name="Release",
+            types=[robot_type],
+            config=config,
+            param_def=(
+                "travel_z (world z the hand rises to after the fingers open "
+                "where the hand is; it works from any pose, also when the "
+                "hand is jammed, and what the hand holds drops from there)",
+                z_lo, z_hi)),
         create_wait_option("Wait", config, robot_type),
     }
 
