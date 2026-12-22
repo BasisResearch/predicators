@@ -37,6 +37,8 @@ from predicators.observation_belief import BeliefFrame, atom_fractions, \
 from predicators.observation_noise import ObservationNoise, noise_or_none, \
     step_rng
 from predicators.rgbd import channel as rgbd
+from predicators.rgbd import rgbd_tools, true_scene
+from predicators.rgbd.perception import Frame
 from predicators.run import paths
 from predicators.run.branch_view import BranchObserver
 from predicators.run.conditions import DURING_PATIENCE, Conditions
@@ -501,15 +503,25 @@ class ProtocolSession:
         after a reset or resume.
         """
         tasks = []
-        for k, spec in enumerate(self.levels[:self.level_index + 1]):
+        for k in range(self.level_index + 1):
             episodes = (self.level_episodes() if k == self.level_index else
                         self.previous_level_episodes(k))
             if not episodes or not episodes[0]["states"]:
                 raise RuntimeError(f"No initial observation for level {k}")
             initial = self._run.level_initial_frame(
                 k, [ep["states"] for ep in episodes if ep["states"]])
-            tasks.append(replace(spec.task, init=initial))
+            tasks.append(self._run.observed_task(k, episodes[-1], initial))
         return tasks
+
+    def forget_views(self) -> None:
+        """Observe every recorded step anew, after the arm changed how it
+        tracks objects in the camera frames."""
+        self._run.forget_views()
+
+    def opening_frame(self) -> Any:
+        """The camera frame that opened the episode in progress, as the arm's
+        perception reads it."""
+        return self._run.opening_frame()
 
     def rgbd_dirs(self) -> List[str]:
         """Where the camera frames of the levels reached so far are; empty
@@ -705,9 +717,12 @@ class ContinualRun:
         if skills is None:
             skills = _skill_library(env, approach)
         self._skills = sorted(skills, key=lambda o: o.name)
+        # The true states of finished levels, for the camera view of a step.
+        self._earlier_states: Dict[Tuple[int, int], List[State]] = {}
         self._rgbd: Optional[rgbd.RGBDChannel] = None
         if CFG.continual_rgbd_observation:
             rgbd.check_supported(self._arm, self._skills)
+            true_scene.clear_true_scenes()
         self._predicates: Set[Predicate] = set(env.predicates)
         # One directory per run (predicators/run/paths.py): the scorecard,
         # the level recordings, the agent's files and the video.
@@ -1496,16 +1511,23 @@ class ContinualRun:
         is not yet; None without the RGB-D channel."""
         if self._rgbd is None:
             return None
-        runner, lv = self._require_level()
-        coordinates = (lv.index, self._episode_index(), runner.num_steps)
+        runner, _ = self._require_level()
+        return self._store_frame(runner.num_steps, runner.observation())
+
+    def _store_frame(self, step: int, state: State) -> str:
+        """Store the camera frame of ``step`` of the current episode, unless it
+        is there, while the world stands at that step's true ``state``; its
+        file name."""
+        assert self._rgbd is not None
+        _, lv = self._require_level()
+        coordinates = (lv.index, self._episode_index(), step)
         name = rgbd.frame_name(*coordinates)
         path = os.path.join(self.rgbd_dirs()[-1], name)
         if not os.path.isfile(path):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             rgbd.save_frame(
                 path,
-                self._rgbd.capture(runner.observation(),
-                                   step_rng(CFG.seed, *coordinates)))
+                self._rgbd.capture(state, step_rng(CFG.seed, *coordinates)))
         return name
 
     def ledger(self) -> Ledger:
@@ -1595,20 +1617,117 @@ class ContinualRun:
         key = (level, episode, step)
         view = self._observed_views.get(key)
         if view is None:
-            view = self._view_of(state,
-                                 step_rng(CFG.seed, level, episode, step),
-                                 first=step == 0)
+            if self._rgbd is not None:
+                view = self._camera_view(state, *key)
+            else:
+                view = self._view_of(state,
+                                     step_rng(CFG.seed, level, episode, step),
+                                     first=step == 0)
             self._observed_views[key] = view
         return view
+
+    def _camera_view(self, state: State, level: int, episode: int,
+                     step: int) -> State:
+        """What the agent has of ``state`` through its cameras: the mask ids,
+        and the features its own perception tracks once it has one."""
+        assert self._rgbd is not None
+        view = self._rgbd.view(state)
+        tracks = self._approach.object_tracks()
+        if tracks is None:
+            return view
+        states = self._episode_states(level, episode)
+        # The newest step is observed before the recording has it.
+        poses = tracks.poses(
+            level, episode, step, lambda k: self._perception_frame(
+                state if k == step else states[k], level, episode, k))
+        return rgbd.tracked_state(view, poses, tracks.perception.features)
+
+    def _episode_states(self, level: int, episode: int) -> Sequence[State]:
+        """The true states of a recorded episode."""
+        if level == self._current:
+            return next(ep["states"] for ep in self._level_episodes
+                        if ep["episode"] == episode)
+        key = (level, episode)
+        if key not in self._earlier_states:
+            rec = LevelRecording(paths.level_dir(self._run_dir, level))
+            try:
+                episodes = rec.read_episodes()
+            finally:
+                rec.close()
+            for ep in episodes:
+                self._earlier_states[(level, ep["episode"])] = ep["states"]
+        return self._earlier_states[key]
+
+    def _perception_frame(self, state: State, level: int, episode: int,
+                          step: int) -> Frame:
+        """The stored camera frame of a step, for the agent's perception."""
+        assert self._rgbd is not None
+        path = os.path.join(paths.level_dir(self._run_dir,
+                                            level), RGBD_DIRNAME,
+                            rgbd.frame_name(level, episode, step))
+        if not os.path.isfile(path):
+            # Only the step the world stands at can still be captured.
+            runner, lv = self._require_level()
+            assert (level, episode, step) == (lv.index, self._episode_index(),
+                                              runner.num_steps), path
+            self.rgbd_frame()
+        view = self._rgbd.view(state)
+        robot = next(obj for obj in view if obj.type.name == "robot")
+        objects = [obj for obj in view if obj is not robot]
+        return Frame(views=rgbd_tools.load_frame(path),
+                     mask_ids={
+                         obj.name: int(view.get(obj, rgbd.MASK_FEATURE))
+                         for obj in objects
+                     },
+                     robot={
+                         f: float(view.get(robot, f))
+                         for f in robot.type.feature_names
+                     },
+                     type_of={obj.name: obj.type.name
+                              for obj in objects})
+
+    def opening_frame(self) -> Frame:
+        """The camera frame that opened the episode in progress."""
+        _, lv = self._require_level()
+        episode = self._level_episodes[-1]
+        return self._perception_frame(episode["states"][0], lv.index,
+                                      episode["episode"], 0)
+
+    def forget_views(self) -> None:
+        """Drop every observed view and what was derived from one."""
+        self._observed_views.clear()
+        self._initial_cache.clear()
+        self._prefix_cache.clear()
+        self._model_state_key = None
+        self._draw_tracker_key = None
+        self._redraw_tracker_key = None
+
+    def observed_task(self, level: int, episode: Dict[str, Any],
+                      initial: State) -> Task:
+        """Level ``level``'s task as the agent holds it, from its observed
+        ``initial`` state.
+
+        ``episode`` is the latest one. An arm that tracks objects names
+        their poses in frames of its own, so its goal test and its win
+        rule go through the harness's private translation, which the
+        opening of that episode fixes.
+        """
+        task = self._levels[level].task
+        if self._approach.object_tracks() is None:
+            return replace(task, init=initial)
+        true_opening = self._episode_states(level, episode["index"])[0]
+        true_scene.set_true_scene(level, true_opening, episode["states"][0])
+        return true_scene.tracked_task(task, initial, level)
 
     def _view_of(self,
                  state: State,
                  rng: np.random.Generator,
                  first: bool = False) -> State:
         """What the agent observes of ``state``, with the channel's noise drawn
-        from ``rng``; ``first`` for the observation that opens an episode."""
-        if self._rgbd is not None:
-            return self._rgbd.view(state)
+        from ``rng``: a true state without cameras, or a state of its model.
+
+        ``first`` is for the observation that opens an episode.
+        """
         if self._noise is None:
             return sanitize_state(state)
         view = self._noise.perturb(state, rng, first)
@@ -2282,11 +2401,14 @@ class ContinualRun:
         """
         if not CFG.continual_record_until_rest or not self._level_episodes:
             return
+        episode = self._level_episodes[-1]
+        last = len(episode["states"]) - 1
         states, actions = runner.settle(
-            CFG.continual_record_until_rest_max_steps)
+            CFG.continual_record_until_rest_max_steps,
+            on_step=None if self._rgbd is None else
+            lambda count, state: self._store_frame(last + count, state))
         if not states:
             return
-        episode = self._level_episodes[-1]
         episode["after_end"] = episode.get("after_end", 0) + len(states)
         episode["states"].extend(states)
         episode["actions"].extend(actions)

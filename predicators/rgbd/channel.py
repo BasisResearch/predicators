@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Sequence, Set, Tuple
 
 import numpy as np
 import pybullet as p
@@ -25,6 +25,11 @@ from predicators.structs import Object, ParameterizedOption, State, Type
 from predicators.utils import PyBulletState
 
 MASK_FEATURE = "mask_id"
+# What an arm that tracks objects in the frames has per object, beside the
+# mask id and any features of its own (predicators/rgbd/perception.py): the
+# pose of a frame it chose on the object, and whether the hand holds it.
+POSE_FEATURES = ("x", "y", "z", "roll", "pitch", "yaw")
+HELD_FEATURE = "is_held"
 # Mask values with a fixed meaning; objects follow from _FIRST_OBJECT_ID.
 NO_OBJECT = 0
 ROBOT_ID = 1
@@ -82,6 +87,48 @@ def masked_type(typ: Type) -> Type:
 def masked_types(types: Iterable[Type]) -> Set[Type]:
     """The types the agent reads about."""
     return {masked_type(typ) for typ in types}
+
+
+def tracked_type(typ: Type, own: Sequence[str] = ()) -> Type:
+    """``typ`` for an arm that tracks objects: the robot's own type, or the
+    pose the arm's perception gives and the arm's ``own`` features."""
+    if typ.name in EXACT_TYPES:
+        return typ
+    return Type(typ.name, [*POSE_FEATURES, HELD_FEATURE, MASK_FEATURE, *own],
+                angular_features=("roll", "pitch", "yaw"))
+
+
+def tracked_types(types: Iterable[Type],
+                  own: Mapping[str, Sequence[str]]) -> Set[Type]:
+    """The types of the states an arm that tracks objects works with; ``own``
+    maps a type's name to the arm's own features."""
+    return {tracked_type(typ, own.get(typ.name, ())) for typ in types}
+
+
+def is_tracked(typ: Type) -> bool:
+    """Whether a type is one that :func:`tracked_type` made for an object."""
+    return typ.name not in EXACT_TYPES and \
+        {*POSE_FEATURES, MASK_FEATURE} <= set(typ.feature_names)
+
+
+def tracked_state(view: State, tracked: Mapping[str, Mapping[str, float]],
+                  own: Mapping[str, Sequence[str]]) -> State:
+    """The observation ``view`` with each object's tracked features beside its
+    mask id."""
+    data = {}
+    for obj, values in view.data.items():
+        if obj.type.name in EXACT_TYPES:
+            data[obj] = values.copy()
+            continue
+        features = {**tracked[obj.name], MASK_FEATURE: values[0]}
+        typ = tracked_type(obj.type, own.get(obj.type.name, ()))
+        data[Object(obj.name,
+                    typ)] = np.array([features[f] for f in typ.feature_names],
+                                     dtype=np.float64)
+    sim_state: Any = getattr(view, "simulator_state", None)
+    if isinstance(sim_state, dict):
+        sim_state = dict(sim_state)
+    return PyBulletState(data, simulator_state=sim_state)
 
 
 def _bodies(obj: Object) -> List[int]:
@@ -255,20 +302,38 @@ def _sensor(depth: np.ndarray,
     return noisy, lost
 
 
+# The arms that run on this channel, and whether each tracks poses.
+_SUPPORTED_ARMS = {
+    "agent_continual_direct": False,
+    "agent_continual_from_assets": True,
+}
+# What gives an arm facts about the scene that its cameras do not.
+_SCENE_FLAGS = ("continual_provide_scene_package",
+                "continual_provide_level_scenes", "scene_manifest_loader")
+
+
 def check_supported(arm: str, skills: Sequence[ParameterizedOption]) -> None:
     """Raise when the run cannot use this channel.
 
-    Every other arm needs object features: to fit a model, to restore a
-    scene, or because it reads the scene assets.
+    The other arms read object features or the scene assets.
     """
-    if arm != "agent_continual_direct":
-        raise ValueError("continual_rgbd_observation supports the "
-                         f"agent_continual_direct arm only, not {arm}")
-    if CFG.continual_provide_scene_package or \
-            CFG.continual_provide_level_scenes:
+    if arm not in _SUPPORTED_ARMS:
+        raise ValueError("continual_rgbd_observation supports "
+                         f"{' and '.join(sorted(_SUPPORTED_ARMS))} only, "
+                         f"not {arm}")
+    if bool(CFG.continual_rgbd_perception) != _SUPPORTED_ARMS[arm]:
+        raise ValueError(
+            f"{arm} needs continual_rgbd_perception to be "
+            f"{_SUPPORTED_ARMS[arm]}: an arm with a model tracks object "
+            "poses with its own code, and the Direct arm has no model")
+    on = [name for name in _SCENE_FLAGS if getattr(CFG, name)]
+    if on:
         raise ValueError("continual_rgbd_observation gives no object assets: "
-                         "turn off continual_provide_scene_package and "
-                         "continual_provide_level_scenes")
+                         f"turn off {' and '.join(on)}")
+    if CFG.continual_rgbd_perception and \
+            int(CFG.continual_rgbd_frame_stride) != 1:
+        raise ValueError("continual_rgbd_perception needs a frame of every "
+                         "step: set continual_rgbd_frame_stride to 1")
     named = sorted(skill.name for skill in skills
                    if any(typ.name not in EXACT_TYPES for typ in skill.types))
     if named:

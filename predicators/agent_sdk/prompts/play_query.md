@@ -126,6 +126,12 @@ No model yet: `sim` has no world until `./simulator.py` loads.
 Build the scene in `./simulator.py` from `reference/scene/scene_manifest.json` and `reference/assets/` (and `./predicates.py` if useful) in `run_python`, check that `sim.reset(current=True)` reconstructs the observation, and call `sim.fit()` before you act on a test level.
 Recorded episodes so far: __N_EPISODES__ (__N_STEPS__ steps).
 
+<!-- section: no_model_cameras -->
+No model yet: `sim` has no world until `./perception.py` and `./simulator.py` load.
+Write `./perception.py` first and check its poses against the frames in `./rgbd/`.
+Then build the scene in `./simulator.py` from what you measured (and `./predicates.py` if useful) in `run_python`, check that `sim.reset(current=True)` reconstructs the observation, and call `sim.fit()` before you act on a test level.
+Recorded episodes so far: __N_EPISODES__ (__N_STEPS__ steps).
+
 <!-- section: no_model_assets_loaded -->
 No model yet: `sim` has no world until `./simulator.py` loads.
 Write `./simulator.py` (and `./predicates.py` if useful) in `run_python`: the base loads the scene's bodies from `reference/scene/scene_manifest.json` and `reference/assets/`, and your model adds the masses, materials, readings and mechanisms.

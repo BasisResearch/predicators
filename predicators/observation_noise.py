@@ -61,8 +61,13 @@ class ObservationNoise:
         """The channel the current flags describe."""
         if CFG.continual_rgbd_observation:
             # No object feature is observed; the depth images have the
-            # noise (predicators/rgbd/channel.py).
-            return cls(0.0, 0.0, 0.0, bool(CFG.continual_obs_noise_declared))
+            # noise (predicators/rgbd/channel.py). An arm that tracks
+            # poses from them has the error of its own estimates.
+            tracks = bool(CFG.continual_rgbd_perception)
+            return cls(
+                float(CFG.continual_rgbd_pose_sigma) if tracks else 0.0,
+                float(CFG.continual_rgbd_angle_sigma) if tracks else 0.0, 0.0,
+                bool(CFG.continual_obs_noise_declared))
         return cls(position=float(CFG.continual_obs_noise_position),
                    orientation=float(CFG.continual_obs_noise_orientation),
                    scalar=float(CFG.continual_obs_noise_scalar),
