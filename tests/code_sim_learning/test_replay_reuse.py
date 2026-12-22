@@ -241,6 +241,36 @@ def test_recordings_are_made_where_they_can_be_followed(tmp_path: Any) -> None:
     assert run({"mass": 1.0}, alone=True) == PhysicsPlan()
 
 
+@pytest.mark.parametrize("follow_seconds,stops", [(0.5, False), (1.5, True)])
+def test_recordings_stop_where_they_cost_time(tmp_path: Any,
+                                              follow_seconds: float,
+                                              stops: bool) -> None:
+    """A segment whose replays take longer with a recording than without goes
+    back to plain replays after a bounded loss."""
+    segment = SegmentPhysics(str(tmp_path))
+    plans = []
+    for k in range(20):
+        point = {"mass": 1.0, "rate": float(k)}
+        plan = segment.plan(point, alone=True)
+        plans.append(plan)
+        if plan.save is not None:
+            use = PhysicsUse(saved=True, seconds=1.5)
+        elif plan.follow is not None:
+            use = PhysicsUse(followed=True, seconds=follow_seconds)
+        else:
+            use = PhysicsUse(seconds=1.0)
+        segment.note(point, plan, use)
+        if k == 0:
+            # What a plain replay takes, from another point of the wave.
+            segment.note(point, PhysicsPlan(), PhysicsUse(seconds=1.0))
+        segment.begin_wave()
+    assert plans[0].save is not None and plans[1].follow is not None
+    assert (plans[-1] == PhysicsPlan()) == stops
+    # At most one plain replay's time lost per parameter, and the last one.
+    if stops:
+        assert sum(plan != PhysicsPlan() for plan in plans) == 6
+
+
 def test_a_fit_is_the_same_with_reuse(tmp_path: Any) -> None:
     """The whole fit, its belief included, gives the same values."""
     factory, trajectories = _world(tmp_path)
