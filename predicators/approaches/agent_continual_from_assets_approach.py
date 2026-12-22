@@ -16,6 +16,7 @@ import numpy as np
 from predicators.agent_sdk.sandbox_setup import ReferenceFiles
 from predicators.approaches.agent_continual_approach import \
     AgentContinualApproach
+from predicators.approaches.rgbd_perception_mixin import RGBDPerceptionMixin
 from predicators.code_sim_learning.fit_space import ParamSpec
 from predicators.code_sim_learning.orchestrator import prior_parameter_belief
 from predicators.code_sim_learning.parameter_belief import BeliefConfig, \
@@ -34,7 +35,8 @@ def _box(lo: Optional[float], hi: Optional[float]) -> str:
     return f"[{low}, {high}]"
 
 
-class AgentContinualFromAssetsApproach(AgentContinualApproach):
+class AgentContinualFromAssetsApproach(RGBDPerceptionMixin,
+                                       AgentContinualApproach):
     """Build the scene twin from the engine, the manifest and the assets."""
 
     _save_suffix = "AgentContinualFromAssets"
@@ -99,6 +101,11 @@ class AgentContinualFromAssetsApproach(AgentContinualApproach):
                 plausible_floor=self._belief_over_guesses)
         return self._scene_base
 
+    def _on_tracked_types_changed(self) -> None:
+        # The scene base is bound to the types of the states it restores.
+        self._scene_base = None
+        self._tool_context.types = self._agent_types()
+
     def _simulator_load_namespace(self) -> Dict[str, Any]:
         namespace = super()._simulator_load_namespace()
         del namespace["BaseSimulator"]
@@ -129,11 +136,15 @@ class AgentContinualFromAssetsApproach(AgentContinualApproach):
         files = self._scene_package_files()
         files["base_sim/scene_base.py"] = self._standalone_source(
             "scene_base.py")
+        if CFG.continual_rgbd_observation:
+            files["rgbd_tools.py"] = "predicators/rgbd/rgbd_tools.py"
         return files
 
     def _base_sim_reference_paths(self) -> List[str]:
         paths = self._scene_package_paths()
         paths.insert(2, "./reference/base_sim/scene_base.py")
+        if CFG.continual_rgbd_observation:
+            paths.append("./reference/rgbd_tools.py")
         return paths
 
     # -- The prompt ---------------------------------------------------------
@@ -150,6 +161,8 @@ class AgentContinualFromAssetsApproach(AgentContinualApproach):
         return ""
 
     def _no_model_section(self) -> str:
+        if CFG.continual_rgbd_observation:
+            return "no_model_cameras"
         return ("no_model_assets_loaded"
                 if CFG.scene_manifest_loader else "no_model_assets")
 
@@ -287,6 +300,13 @@ class AgentContinualFromAssetsApproach(AgentContinualApproach):
     # -- No domain twin behind the probe -------------------------------------
 
     def _base_physics_probe_model(self) -> Any:
+        if CFG.continual_rgbd_observation:
+            raise RuntimeError(
+                "run_python probe: `sim` has no world yet. Write "
+                "./simulator.py (RESIDUAL_ENV, a SceneBase subclass whose "
+                "initialize_pybullet builds the bodies you see in the camera "
+                "frames) first; every rollout, reset and render runs inside "
+                "it.")
         if CFG.scene_manifest_loader:
             raise RuntimeError(
                 "run_python probe: `sim` has no world yet. Write "

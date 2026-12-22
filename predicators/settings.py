@@ -502,8 +502,17 @@ class GlobalSettings:
     # colour, depth and mask images. The robot's own state stays. The
     # masks are the simulator's. The feature noise above does not apply;
     # the depth images have their own. Skills and evaluators keep the true
-    # state. Supports the Direct arm only.
+    # state. Supports the Direct arm, and EMPIRIC with
+    # continual_rgbd_perception.
     continual_rgbd_observation = False
+    # For an arm with a model: its own code, ./perception.py, turns each
+    # frame into object poses, and the fit, the belief and the rehearsals
+    # work on those. Needs a frame of every step. The two sigmas are the
+    # errors of those poses (metres, radians) that the fit and the belief
+    # assume.
+    continual_rgbd_perception = False
+    continual_rgbd_pose_sigma = 0.002
+    continual_rgbd_angle_sigma = 0.02
     continual_rgbd_num_cameras = 3
     continual_rgbd_width = 640
     continual_rgbd_height = 480
