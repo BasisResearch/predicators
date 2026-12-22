@@ -28,6 +28,7 @@ import numpy as np
 
 from predicators.agent_sdk.belief_probe import ProbeBeliefState, \
     ProbeJointResult, _counts_game_over, _ProbeCore
+from predicators.agent_sdk.plan_function import PlanView
 from predicators.agent_sdk.probe_results import ProbeGatherResult, \
     ProbeRefineResult, ProbeResult, _StrLikeResult
 from predicators.agent_sdk.rollout_probe import Modifications
@@ -283,14 +284,16 @@ class SceneSimulatorProbe(_ProbeCore):
         self._option_model()
         return super().render(label, annotations)
 
-    def _run_rehearsal(self, plan_text: str, render: bool,
-                       seed: Optional[int]) -> ProbeJointResult:
+    def _run_rehearsal(self, plan: Union[str, Callable[[PlanView], Any]],
+                       render: bool, seed: Optional[int]) -> ProbeJointResult:
         ctx = self._ctx
-        result = super()._run_rehearsal(plan_text, render, seed)
+        before = ctx.live_rehearsals[-1] if ctx.live_rehearsals else None
+        result = super()._run_rehearsal(plan, render, seed)
         result.notes[:] = arm_notes(result.notes)
-        # The record the rehearsal gate holds shows the same notes.
+        # The record the rehearsal gate holds shows the same notes. A plan
+        # function's record names the lines its draws share, not the plan.
         if (result.from_observation and ctx.live_rehearsals
-                and ctx.live_rehearsals[-1].plan_text == plan_text):
+                and ctx.live_rehearsals[-1] is not before):
             ctx.live_rehearsals[-1].notes = list(result.notes)
         return result
 
