@@ -101,8 +101,8 @@ def test_a_rehearsal_names_a_wide_parameter_that_matters() -> None:
     ctx, probe = _held_probe([0.495] * 4 +
                              [0.55 + 0.02 * k for k in range(12)], [0.1])
     ctx.param_ranges_provider = lambda: {"friction": ParamRange(0.45, 0.85)}
-    assert "reset, run it, update your model" in probe.reset().run(_PLAN,
-                                                           render=False).text
+    assert "reset, run it, update your model" in probe.reset().run(
+        _PLAN, render=False).text
     ctx, probe = _held_probe([0.6 + 0.001 * k for k in range(16)], [0.1])
     ctx.param_ranges_provider = lambda: {"friction": ParamRange(0.45, 0.85)}
     assert "hardly narrowed" not in probe.reset().run(_PLAN, render=False).text
