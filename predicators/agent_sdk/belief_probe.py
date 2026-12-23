@@ -1635,9 +1635,16 @@ class _ProbeCore(_RolloutCore):
                         # A real episode stops at a loss, so the draw is
                         # judged on the states up to it, also when the
                         # scene comes back from it.
+                        if CFG.continual_rehearsal_rest:
+                            collector.hold_until_rest(
+                                evaluator, prefix_states,
+                                CFG.continual_record_until_rest_max_steps)
                         verdict, end = collector.judge(
-                            evaluator, prefix_states, prefix_labels,
-                            getattr(model, "sim_env", None))
+                            evaluator,
+                            prefix_states,
+                            prefix_labels,
+                            getattr(model, "sim_env", None),
+                            rest=CFG.continual_rehearsal_rest)
                         solved = bool(verdict["solved"])
                         # The evaluator ends the episode without counting
                         # it, as a real one ends in GAME_OVER.
@@ -1945,10 +1952,22 @@ class _ProbeCore(_RolloutCore):
         collector = _EvalStateCollector(None, rollout.states[0])
         collector.states = list(rollout.states)
         collector.labels = list(rollout.labels)
+        # pylint: disable-next=import-outside-toplevel
+        from predicators.settings import CFG
+        needs_rest = CFG.continual_rehearsal_rest
         try:
-            verdict, _ = collector.judge(
-                evaluator, prefix_states, prefix_labels,
-                getattr(self._option_model(), "sim_env", None))
+            sim_env = getattr(self._option_model(), "sim_env", None)
+            resting = collector.at_rest()
+            verdict, _ = collector.judge(evaluator,
+                                         prefix_states,
+                                         prefix_labels,
+                                         sim_env,
+                                         rest=needs_rest and resting)
+            if needs_rest and verdict["solved"] and not resting:
+                # It ended with the win rule met and something still
+                # moving. The probe goes on from its world, which nothing
+                # may hold still here, so how it would end is not known.
+                return None
         except Exception as e:  # pylint: disable=broad-except
             # As for a draw: the report says nothing, the log keeps why.
             logging.warning("Mean-rollout verdict failed: %r", e)

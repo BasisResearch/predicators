@@ -327,6 +327,16 @@ class GlobalSettings:
     # domino mid-fall, so no fit could see where it landed.
     continual_record_until_rest = False
     continual_record_until_rest_max_steps = 120
+    # Whether a rehearsed draw wins only when, at the end of its plan, the
+    # task's win rule holds and the scene is at rest: no object but the
+    # robot has moved, by the measure of continual_record_until_rest, for
+    # 6 steps. A plan that ends with the rule met and something still
+    # moving goes on with the robot holding its last command, until the
+    # scene rests or for continual_record_until_rest_max_steps actions,
+    # and is judged there. The real level is unchanged: it ends at the
+    # first step that meets the rule. A learned model can let a ball
+    # creep through the target slowly enough to meet it.
+    continual_rehearsal_rest = False
     # Whether a joint rehearsal's report names the scored features its
     # rollout from the belief mean drives past the range the recordings
     # show, by more than twice their declared observation noise: no

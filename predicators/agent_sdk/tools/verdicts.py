@@ -3,9 +3,13 @@ import logging
 import os
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+import pybullet
+
+from predicators import utils
 from predicators.agent_sdk.config import SessionConfig
 from predicators.agent_sdk.tools.context import ToolContext
 from predicators.run.conditions import DURING, END, START, condition_text
+from predicators.run.episode import REST_TOL, REST_WINDOW, max_object_change
 from predicators.structs import Action, State, Task, TaskEvaluator, \
     VLMPredicate
 
@@ -121,22 +125,71 @@ class _EvalStateCollector:
                 low = middle + 1
         return low
 
-    def judge(
-            self,
-            evaluator: Any,
-            prefix_states: Sequence[State],
-            prefix_labels: Sequence[Any],
-            sim_env: Optional[Any] = None
-    ) -> Tuple[Dict[str, Any], Optional[int]]:
+    def at_rest(self) -> bool:
+        """Whether no object but the robot moved over the rollout's last
+        ``REST_WINDOW`` transitions."""
+        if len(self.states) <= REST_WINDOW:
+            return False
+        last = self.states[-REST_WINDOW - 1:]
+        return all(
+            max_object_change(before, after, pose_only=True) <= REST_TOL
+            for before, after in zip(last, last[1:]))
+
+    def hold_until_rest(self, evaluator: Any, prefix_states: Sequence[State],
+                        max_steps: int) -> None:
+        """Go on after a plan that ends with the win rule met and something
+        still moving: the robot holds its last command until the scene rests,
+        is lost, or ``max_steps`` actions ran.
+
+        The steps count as the plan's last line's.
+        """
+        hold = getattr(self._option_model, "hold_still", None)
+        if (hold is None or self.coarse or not self.actions
+                or self.actions[-1] is None or self.at_rest()):
+            return
+        lost = first_loss(evaluator, self.states, prefix_states) is not None
+        if (lost or evaluator.lost(self.states[-1])
+                or not evaluator.terminated_trajectory(
+                    list(prefix_states) + self.states)):
+            return
+        command = Action(self.actions[-1].arr.copy())
+        for _ in range(max_steps):
+            try:
+                state = hold(self.states[-1], command)
+            except (utils.EnvironmentFailure, pybullet.error) as e:
+                logging.info("Holding still after a rehearsal stopped: %r", e)
+                break
+            self.states.append(state)
+            self.actions.append(command)
+            self.labels.append(self.labels[-1])
+            if self.at_rest() or evaluator.lost(state):
+                break
+        if self.line_ends:
+            self.line_ends[-1] = (self.line_ends[-1][0], len(self.states))
+
+    def judge(self,
+              evaluator: Any,
+              prefix_states: Sequence[State],
+              prefix_labels: Sequence[Any],
+              sim_env: Optional[Any] = None,
+              rest: bool = False) -> Tuple[Dict[str, Any], Optional[int]]:
         """``evaluator``'s verdict on the episode, begun with the prefix, that
         the rollout goes on with, and how many of the rollout's states it has
         where it ends (None when it stays open).
 
         A state that loses the level before any win ends it, also when
         the scene comes back from it. Otherwise the win rule is read at
-        the end of the rollout (:meth:`first_terminal`).
+        the end of the rollout (:meth:`first_terminal`). With ``rest``,
+        a win also needs the scene at rest there: a rollout that ends
+        with the rule met and something still moving leaves the episode
+        open.
         """
         end = first_loss(evaluator, self.states, prefix_states)
+        if end is None and rest and evaluator.lost(self.states[-1]):
+            # The rule was met on the way, but the plan ended lost.
+            end = len(self.states)
+            while end > 1 and evaluator.lost(self.states[end - 2]):
+                end -= 1
         if end is None:
             end = self.first_terminal(evaluator, prefix_states)
         upto = len(self.states) if end is None else end
@@ -145,6 +198,9 @@ class _EvalStateCollector:
             list(prefix_states) + self.states[:upto],
             list(prefix_labels) + self.labels[:upto - 1],
             sim_env=sim_env)
+        if rest and verdict["solved"] and not self.at_rest():
+            verdict = {**verdict, "solved": False, "terminated": False}
+            end = None
         return verdict, end
 
     def moving_at(self, count: int) -> bool:
