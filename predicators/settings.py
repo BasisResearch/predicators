@@ -252,6 +252,15 @@ class GlobalSettings:
     # nothing but a passing plan ends the hold: a run whose steps, time or
     # idle rounds run out ends there, with the level won.
     continual_training_hold_step_share = 1.0
+    # Whether the agent also writes the conditions for winning and losing as
+    # predicates (goal_conditions.py), and the last won training level is held
+    # until its recordings show each of them both true and false, or the agent
+    # says why one cannot be tested. The hold ends at the same share of the
+    # run's steps. Without it, a model can hold a rule for something that
+    # never happened, and no rehearsal shows that the rule is a guess.
+    # Needs continual_training_whole_plan_check, and takes the place of
+    # continual_unmoved_readings_note.
+    continual_goal_conditions_check = False
     # Whether such a rehearsal also names the parameters that the recordings
     # have hardly narrowed and that change what the plan does, so that the
     # agent knows what to measure next.

@@ -203,6 +203,9 @@ class ProtocolObservation:
     # The file name of this step's camera frame
     # (continual_rgbd_observation).
     rgbd_frame: Optional[str] = None
+    # The agent's own conditions which that level left untested
+    # (continual_goal_conditions_check); empty when none.
+    untested: str = ""
 
 
 @dataclass(frozen=True)
@@ -590,11 +593,12 @@ class ProtocolSession:
         """``num`` draws of where the bodies of the level in progress start."""
         return self._run.start_draws(num)
 
-    def release_level(self, unproven: str = "") -> None:
+    def release_level(self, unproven: str = "", untested: str = "") -> None:
         """End the hold on the won level in progress (see
         ``continual_training_whole_plan_check``); ``unproven`` says how far it
-        was from a passing plan, when none passed."""
-        self._run.release_level(unproven)
+        was from a passing plan, when none passed, and ``untested`` names the
+        agent's conditions that still held it."""
+        self._run.release_level(unproven, untested)
 
     def check_caps(self) -> None:
         """End the run when its steps or its time are used up, for a player
@@ -1108,18 +1112,20 @@ class ContinualRun:
         rng = step_rng(CFG.seed, lv.index, 0, 0, (5, ))
         return [belief_draw(belief, rng) for _ in range(num)]
 
-    def release_level(self, unproven: str = "") -> None:
+    def release_level(self, unproven: str = "", untested: str = "") -> None:
         """End the hold on the won level in progress: the next level opens once
         its player returns.
 
         ``unproven`` says how far the level was from a passing plan,
-        when none passed.
+        when none passed, and ``untested`` names the agent's conditions
+        that still held it.
         """
         _, lv = self._require_level()
         assert lv.held
         self._tick_clock()
         lv.held = False
         lv.opened_unproven = unproven
+        lv.opened_untested = untested
         self._close_episode("level_over")
         self._index({
             "event": "level_released",
@@ -1136,6 +1142,9 @@ class ContinualRun:
             f"opened with no passing whole plan ({unproven})"
             if unproven else "a whole plan passed its rehearsal",
             lv.held_steps, lv.held_resets, lv.held_wall_clock)
+        if untested:
+            logging.info("[Continual] won level %d: conditions untested: %s",
+                         lv.index + 1, untested)
         self._flush()
 
     def _raw_step_problem(self, runner: EpisodeRunner,
@@ -1495,6 +1504,9 @@ class ContinualRun:
                            for past in reversed(self._card.levels[:lv.index])
                            if past.opened_unproven), ""),
             rgbd_frame=None if truth else self.rgbd_frame(),
+            untested=next((past.opened_untested
+                           for past in reversed(self._card.levels[:lv.index])
+                           if past.opened_untested), ""),
         )
 
     def rgbd_dirs(self) -> List[str]:

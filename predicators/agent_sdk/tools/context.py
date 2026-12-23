@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, FrozenSet, Iterator, List, Optional, \
     Set, Tuple
 
 from predicators import utils
+from predicators.agent_sdk.goal_conditions import Report as ConditionsReport
 from predicators.agent_sdk.speed_support import RecordedSpeeds, SwitchFeatures
 from predicators.agent_sdk.tools.claim_check import ClaimCheck
 from predicators.option_model import _OptionModelBase
@@ -190,6 +191,9 @@ class ToolContext:
     level_held: Optional[Callable[[], bool]] = None
     # Why the model could not act on a test level now, with the repair.
     model_problem_provider: Optional[Callable[[], Optional[str]]] = None
+    # Under ``continual_goal_conditions_check``, on the last training level:
+    # where the agent's conditions for winning and losing stand.
+    goal_conditions_provider: Optional[Callable[[], ConditionsReport]] = None
     # Under ``continual_training_experiment_hint``: the declared range of
     # each parameter a rollout's world applies.
     param_ranges_provider: Optional[Callable[[], Dict[str, Any]]] = None
