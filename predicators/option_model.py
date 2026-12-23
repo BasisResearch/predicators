@@ -299,3 +299,8 @@ class _OracleOptionModel(_OptionModelBase):
         # simulator, but that's okay; it leads to optimistic planning.
         self.last_trajectory = traj
         return traj.states[-1], len(traj.actions)
+
+    def hold_still(self, state: State, action: Action) -> State:
+        """The state one step after ``state``, the last one simulated, with the
+        robot holding the command ``action``."""
+        return self._simulator(state, action)

@@ -49,6 +49,13 @@ def public_skill_failure(error: Exception) -> str:
             "Inspect the observed state and adjust the target.")
 
 
+# A scene is at rest once no non-robot object changed by more than REST_TOL
+# (metres, radians) a step for REST_WINDOW steps.
+REST_TOL = 1e-4
+REST_WINDOW = 6
+_ANGLES = ("yaw", "roll", "pitch", "rot", "angle")
+
+
 class EpisodeState(enum.Enum):
     """The three episode states of the protocol (section 4.3)."""
     NOT_FINISHED = "NOT_FINISHED"
@@ -320,8 +327,8 @@ class EpisodeRunner:
 
     def settle(self,
                max_steps: int,
-               tol: float = 1e-4,
-               window: int = 6) -> Tuple[List[State], List[Action]]:
+               tol: float = REST_TOL,
+               window: int = REST_WINDOW) -> Tuple[List[State], List[Action]]:
         """After the episode has ended, keep stepping the env with the robot
         holding its last command until every non-robot object's features change
         by at most ``tol`` for ``window`` consecutive steps, or ``max_steps``
@@ -349,7 +356,7 @@ class EpisodeRunner:
             assert isinstance(obs, State)
             states.append(obs)
             actions.append(hold)
-            quiet = quiet + 1 if _max_object_change(previous, obs) <= tol \
+            quiet = quiet + 1 if max_object_change(previous, obs) <= tol \
                 else 0
             previous = obs
             if quiet >= window:
@@ -398,16 +405,22 @@ class EpisodeRunner:
         self._env.finish_execution(state is EpisodeState.WIN)
 
 
-def _max_object_change(before: State, after: State) -> float:
+def max_object_change(before: State,
+                      after: State,
+                      pose_only: bool = False) -> float:
     """The largest change of any feature of a non-robot object between two
-    observations (angles wrapped)."""
+    observations (angles wrapped); with ``pose_only``, of its position and
+    angles alone, so that a level that heats or a counter that runs is no
+    motion."""
     largest = 0.0
     for obj in after:
         if obj.type.name == "robot" or obj not in before:
             continue
         for feat in obj.type.feature_names:
+            if pose_only and feat not in ("x", "y", "z", *_ANGLES):
+                continue
             delta = float(after.get(obj, feat)) - float(before.get(obj, feat))
-            if feat in ("yaw", "roll", "pitch", "rot", "angle"):
+            if feat in _ANGLES:
                 delta = (delta + math.pi) % (2.0 * math.pi) - math.pi
             largest = max(largest, abs(delta))
     return largest

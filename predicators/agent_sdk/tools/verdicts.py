@@ -3,9 +3,13 @@ import logging
 import os
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+import pybullet
+
+from predicators import utils
 from predicators.agent_sdk.config import SessionConfig
 from predicators.agent_sdk.tools.context import ToolContext
 from predicators.run.conditions import DURING, END, START, condition_text
+from predicators.run.episode import REST_TOL, REST_WINDOW, max_object_change
 from predicators.structs import Action, State, Task, TaskEvaluator, \
     VLMPredicate
 
@@ -61,6 +65,9 @@ class _EvalStateCollector:
         # Per plan line that ran, its index and how many states the rollout
         # had once it ended.
         self.line_ends: List[Tuple[int, int]] = []
+        # Under ``continual_rehearsal_rest``, how many states the rollout
+        # had where it won, at rest; what it did later does not count.
+        self.won_at: Optional[int] = None
 
     def collect(self, outcome: Any) -> None:
         """Record one executed option's outcome.
@@ -99,20 +106,23 @@ class _EvalStateCollector:
         self.collect(outcome)
         self.line_ends.append((i, len(self.states)))
 
-    def first_terminal(self, evaluator: Any,
-                       prefix_states: Sequence[State]) -> Optional[int]:
+    def first_terminal(self,
+                       evaluator: Any,
+                       prefix_states: Sequence[State],
+                       count: Optional[int] = None) -> Optional[int]:
         """How many of the rollout's states lead up to the first one at which
         ``evaluator``, after ``prefix_states``, calls the episode terminated,
         won or lost; None when it never does. A real episode stops there, so a
-        draw is judged on those states only.
+        draw is judged on those states only. ``count`` reads the
+        rollout's first ``count`` states alone.
 
         Found by halving: a terminal event, once in a trajectory, stays
         in every longer one.
         """
         prefix = list(prefix_states)
-        if not evaluator.terminated_trajectory(prefix + self.states):
+        low, high = 1, len(self.states) if count is None else count
+        if not evaluator.terminated_trajectory(prefix + self.states[:high]):
             return None
-        low, high = 1, len(self.states)
         while low < high:
             middle = (low + high) // 2
             if evaluator.terminated_trajectory(prefix + self.states[:middle]):
@@ -121,30 +131,95 @@ class _EvalStateCollector:
                 low = middle + 1
         return low
 
-    def judge(
-            self,
-            evaluator: Any,
-            prefix_states: Sequence[State],
-            prefix_labels: Sequence[Any],
-            sim_env: Optional[Any] = None
-    ) -> Tuple[Dict[str, Any], Optional[int]]:
+    def at_rest(self, count: int) -> bool:
+        """Whether no object but the robot moved over the ``REST_WINDOW``
+        transitions that led to the rollout's ``count``-th state."""
+        if count <= REST_WINDOW:
+            return False
+        return all(
+            max_object_change(
+                self.states[at -
+                            1], self.states[at], pose_only=True) <= REST_TOL
+            for at in range(count - REST_WINDOW, count))
+
+    def first_rest(self, evaluator: Any,
+                   prefix_states: Sequence[State]) -> Optional[int]:
+        """How many of the rollout's states lead up to the first one at which
+        the episode, begun with ``prefix_states``, is over by the win rule and
+        the scene is at rest."""
+        seen = list(prefix_states)
+        for count, state in enumerate(self.states, start=1):
+            seen.append(state)
+            if evaluator.terminated_trajectory(seen) and self.at_rest(count):
+                return count
+        return None
+
+    def hold_until_rest(self, evaluator: Any, prefix_states: Sequence[State],
+                        max_steps: int) -> None:
+        """Go on after a plan that ends with the win rule met and something
+        still moving: the robot holds its last command until the scene rests
+        with the rule met, is lost, or ``max_steps`` actions ran."""
+        hold = getattr(self._option_model, "hold_still", None)
+        if (hold is None or self.coarse or not self.actions
+                or self.actions[-1] is None):
+            return
+        seen = list(prefix_states) + self.states
+        if (not evaluator.terminated_trajectory(seen)
+                or any(evaluator.lost(state) for state in self.states)
+                or self.first_rest(evaluator, prefix_states) is not None):
+            return
+        command = Action(self.actions[-1].arr.copy())
+        for _ in range(max_steps):
+            try:
+                state = hold(self.states[-1], command)
+            except (utils.EnvironmentFailure, pybullet.error) as e:
+                logging.info("Holding still after a rehearsal stopped: %r", e)
+                return
+            self.states.append(state)
+            self.actions.append(command)
+            self.labels.append(self.labels[-1])
+            seen.append(state)
+            if evaluator.lost(state) or (self.at_rest(len(
+                    self.states)) and evaluator.terminated_trajectory(seen)):
+                return
+
+    def judge(self,
+              evaluator: Any,
+              prefix_states: Sequence[State],
+              prefix_labels: Sequence[Any],
+              sim_env: Optional[Any] = None,
+              rest: bool = False) -> Tuple[Dict[str, Any], Optional[int]]:
         """``evaluator``'s verdict on the episode, begun with the prefix, that
         the rollout goes on with, and how many of the rollout's states it has
         where it ends (None when it stays open).
 
         A state that loses the level before any win ends it, also when
         the scene comes back from it. Otherwise the win rule is read at
-        the end of the rollout (:meth:`first_terminal`).
+        the end of the rollout (:meth:`first_terminal`). With ``rest``,
+        it is read at the first state that meets it at rest, and a loss
+        before that state ends the episode; the verdict is still the one
+        of the step at which the real level would end.
         """
-        end = first_loss(evaluator, self.states, prefix_states)
-        if end is None:
-            end = self.first_terminal(evaluator, prefix_states)
+        if rest:
+            stop = self.first_rest(evaluator, prefix_states)
+            before = self.states if stop is None else self.states[:stop]
+            end = next((count for count, state in enumerate(before, start=1)
+                        if evaluator.lost(state)), None)
+            if end is None:
+                end = self.first_terminal(evaluator, prefix_states, stop)
+        else:
+            stop = None
+            end = first_loss(evaluator, self.states, prefix_states)
+            if end is None:
+                end = self.first_terminal(evaluator, prefix_states)
         upto = len(self.states) if end is None else end
         verdict = evaluate_states_with(
             evaluator,
             list(prefix_states) + self.states[:upto],
             list(prefix_labels) + self.labels[:upto - 1],
             sim_env=sim_env)
+        if stop is not None and verdict["solved"]:
+            self.won_at = stop
         return verdict, end
 
     def moving_at(self, count: int) -> bool:
@@ -178,7 +253,8 @@ class _EvalStateCollector:
         for line, end in self.line_ends:
             if count <= end:
                 return line
-        return None
+        # Past the last line: while the robot held still after it.
+        return self.line_ends[-1][0] if self.line_ends else None
 
 
 ConditionKey = Tuple[int, str, str]
@@ -213,15 +289,31 @@ def score_conditions(sketch: Sequence[Any], collector: _EvalStateCollector,
     condition on the state the line left, unless the line's skill failed
     (``failed_line``): it then left no outcome. A condition whose
     predicate raises on the model's state is left out.
+
+    A rollout that won at rest before its plan's end (``won_at``) is read
+    up to there: the episode is over, so a condition with no state left
+    to break it counts as held.
     """
     held: Dict[ConditionKey, bool] = {}
+    won_at = collector.won_at
+    if won_at is not None:
+        won_line = collector.line_of(won_at)
+        assert won_line is not None
+        for line in range(won_line, len(sketch)):
+            for kind, atom, absent in step_conditions(sketch[line]):
+                held[(line, kind, condition_text(atom, absent))] = True
     begin = 1
     for line, end in collector.line_ends:
-        if line >= len(sketch):
+        if line >= len(sketch) or (won_at is not None and begin >= won_at):
             break
         first = collector.states[begin - 1]
         ran = collector.states[begin:end]
+        cut = won_at is not None and won_at < end
+        if cut:
+            ran = collector.states[begin:won_at]
         for kind, atom, absent in step_conditions(sketch[line]):
+            if cut and kind == END:
+                continue
             if kind == START:
                 states = [first]
             elif kind == DURING:

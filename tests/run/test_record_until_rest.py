@@ -8,7 +8,7 @@ import numpy as np
 from predicators.agent_sdk.tools.digests import render_trajectory_digest
 from predicators.envs.pybullet_env import PyBulletEnv
 from predicators.run.episode import EpisodeRunner, EpisodeState, \
-    _max_object_change
+    max_object_change
 from predicators.structs import Action, LowLevelTrajectory, Object, State, Type
 
 _ROBOT = Type("robot", ["x"])
@@ -72,11 +72,11 @@ def test_settle_stops_at_its_cap() -> None:
     assert len(states) == 12
 
 
-def test_max_object_change_ignores_the_robot_and_wraps_angles() -> None:
+def testmax_object_change_ignores_the_robot_and_wraps_angles() -> None:
     """A robot's motion is not a body's, and angles wrap at pi."""
     before = _state(0.0, np.pi - 0.01, arm=0.0)
     after = _state(0.0, -np.pi + 0.01, arm=5.0)
-    assert abs(_max_object_change(before, after) - 0.02) < 1e-9
+    assert abs(max_object_change(before, after) - 0.02) < 1e-9
 
 
 def test_digest_labels_the_frames_after_the_episode_ended() -> None:
