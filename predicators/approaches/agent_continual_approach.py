@@ -72,6 +72,7 @@ from predicators.code_sim_learning.trajectory_prep import \
 from predicators.code_sim_learning.utils import LearnedSimulator, \
     apply_rules, read_residual_env
 from predicators.envs import create_new_env
+from predicators.observation_noise import ObservationNoise
 from predicators.option_model import _OptionModelBase, _OracleOptionModel
 from predicators.run.episode import EpisodeOver
 from predicators.settings import CFG
@@ -237,8 +238,29 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
                             n_steps=str(n_steps))
         else:
             status = self._loaded_model_status(n_eps, n_steps)
-        return status + (f" {self._probe_ext_status}"
-                         if self._probe_ext_status else "")
+        if self._probe_ext_status:
+            status += f" {self._probe_ext_status}"
+        unmoved = self._unmoved_readings_note(session)
+        return status + (f"\n{unmoved}" if unmoved else "")
+
+    def _unmoved_readings_note(self,
+                               session: ProtocolSession) -> Optional[str]:
+        """Under ``continual_unmoved_readings_note``, the readings that stood
+        at zero in every recording, on the message that opens a level without
+        resets; None on any other message."""
+        if not CFG.continual_unmoved_readings_note or self._level_rounds:
+            return None
+        obs = session.observe()
+        if obs.ledger.resets_allowed:
+            return None
+        # pylint: disable-next=import-outside-toplevel
+        from predicators.agent_sdk.unmoved_readings import unmoved_note, \
+            unmoved_readings
+        return unmoved_note(
+            unmoved_readings([t.states for t in self._get_all_trajectories()],
+                             ObservationNoise.from_cfg(),
+                             {obj.type.name
+                              for obj in obs.frame}))
 
     def _loaded_model_status(self, n_eps: int, n_steps: int) -> str:
         """The play_query section shown once a model file exists."""
