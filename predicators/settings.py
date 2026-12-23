@@ -342,6 +342,10 @@ class GlobalSettings:
     # recorded range until the ball left the deck. Needs
     # continual_predictive_check, which installs the scored features.
     continual_rehearsal_speed_note = False
+    # Whether the message that opens a level without resets names the
+    # readings that stood at zero in every recording so far: no recording
+    # shows what changes them, so the model's rule for them is untested.
+    continual_unmoved_readings_note = False
     # Whether a fit report compares how far each scored body goes in the
     # segments the fit kept with the replays at the fitted values, and
     # names the features whose replays stop short of a recorded highest or
