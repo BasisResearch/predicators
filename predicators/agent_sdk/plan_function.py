@@ -103,12 +103,13 @@ class PlanView:
 class PlanRun:
     """One run of a plan function: the source of a rollout's lines.
 
-    ``parse`` turns yielded text into sketch steps against the state it will
-    run from, and ``ground`` makes each step's option. ``observe`` gives the
-    frame the agent would decide on once the lines so far have run. ``lines``
-    and ``steps`` hold what the function has yielded so far, parallel to the
-    lines the rollout runs; ``frames`` and ``yields`` hold each frame it was
-    given and the text it answered with, None once it returned.
+    ``parse`` turns yielded text into sketch steps against the state it
+    will run from, and ``ground`` makes each step's option. ``observe``
+    gives the frame the agent would decide on once the lines so far have
+    run. ``lines`` and ``steps`` hold what the function has yielded so
+    far, parallel to the lines the rollout runs; ``frames`` and
+    ``yields`` hold each frame it was given and the text it answered
+    with, None once it returned.
     """
 
     def __init__(self, function: Callable[[PlanView], Any],
@@ -249,10 +250,11 @@ def check_choices(function: Callable[[PlanView], Any],
     """Refuse a plan function whose choices do not follow from what it
     observes.
 
-    ``runs`` has, per draw, the frames the function was given and the text it
-    answered each with. The function runs again on the same frames, the last
-    draw first, and must give the same answers. A random choice, a count of
-    the draws or anything a draw left behind for the next changes them.
+    ``runs`` has, per draw, the frames the function was given and the
+    text it answered each with. The function runs again on the same
+    frames, the last draw first, and must give the same answers. A
+    random choice, a count of the draws or anything a draw left behind
+    for the next changes them.
     """
     for frames, answers in reversed(list(runs)):
         view = PlanView(frames[0], predicates)

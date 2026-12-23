@@ -130,8 +130,8 @@ def test_the_goal_text_states_the_rule_in_force() -> None:
 def test_the_goal_says_what_a_rejected_solve_does(monkeypatch: Any,
                                                   generate: str,
                                                   ending: str) -> None:
-    """A rejected solve ends a test level as lost and a training attempt
-    alone; a task without the cascade rules does not speak of it."""
+    """A rejected solve ends a test level as lost and a training attempt alone;
+    a task without the cascade rules does not speak of it."""
     ruled = EnvironmentTask(State({}),
                             set(),
                             goal_nl="Topple it.",

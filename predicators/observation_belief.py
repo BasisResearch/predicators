@@ -575,8 +575,8 @@ def stand_unmoved(belief: BeliefFrame,
     """``belief`` with each object of ``poses`` (object name -> features) at
     the exact values the episode's first observation gave it, without spread.
 
-    ``poses`` holds the pose of the objects nothing has moved since, and at
-    the first observation itself the other noisy readings too
+    ``poses`` holds the pose of the objects nothing has moved since, and
+    at the first observation itself the other noisy readings too
     (:class:`start_poses.StartPoses`, which judges that). An object the
     scene's file has fixed keeps that label, and what the file gives.
     """
