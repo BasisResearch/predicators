@@ -195,6 +195,23 @@ class AgentSimPredicateInventionApproach(AgentSimLearningApproach):
 
     # ── Predicate loading ────────────────────────────────────────
 
+    def _predicates_context(self) -> Dict[str, Any]:
+        """The namespace ``predicates.py`` runs in."""
+        # pylint: disable=import-outside-toplevel
+        from predicators.agent_sdk.proposal_exec import build_exec_context
+        from predicators.agent_sdk.tools import _ParamsView
+        from predicators.code_sim_learning.fit_space import ParamSpec
+
+        # pylint: enable=import-outside-toplevel
+        return build_exec_context(types=self._types,
+                                  predicates=self._kept_initial_predicates,
+                                  options=self._get_all_options(),
+                                  extra_context={
+                                      "params":
+                                      _ParamsView(self._fitted_params),
+                                      "ParamSpec": ParamSpec,
+                                  })
+
     def _load_predicates_from_module_file(self, path: str) -> Set[Predicate]:
         """Load LEARNED_PREDICATES from ``path``; validate each.
 
@@ -204,10 +221,8 @@ class AgentSimPredicateInventionApproach(AgentSimLearningApproach):
         env predicate names.
         """
         # pylint: disable=import-outside-toplevel
-        from predicators.agent_sdk.proposal_exec import build_exec_context, \
-            exec_code_safely, validate_predicate
-        from predicators.agent_sdk.tools import _ParamsView
-        from predicators.code_sim_learning.fit_space import ParamSpec
+        from predicators.agent_sdk.proposal_exec import exec_code_safely, \
+            validate_predicate
 
         # pylint: enable=import-outside-toplevel
 
@@ -219,16 +234,8 @@ class AgentSimPredicateInventionApproach(AgentSimLearningApproach):
         with open(path, "r", encoding="utf-8") as f:
             code = f.read()
 
-        ctx = build_exec_context(types=self._types,
-                                 predicates=self._kept_initial_predicates,
-                                 options=self._get_all_options(),
-                                 extra_context={
-                                     "params":
-                                     _ParamsView(self._fitted_params),
-                                     "ParamSpec": ParamSpec,
-                                 })
-
-        result, err = exec_code_safely(code, ctx, "LEARNED_PREDICATES")
+        result, err = exec_code_safely(code, self._predicates_context(),
+                                       "LEARNED_PREDICATES")
         if err is not None:
             logger.warning("Failed to load %s:\n%s", path, err)
             return set()

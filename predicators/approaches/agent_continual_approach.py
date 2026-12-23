@@ -38,6 +38,8 @@ from typing import TYPE_CHECKING, Any, Dict, FrozenSet, List, Optional, Set, \
 from predicators.agent_sdk import journal as journal_mod
 from predicators.agent_sdk import training_check
 from predicators.agent_sdk.fit_status import format_fit_status
+from predicators.agent_sdk.goal_conditions import Recording, Report, \
+    check_conditions, load_conditions
 from predicators.agent_sdk.predictive_check import MAX_INFLATION
 from predicators.agent_sdk.sandbox_prompts import build_claude_md
 from predicators.agent_sdk.sandbox_setup import ReferenceFiles
@@ -154,6 +156,8 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
         # query's model line.
         self._probe_ext_status = ""
         self._last_round_modelled = False
+        # The last report of _goal_conditions, with what it rests on.
+        self._conditions_report: Optional[Tuple[Any, Report]] = None
 
     @classmethod
     def get_name(cls) -> str:
@@ -687,6 +691,11 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
         )
         if CFG.continual_training_experiment_hint:
             ctx.param_ranges_provider = self._param_ranges
+        if CFG.continual_goal_conditions_check and \
+                level + 1 < len(session.levels) and \
+                session.levels[level + 1].split == "test":
+            ctx.goal_conditions_provider = \
+                lambda: self._goal_conditions(session)
 
     def _remove_whole_plan_check(self) -> None:
         ctx = self._tool_context
@@ -695,6 +704,7 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
         ctx.level_held = None
         ctx.model_problem_provider = None
         ctx.param_ranges_provider = None
+        ctx.goal_conditions_provider = None
 
     def _knowledge(self,
                    level: int) -> Tuple[int, Optional[str], Optional[int]]:
@@ -714,6 +724,56 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
             return training_check.shortfall(ctx)
         finally:
             self._remove_whole_plan_check()
+
+    def _untested_conditions(self, session: ProtocolSession) -> str:
+        self._install_whole_plan_check(session)
+        try:
+            return training_check.untested_conditions(self._tool_context)
+        finally:
+            self._remove_whole_plan_check()
+
+    def _goal_conditions(self, session: ProtocolSession) -> Report:
+        """Where the conditions ``predicates.py`` declares stand against the
+        recordings of every training level.
+
+        Read again when the file, its parameter values or the recordings
+        changed.
+        """
+        path = os.path.join(self._resolve_synthesis_paths().base,
+                            "predicates.py")
+        code = None
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                code = f.read()
+        ledger = session.observe().ledger
+        key = (code, tuple(sorted(self._fitted_params.items())),
+               ledger.run_steps, ledger.run_resets)
+        if self._conditions_report is not None and \
+                self._conditions_report[0] == key:
+            return self._conditions_report[1]
+        report = check_conditions(
+            load_conditions(code, self._predicates_context()),
+            self._training_recordings(session))
+        self._conditions_report = (key, report)
+        logging.info(
+            "[Continual agent] conditions at step %d: problems %s; untested "
+            "%s; reasons %s", ledger.run_steps, list(report.problems),
+            [str(u) for u in report.untested], report.excused)
+        return report
+
+    def _training_recordings(self,
+                             session: ProtocolSession) -> List[Recording]:
+        """Every episode so far, numbered as ``sim.fit(traj_idxs=...)`` numbers
+        the recordings."""
+        episodes = [
+            ep for level in range(session.level_index)
+            for ep in session.previous_level_episodes(level)
+        ] + session.level_episodes()
+        first = len(self._offline_dataset.trajectories)
+        return [
+            Recording(first + k, ep["states"], ep["end"], ep["after_end"])
+            for k, ep in enumerate(ep for ep in episodes if ep["actions"])
+        ]
 
     def _param_ranges(self) -> Dict[str, ParamRange]:
         """The declared range of each parameter a rollout's world applies."""

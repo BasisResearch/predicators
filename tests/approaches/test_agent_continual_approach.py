@@ -1111,6 +1111,93 @@ def test_a_won_training_level_waits_for_a_whole_plan(tmp_path: Any) -> None:
     assert card.end_note == "done"
 
 
+_CONDITIONS = """
+LEARNED_PREDICATES = []
+GOAL = [Predicate("Started", [robot_type], lambda s, o: True)]
+LOSING = []
+"""
+
+
+def _write_conditions(run: _HeldRun, code: str) -> None:
+    # pylint: disable-next=protected-access
+    base = run.approach._resolve_synthesis_paths().base
+    with open(os.path.join(base, "predicates.py"), "w", encoding="utf-8") as f:
+        f.write(code)
+
+
+def test_a_won_training_level_waits_for_the_agents_conditions(
+        tmp_path: Any) -> None:
+    """Under continual_goal_conditions_check the last training level also waits
+    until the recordings, or the agent's reason, settle every condition; a
+    passing plan alone does not open the test level."""
+
+    def wins_without_conditions(run: _HeldRun) -> None:
+        out = run.win()
+        assert "[check] You have won this level" in out
+        assert "`GOAL` and `LOSING`" in out
+        run.rehearse(16)
+
+    def writes_them(run: _HeldRun) -> None:
+        assert "`GOAL` and `LOSING`" in run.messages[-1]
+        _write_conditions(run, _CONDITIONS)
+        out = run.call("env_observe")
+        assert "Never seen in your recordings: `Started` false" in out
+        assert "Never seen" in run.call("give_up", note="enough")
+
+    def gives_a_reason(run: _HeldRun) -> None:
+        assert "`Started` false" in run.messages[-1]
+        _write_conditions(run, _CONDITIONS + 'REASONS = {"Started": "always"}')
+        assert "One passed: write your notes and stop" in run.call(
+            "env_observe")
+
+    def next_level(run: _HeldRun) -> None:
+        assert "[level] 2/2" in run.messages[-1]
+        assert "[untested]" not in run.messages[-1]
+        run.call("give_up", note="done")
+
+    run = _HeldRun(
+        tmp_path,
+        [wins_without_conditions, writes_them, gives_a_reason, next_level],
+        continual_goal_conditions_check=True,
+        continual_max_idle_rounds=5)
+    card = run.run.run()
+    assert len(run.messages) == 4 and card.end_note == "done"
+    level = card.levels[0]
+    assert level.won and not level.held and level.held_steps == 0
+    assert not level.opened_untested and not level.opened_unproven
+
+
+def test_untested_conditions_open_the_level_when_the_hold_ends(
+        tmp_path: Any) -> None:
+    """The hold's own limit also ends the wait for the conditions, and the test
+    level says which were left."""
+
+    def wins(run: _HeldRun) -> None:
+        _write_conditions(run, _CONDITIONS)
+        run.win()
+        run.rehearse(16)
+        out = run.call("env_observe")
+        assert "a whole plan passed, but conditions of yours are still " \
+            "untested: Started false" in out
+        assert "no whole plan has passed" not in out
+
+    def next_level(run: _HeldRun) -> None:
+        assert "[level] 2/2" in run.messages[-1]
+        assert "[untested]" in run.messages[-1]
+        assert "conditions of yours untested: Started false" in \
+            run.messages[-1]
+        assert "[unproven]" not in run.messages[-1]
+        run.call("give_up", note="done")
+
+    run = _HeldRun(tmp_path, [wins, next_level],
+                   continual_goal_conditions_check=True,
+                   continual_training_hold_step_share=1e-6,
+                   continual_max_idle_rounds=5)
+    card = run.run.run()
+    assert card.levels[0].opened_untested == "Started false"
+    assert card.end_note == "done"
+
+
 @pytest.mark.parametrize("limit", ["steps", "idle", "time"])
 def test_a_held_level_ends_the_run_with_the_budget(tmp_path: Any,
                                                    limit: str) -> None:

@@ -379,6 +379,27 @@ When no plan passes, the level stays open and the win stays recorded: reset it, 
 Each step still counts against the run's budget.
 __OTHERWISE__
 
+<!-- section: goal_conditions -->
+### Conditions for winning and losing
+
+In `./predicates.py`, also export `GOAL` and `LOSING`, two lists of `Predicate`s.
+Write them from the goal text, one predicate per condition.
+`GOAL` holds what must be true for a win.
+`LOSING` holds what makes a win impossible from then on.
+Together they say what decides a level, so leave no condition of the goal text out.
+Read them from the observation, not from `latent`, over at most two objects each.
+They may also be in `LEARNED_PREDICATES`.
+
+Before the first test level opens, your recordings must have shown each condition both true and false.
+A value counts when it holds for 10 frames in a row, or on the frame that ended an episode.
+Set the limits of a condition with the noise of its readings in mind.
+What you never saw happen, your model only guesses, and all draws of a rehearsal share that guess.
+So after a training win, reset the level and run an experiment that should make it happen.
+You may lose on purpose there, and your win stays recorded.
+When you cannot test a condition, say why, and how far your tests went, in a dict `REASONS = {"<condition>": "<why>"}` in the same file.
+That a milder test did not show it is not a reason.
+The conditions must also agree with how your episodes ended.
+
 <!-- section: training_hold_to_the_end -->
 No other way leads to the next level: when the run's budget runs out first, the run ends here.
 So keep enough of it for the test level.

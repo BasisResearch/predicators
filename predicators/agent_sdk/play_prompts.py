@@ -444,6 +444,8 @@ def build_play_system_prompt(
                            "training_whole_plan_check",
                            win=f"{CFG.continual_training_win_share:.0%}",
                            otherwise=_hold_end_text()))
+                if CFG.continual_goal_conditions_check:
+                    sections.append(render("play_system", "goal_conditions"))
         if CFG.pybullet_wrist_wrench:
             sections.append(render("play_system", "wrist_wrench"))
         if CFG.continual_practise_after_reset and joint:

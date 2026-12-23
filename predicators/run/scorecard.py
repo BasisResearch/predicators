@@ -95,6 +95,9 @@ class LevelCard:
     # How far the level was from that check when its hold ended without a
     # passing plan (continual_training_hold_step_share); empty otherwise.
     opened_unproven: str = ""
+    # The agent's conditions its recordings had not tested by then
+    # (continual_goal_conditions_check); empty otherwise.
+    opened_untested: str = ""
 
     @property
     def current_episode(self) -> Optional[EpisodeRecord]:

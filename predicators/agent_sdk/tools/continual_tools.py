@@ -200,6 +200,12 @@ def _hold_over_text(ctx: ToolContext) -> str:
     if training_check.missing(ctx) is None:
         return ("[check] You have won this level and a whole plan passed: "
                 "write your notes and stop, and the next level opens.")
+    if training_check.shortfall(ctx) is None:
+        return ("[check] You have won this level and a whole plan passed, but "
+                "conditions of yours are still untested: "
+                f"{training_check.untested_conditions(ctx)}. {share} of the "
+                "run's steps are used, so no more real steps are possible "
+                "here. Write your notes and stop, and the next level opens.")
     return ("[check] You have won this level, but no whole plan has passed "
             f"its check. {training_check.shortfall(ctx)} {share} of the run's "
             "steps are used, so no more real steps are possible here, and "
@@ -273,6 +279,11 @@ def format_observation(obs: "ProtocolObservation",
                      f"{obs.unproven} So trust your model less here: "
                      "rehearse with care and keep margins. The checks of this "
                      "level are the same as ever.")
+    if obs.untested:
+        lines.append("[untested] The last training level ended with "
+                     f"conditions of yours untested: {obs.untested}. Your "
+                     "model's rules for them are guesses, so keep your plan "
+                     "well away from them.")
     if obs.evaluation is not None:
         lines.append(f"[evaluation] reward {obs.evaluation.reward:.3f}, "
                      f"terminated {obs.evaluation.terminated}")

@@ -247,11 +247,12 @@ class ContinualPlayMixin:
             obs = session.observe()
             if session.level_card().held:
                 short = self._whole_plan_shortfall(session)
-                if short is None:
+                untested = self._untested_conditions(session)
+                if short is None and not untested:
                     session.release_level()
                 elif training_check.hold_spent(obs.ledger.run_steps,
                                                obs.ledger.step_cap):
-                    session.release_level(short)
+                    session.release_level(short or "", untested)
                 else:
                     # The agent may work on its model for many rounds here
                     # without a step, and only a step checks the caps.
@@ -289,7 +290,8 @@ class ContinualPlayMixin:
                 if session.level_card().held and training_check.hold_can_end():
                     # A stall in the hold opens the next level too.
                     session.release_level(
-                        self._whole_plan_shortfall(session) or "")
+                        self._whole_plan_shortfall(session) or "",
+                        self._untested_conditions(session))
                     continue
                 raise _run_ended(
                     "agent_ended", f"stalled: {idle} consecutive rounds "
@@ -303,6 +305,12 @@ class ContinualPlayMixin:
         (``holds_won_training_levels``) is asked.
         """
         raise NotImplementedError
+
+    def _untested_conditions(self, session: ProtocolSession) -> str:
+        """The agent's conditions that still hold the level in progress
+        (``continual_goal_conditions_check``); empty when none does."""
+        del session
+        return ""
 
     # -- One conversation round ---------------------------------------------
 
