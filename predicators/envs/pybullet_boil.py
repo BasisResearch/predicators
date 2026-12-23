@@ -42,6 +42,9 @@ class BoilJugEvaluator(TaskEvaluator):
             state.get(o, "broken") > 0.5 for o in state
             if o.type.name == "jug")
 
+    def lost(self, state: State) -> bool:
+        return self._broken(state)
+
     def terminated(self, state: State) -> bool:
         return self._broken(state) or super().terminated(state)
 

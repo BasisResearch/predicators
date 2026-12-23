@@ -133,6 +133,9 @@ class BalloonsEvaluator(TaskEvaluator):
         if self.dwell_steps < 1:
             raise ValueError("balloons_goal_dwell_steps must be positive")
 
+    def lost(self, state: State) -> bool:
+        return any_popped(state) is not None
+
     def terminated_trajectory(self, states: Sequence[State]) -> bool:
         if not states:
             return False

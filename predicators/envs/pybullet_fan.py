@@ -52,6 +52,9 @@ class FanTransferEvaluator(TaskEvaluator):
         ball = next(o for o in state if o.type.name == "ball")
         return state.get(ball, "z") < 0.30
 
+    def lost(self, state: State) -> bool:
+        return self._fallen(state)
+
     def terminated(self, state: State) -> bool:
         return self._fallen(state) or super().terminated(state)
 

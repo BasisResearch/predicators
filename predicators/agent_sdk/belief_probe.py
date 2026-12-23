@@ -52,7 +52,7 @@ from predicators.agent_sdk.tools.context import LiveRehearsal, \
     StartRehearsal, absolute_rollout_seed, decorrelated_rollout_seed, \
     kept_draws_needed, unrunnable_share
 from predicators.agent_sdk.tools.verdicts import ConditionKey, \
-    _EvalStateCollector, condition_table, evaluate_states_with, \
+    _EvalStateCollector, condition_table, evaluate_states_with, first_loss, \
     make_solved_check, score_conditions, step_conditions, task_evaluator
 from predicators.code_sim_learning.model_state import memory_written_note
 from predicators.code_sim_learning.range_history import losses_note
@@ -1632,18 +1632,12 @@ class _ProbeCore(_RolloutCore):
                         and not collector.coarse
                         and len(collector.states) > 1):
                     try:
-                        # A real episode stops at its first terminal step,
-                        # won or lost, so the draw is judged on the states
-                        # up to it: a win there is not undone by later
-                        # lines.
-                        end = collector.first_terminal(evaluator,
-                                                       prefix_states)
-                        upto = len(collector.states) if end is None else end
-                        verdict = evaluate_states_with(
-                            evaluator,
-                            prefix_states + collector.states[:upto],
-                            prefix_labels + collector.labels[:upto - 1],
-                            sim_env=getattr(model, "sim_env", None))
+                        # A real episode stops at a loss, so the draw is
+                        # judged on the states up to it, also when the
+                        # scene comes back from it.
+                        verdict, end = collector.judge(
+                            evaluator, prefix_states, prefix_labels,
+                            getattr(model, "sim_env", None))
                         solved = bool(verdict["solved"])
                         # The evaluator ends the episode without counting
                         # it, as a real one ends in GAME_OVER.
@@ -1952,13 +1946,9 @@ class _ProbeCore(_RolloutCore):
         collector.states = list(rollout.states)
         collector.labels = list(rollout.labels)
         try:
-            end = collector.first_terminal(evaluator, prefix_states)
-            upto = len(collector.states) if end is None else end
-            verdict = evaluate_states_with(
-                evaluator,
-                prefix_states + collector.states[:upto],
-                prefix_labels + collector.labels[:upto - 1],
-                sim_env=getattr(self._option_model(), "sim_env", None))
+            verdict, _ = collector.judge(
+                evaluator, prefix_states, prefix_labels,
+                getattr(self._option_model(), "sim_env", None))
         except Exception as e:  # pylint: disable=broad-except
             # As for a draw: the report says nothing, the log keeps why.
             logging.warning("Mean-rollout verdict failed: %r", e)
@@ -2671,10 +2661,12 @@ class _ProbeCore(_RolloutCore):
                     if (collector is not None and not coarse
                             and len(collector.states) > 1):
                         try:
+                            upto = (first_loss(evaluator, collector.states)
+                                    or len(collector.states))
                             verdict = evaluate_states_with(
                                 evaluator,
-                                collector.states,
-                                collector.labels,
+                                collector.states[:upto],
+                                collector.labels[:upto - 1],
                                 sim_env=getattr(model, "sim_env", None))
                             # Reward first: it is the only fallible
                             # conversion, so a malformed verdict is

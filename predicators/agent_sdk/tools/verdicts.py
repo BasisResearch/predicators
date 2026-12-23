@@ -121,6 +121,32 @@ class _EvalStateCollector:
                 low = middle + 1
         return low
 
+    def judge(
+            self,
+            evaluator: Any,
+            prefix_states: Sequence[State],
+            prefix_labels: Sequence[Any],
+            sim_env: Optional[Any] = None
+    ) -> Tuple[Dict[str, Any], Optional[int]]:
+        """``evaluator``'s verdict on the episode, begun with the prefix, that
+        the rollout goes on with, and how many of the rollout's states it has
+        where it ends (None when it stays open).
+
+        A state that loses the level before any win ends it, also when
+        the scene comes back from it. Otherwise the win rule is read at
+        the end of the rollout (:meth:`first_terminal`).
+        """
+        end = first_loss(evaluator, self.states, prefix_states)
+        if end is None:
+            end = self.first_terminal(evaluator, prefix_states)
+        upto = len(self.states) if end is None else end
+        verdict = evaluate_states_with(
+            evaluator,
+            list(prefix_states) + self.states[:upto],
+            list(prefix_labels) + self.labels[:upto - 1],
+            sim_env=sim_env)
+        return verdict, end
+
     def moving_at(self, count: int) -> bool:
         """Whether a body other than the robot was still moving at the
         rollout's ``count``-th state: over the last few transitions before it,
@@ -227,6 +253,25 @@ def condition_table(
     return table
 
 
+def first_loss(
+    evaluator: Any,
+    states: Sequence[State],
+    prefix_states: Sequence[State] = ()) -> Optional[int]:
+    """How many of a rollout's ``states`` lead up to the first one that is a
+    loss by itself (:meth:`TaskEvaluator.lost`), when the episode, begun with
+    ``prefix_states``, has not ended before it; else None."""
+    lost = next(
+        (at for at, state in enumerate(states) if evaluator.lost(state)), None)
+    if lost is None:
+        return None
+    seen = list(prefix_states)
+    for state in states[:lost]:
+        seen.append(state)
+        if evaluator.terminated_trajectory(seen):
+            return None
+    return lost + 1
+
+
 def evaluate_states_with(evaluator: Any,
                          states: Sequence[State],
                          step_options: Optional[Sequence[Any]],
@@ -285,9 +330,10 @@ def make_solved_check(
         if coarse:
             return False, "evaluator unavailable: per-step states missing"
         try:
+            end = first_loss(evaluator, states) or len(states)
             v = evaluate_states_with(evaluator,
-                                     states,
-                                     labels,
+                                     states[:end],
+                                     labels[:end - 1],
                                      sim_env=sim_env)
         except Exception as e:  # pylint: disable=broad-except
             logging.debug("In-search solved gate failed: %s", e)
