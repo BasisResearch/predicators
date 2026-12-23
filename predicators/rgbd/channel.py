@@ -330,6 +330,9 @@ def check_supported(arm: str, skills: Sequence[ParameterizedOption]) -> None:
     if on:
         raise ValueError("continual_rgbd_observation gives no object assets: "
                          f"turn off {' and '.join(on)}")
+    if CFG.continual_exact_first_observation:
+        raise ValueError("continual_rgbd_observation gives no exact pose: "
+                         "turn off continual_exact_first_observation")
     if CFG.continual_rgbd_perception and \
             int(CFG.continual_rgbd_frame_stride) != 1:
         raise ValueError("continual_rgbd_perception needs a frame of every "

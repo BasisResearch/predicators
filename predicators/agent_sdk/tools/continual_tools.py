@@ -1743,8 +1743,8 @@ def build_continual_tools(
     def _image_lines(tag: str) -> List[str]:
         """The lines that name the current step's images."""
         lines = []
-        frame = session.observe().rgbd_frame
-        if frame:
+        if CFG.continual_rgbd_observation:
+            frame = session.observe().rgbd_frame
             lines.append(f"[rgbd] ./{RGBD_DIRNAME}/{frame}")
         render = save_render(tag)
         if render:
