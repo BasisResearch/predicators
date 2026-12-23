@@ -19,7 +19,7 @@ import logging
 import math
 import time
 from dataclasses import dataclass
-from typing import Callable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, List, Optional, Sequence, Set, Tuple
 
 from predicators import utils
 from predicators.envs import BaseEnv
@@ -318,10 +318,13 @@ class EpisodeRunner:
                 break
         return outcome
 
-    def settle(self,
-               max_steps: int,
-               tol: float = 1e-4,
-               window: int = 6) -> Tuple[List[State], List[Action]]:
+    def settle(
+        self,
+        max_steps: int,
+        tol: float = 1e-4,
+        window: int = 6,
+        on_step: Optional[Callable[[int, State], Any]] = None
+    ) -> Tuple[List[State], List[Action]]:
         """After the episode has ended, keep stepping the env with the robot
         holding its last command until every non-robot object's features change
         by at most ``tol`` for ``window`` consecutive steps, or ``max_steps``
@@ -331,6 +334,8 @@ class EpisodeRunner:
         They are not part of the episode: its verdict, step count and
         trajectory are unchanged. Only a ``PyBulletEnv`` with a recorded
         action can hold still, so any other episode returns nothing.
+        ``on_step`` is called with the count of each new observation,
+        from 1, and the observation, while the env stands there.
         """
         assert self._episode_state is not EpisodeState.NOT_FINISHED
         if not isinstance(self._env, PyBulletEnv) or not self._actions:
@@ -349,6 +354,8 @@ class EpisodeRunner:
             assert isinstance(obs, State)
             states.append(obs)
             actions.append(hold)
+            if on_step is not None:
+                on_step(len(states), obs)
             quiet = quiet + 1 if _max_object_change(previous, obs) <= tol \
                 else 0
             previous = obs

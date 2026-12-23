@@ -87,6 +87,12 @@ def _loaded(built: str, loaded: str) -> str:
     return loaded if CFG.scene_manifest_loader else built
 
 
+def _built(section: str) -> str:
+    """The prompt section for a scene the agent builds: from the scene's files,
+    or from camera frames alone (``continual_rgbd_observation``)."""
+    return f"{section}_cameras" if CFG.continual_rgbd_observation else section
+
+
 # The advice in the tool blurbs that the direct agents do not get.
 _TOOL_BLURB_ADVICE = {
     "env_reset":
@@ -266,12 +272,31 @@ def build_play_system_prompt(
                      and not CFG.agent_sim_learn_declared_params_only)
     # The arm that is told only what its model runs at.
     declared_text = bool(CFG.agent_sim_learn_fit_invisible)
-    identity = ("identity_frozen" if supplied else "identity_real_to_sim"
+    built_identity = ("identity_cameras" if CFG.continual_rgbd_observation else
+                      "identity_real_to_sim")
+    identity = ("identity_frozen" if supplied else built_identity
                 if scene_built else "identity" if model else "identity_direct")
+    if CFG.continual_rgbd_observation:
+        observations = render(
+            "play_system",
+            "observations_rgbd",
+            cameras=render(
+                "play_system", "rgbd_cameras_wrist"
+                if CFG.continual_rgbd_wrist_camera else "rgbd_cameras_fixed"),
+            stride=str(CFG.continual_rgbd_frame_stride),
+            depth_noise=f"{CFG.continual_rgbd_depth_noise * 1000:g}")
+        if CFG.continual_rgbd_perception:
+            observations += "\n\n" + render(
+                "play_system",
+                "rgbd_perception",
+                pose_sigma=f"{CFG.continual_rgbd_pose_sigma * 1000:g}",
+                angle_sigma=f"{CFG.continual_rgbd_angle_sigma:g}")
+    else:
+        observations = render("play_system", "observations" + variant)
     sections = [
         render("play_system", identity),
         render_protocol(advice=model),
-        render("play_system", "observations" + variant),
+        observations,
     ]
     noise = ObservationNoise.from_cfg()
     if noise.enabled and noise.declared:
@@ -293,12 +318,16 @@ def build_play_system_prompt(
         else:
             arm_section = "arm_from_assets"
         sections.append(
-            render("play_system",
-                   arm_section,
-                   scene_ownership=render(
-                       "play_system",
-                       _loaded("scene_ownership_built",
-                               "scene_ownership_loaded"))))
+            render(
+                "play_system",
+                arm_section,
+                source="cameras"
+                if CFG.continual_rgbd_observation else "assets",
+                geometry_note=render("play_system", _built("geometry_note")),
+                scene_ownership=render(
+                    "play_system", "scene_ownership_cameras"
+                    if CFG.continual_rgbd_observation else _loaded(
+                        "scene_ownership_built", "scene_ownership_loaded"))))
     # The joint belief replaces trials / solved / belief_draws with one
     # rehearsal over its K joint draws (paper Section 3.3).
     joint = (int(CFG.belief_joint_draws) > 0 and not point_estimate
@@ -535,8 +564,8 @@ def build_play_system_prompt(
     if model:
         refs = ("" if not base_sim_refs else render(
             "play_system",
-            _loaded("scene_refs", "scene_refs_loaded") if scene_built else
-            "twin_scene_refs" if scene_package else "base_sim_refs",
+            _loaded(_built("scene_refs"), "scene_refs_loaded") if scene_built
+            else "twin_scene_refs" if scene_package else "base_sim_refs",
             ref_listing="\n".join(f"- `{r}`" for r in base_sim_refs)))
         robustness = render(
             "play_system", "robustness_point_estimate" if point_estimate else
@@ -710,7 +739,9 @@ def build_model_contract(
         if CFG.scene_manifest_loader:
             levels_section = "level_scenes_loaded"
         elif CFG.scene_observed_sizes:
-            levels_section = "level_scenes_sized"
+            levels_section = ("level_scenes_cameras_sized"
+                              if CFG.continual_rgbd_observation else
+                              "level_scenes_sized")
         else:
             levels_section = "level_scenes_fixed"
         if declared_text and levels_section != "level_scenes_fixed":
@@ -728,7 +759,8 @@ def build_model_contract(
                 if noise.enabled and not noise.declared else "static_poses")
         simulator = render(
             "subclass_model",
-            _loaded("simulator_scene", "simulator_scene_loaded"), **scene)
+            _loaded(_built("simulator_scene"), "simulator_scene_loaded"),
+            **scene)
     else:
         simulator = render("subclass_model", "simulator")
     parts = [
