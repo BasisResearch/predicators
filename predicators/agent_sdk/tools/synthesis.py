@@ -151,29 +151,40 @@ def _departure_lines(approach: Any, rollouts: Sequence[Any],
 
 def _reach_lines(approach: Any, kept: Sequence[Any],
                  traj_idxs: Optional[Sequence[int]],
-                 gaps: Sequence[Any]) -> List[str]:
+                 gaps: Sequence[Any]) -> Tuple[List[str], List[str]]:
     """The fit report's reach check on ``gaps``, found on the ``kept``
-    segments, with each segment's recorded episode and steps."""
+    segments, with each segment's recorded episode and steps: the lines that
+    lead the report (the on/off changes the replays miss, under
+    ``continual_fit_onoff_note``) and the lines that follow the parameters."""
     # pylint: disable=import-outside-toplevel
-    from predicators.code_sim_learning.reach import describe_reach
+    from predicators.code_sim_learning.reach import describe_missed_events, \
+        describe_reach
     from predicators.code_sim_learning.trajectory_prep import segment_origins
+    from predicators.settings import CFG
 
     # pylint: enable=import-outside-toplevel
     if not gaps:
-        return []
+        return [], []
     recorded = approach._fit_trajectories  # pylint: disable=protected-access
     indices = (list(traj_idxs) if traj_idxs is not None else list(
         range(len(recorded))))
     where = []
+    starts: List[Optional[Tuple[int, int]]] = []
     for segment, origin in zip(
             kept, segment_origins([recorded[i].states for i in indices],
                                   kept)):
         if origin is None:
             where.append("")
+            starts.append(None)
         else:
+            starts.append((indices[origin[0]], origin[1] + 1))
             where.append(f"recording {indices[origin[0]]}, steps "
                          f"{origin[1] + 1}-{origin[1] + len(segment[1])}")
-    return describe_reach(gaps, where)
+    if not CFG.continual_fit_onoff_note:
+        return [], describe_reach(gaps, where)
+    return (describe_missed_events(gaps, starts),
+            describe_reach(
+                [gap for gap in gaps if len(gap.events) < gap.short], where))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -965,7 +976,9 @@ def create_synthesis_tools(
             kind = "physical" if name in physical_names else "rule"
             lines.append(f"  {name:<28} [{kind:<8}] {init_val:.4f} -> "
                          f"{fit_val:.4f}  (delta={delta:+.4f}, {ppct:+.1f}%)")
-        reach = _reach_lines(approach, reach_kept, traj_idxs, reach_found)
+        missed, reach = _reach_lines(approach, reach_kept, traj_idxs,
+                                     reach_found)
+        lines[1:1] = missed
         if reach:
             lines.extend(["", *reach])
 

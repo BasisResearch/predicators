@@ -342,6 +342,10 @@ class GlobalSettings:
     # recorded range until the ball left the deck. Needs
     # continual_predictive_check, which installs the scored features.
     continual_rehearsal_speed_note = False
+    # Whether the message that opens a level without resets names the
+    # readings that stood at zero in every recording so far: no recording
+    # shows what changes them, so the model's rule for them is untested.
+    continual_unmoved_readings_note = False
     # Whether a fit report compares how far each scored body goes in the
     # segments the fit kept with the replays at the fitted values, and
     # names the features whose replays stop short of a recorded highest or
@@ -352,6 +356,13 @@ class GlobalSettings:
     # four recorded peaks), and a failure that turns on how far a body goes
     # can then happen while a rehearsal clears it.
     continual_fit_reach_check = False
+    # Whether that check's findings on on/off changes (an exact reading
+    # that a recording takes from 0 to 1 or back) lead the fit report, each
+    # with its object, its recording, its step and the steps its replay
+    # covered, instead of closing the list of gaps. Such a gap
+    # is an event the model misses, not a distance it falls short by. Needs
+    # continual_fit_reach_check.
+    continual_fit_onoff_note = False
     # Whether a fit report with a joint belief names the parameters whose
     # most likely value sits on an end of the range the model declares, and
     # a rehearsal of that model repeats it. The recordings push such a
