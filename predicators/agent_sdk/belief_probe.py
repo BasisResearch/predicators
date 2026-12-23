@@ -624,8 +624,12 @@ class ProbeJointResult(_StrLikeResult):
         from predicators.settings import CFG
         total = len(self.draws)
         need = kept_draws_needed(total)
+        request = ("test-level request"
+                   if CFG.continual_strict_conditions_test_only else "request")
+        real = ("test-level"
+                if CFG.continual_strict_conditions_test_only else "real")
         lines = [
-            f"  Plan conditions on the {total} draws (a real request may "
+            f"  Plan conditions on the {total} draws (a {real} request may "
             f"carry a condition that held in at least {need} of them, at "
             f"least {CFG.continual_condition_kept_share:.0%}; a draw that "
             "did not reach the line counts as a failure):"
@@ -635,7 +639,7 @@ class ProbeJointResult(_StrLikeResult):
                     f"{'-> ' if kind == 'end' else kind + ' '}{{{text}}}: "
                     f"held in {held} of {total} draws")
             lines.append(head if held >= need else head +
-                         " - TOO FEW: a request with it is refused")
+                         f" - TOO FEW: a {request} with it is refused")
         return lines
 
     def _unrunnable_note(self) -> str:

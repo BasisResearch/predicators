@@ -1062,8 +1062,9 @@ def build_continual_tools(
         """The request's conditions less the start and during conditions a draw
         of its rehearsal broke, and a line of text for each one left out."""
         if match is None or _strict():
-            # Strict: a request with a condition too few draws kept was
-            # refused, so every condition that reaches here is enforced.
+            # Strict: where the rules apply, a request with a condition too
+            # few draws kept was refused, so every condition that reaches here
+            # is enforced.
             return conditions, []
         table = match.rehearsal.conditions
         kept: List[Conditions] = []
@@ -1155,9 +1156,10 @@ def build_continual_tools(
                                               Set[GroundAtom]]],
                            match: Optional[_RehearsalMatch],
                            text: str) -> Optional[Dict[str, Any]]:
-        """Under ``continual_plan_conditions_strict``, on a test level and on a
-        reset training level: a refusal that charges nothing unless the request
-        carries conditions that its rehearsal supports.
+        """Under ``continual_plan_conditions_strict``, on a test level and,
+        unless ``continual_strict_conditions_test_only``, on a reset training
+        level: a refusal that charges nothing unless the request carries
+        conditions that its rehearsal supports.
 
         Four checks, in order, each on the draws of the rehearsal that
         let the request through. (1) The last motion line carries an
@@ -1171,7 +1173,8 @@ def build_continual_tools(
         A request of Wait lines alone commands no motion and passes.
         """
         motion = _motion_lines(parsed)
-        practising = _practising()
+        practising = (_practising()
+                      and not CFG.continual_strict_conditions_test_only)
         if (match is None or motion == 0
                 or not (practising or (ctx.rehearsal_gate is not None
                                        and ctx.rehearsal_gate()))):

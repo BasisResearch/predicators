@@ -307,7 +307,7 @@ In a real request, a start condition that does not hold leaves the skill unstart
 A during-condition that fails on two steps in a row stops the skill where it is, so you can replan before a failure completes.
 A condition that passed the rules below and that the real step broke means the model did not predict the step.
 
-On a test level, and on a training level after its first reset, a motion request is refused, charging nothing, unless it meets each of these rules on the rehearsal that let it through.
+On a test level__RESET_LEVEL__ a motion request is refused, charging nothing, unless it meets each of these rules on the rehearsal that let it through.
 A request of `Wait` lines alone passes.
 
 - Each motion line of the request carries a `during {...}` condition.

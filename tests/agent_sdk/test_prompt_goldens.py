@@ -334,6 +334,33 @@ def test_model_check_sections_follow_their_flags():
     utils.reset_config({})
 
 
+def test_strict_conditions_section_names_the_levels_it_covers() -> None:
+    """The strict rules name a reset training level only where they apply to
+    one; no other sentence of the prompt changes."""
+    base = {
+        "continual_rehearsal_gate": True,
+        "belief_joint_draws": 16,
+        "continual_uncertainty_decisions": True,
+        "continual_plan_conditions_strict": True,
+        "continual_practise_after_reset": True,
+    }
+    tools = ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES)
+    texts = []
+    for test_only in (False, True):
+        utils.reset_config({
+            **base, "continual_strict_conditions_test_only":
+            test_only
+        })
+        texts.append(play_prompts.build_play_system_prompt(tools))
+    both = ("On a test level, and on a training level after its first reset, "
+            "a motion request is refused")
+    assert texts[0].count(both) == 1
+    assert texts[1] == texts[0].replace(
+        both, "On a test level a motion request is refused")
+    assert "an experiment runs once you have rehearsed it" in texts[1]
+    utils.reset_config({})
+
+
 def test_direct_wrist_section_follows_its_flag() -> None:
     """The direct agent's prompt explains the hand's sensor exactly when the
     setting is on, and names no model and no predicate."""

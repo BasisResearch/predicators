@@ -212,6 +212,16 @@ class GlobalSettings:
     # accepted 35 of 77 test-level plan requests at P-hat 0, and 28% of the
     # accepted motion lines had no expected outcome.
     continual_plan_conditions_strict = False
+    # Whether those stricter rules apply on test levels only. A reset
+    # training level then asks for what continual_practise_after_reset says:
+    # a model and a rehearsal, so an experiment passes once rehearsed, also
+    # one the model expects to lose. With the rules on, a model that wrongly
+    # rules out the winning plan refuses the experiment that would correct
+    # it: round es2's Balloons seed 0 could not free one balloon to measure
+    # its lift, because no draw went on to win. The rehearsal gate, the claim
+    # check, continual_training_ready_gate and
+    # continual_training_whole_plan_check do not change.
+    continual_strict_conditions_test_only = False
     continual_condition_kept_share = 0.9
     continual_rehearsal_win_share = 0.75
     # Whether a motion request on a training level waits, charging

@@ -2201,6 +2201,91 @@ def test_strict_conditions_gate_a_motion_request(tmp_path: Any) -> None:
     ContinualRun(env, approach, driver).run()
 
 
+@pytest.mark.parametrize("test_only", [False, True])
+def test_an_experiment_on_a_reset_training_level(tmp_path: Any,
+                                                 test_only: bool) -> None:
+    """On a reset training level the strict conditions refuse a rehearsed
+    request that no draw wins; under continual_strict_conditions_test_only it
+    runs, with or without conditions.
+
+    The rehearsal, the ready gate and the test level's rules stay.
+    """
+    env, approach, ctx = _setup(tmp_path)
+    task = env.get_train_tasks()[0].task
+    line = _oracle_plan_text(approach, task).splitlines()[0]
+    goal = sorted(str(a) for a in task.goal)[0]
+    request = f"{line} during {{NOT {goal}}} -> {{{goal}}}"
+    during, end = (0, "during", f"NOT {goal}"), (0, "end", goal)
+    driver = _Driver()
+
+    def body(session: ProtocolSession) -> None:
+        utils.update_config({
+            "continual_plan_conditions_strict": True,
+            "continual_strict_conditions_test_only": test_only,
+            "continual_training_ready_gate": True,
+        })
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+        on_test = [False]
+        ctx.practise_gate = lambda: not on_test[0]
+        ctx.rehearsal_gate = lambda: on_test[0]
+
+        def asked(text: str, wins: int) -> str:
+            """The answer to ``text`` after a rehearsal ``wins`` draws win."""
+            ctx.live_rehearsals.clear()
+            ctx.live_rehearsals.append(
+                LiveRehearsal(session.observe().frame,
+                              text,
+                              wins / 16,
+                              draw_conditions=[{
+                                  during: True,
+                                  end: True
+                              }] * 16,
+                              wins=[index < wins for index in range(16)],
+                              lost_lines=[None] * 16,
+                              failed_lines=[None] * 16))
+            return _call(tools, "skills_invoke", skill=text)
+
+        # A request still needs its rehearsal, and a plan that wins in some
+        # draws still waits until most of them win.
+        ctx.live_rehearsals.clear()
+        out = _call(tools, "skills_invoke", skill=request)
+        assert "reset without a win: rehearse this" in out
+        out = asked(request, 8)
+        if test_only:
+            assert "wins in 8 of the 16 draws of its rehearsal" in out
+        else:
+            assert "8 go on to win the rehearsed plan, fewer than 75%" in out
+        assert "Nothing was charged" in out
+        # The rules of a test level do not change.
+        on_test[0] = True
+        out = asked(request, 0)
+        assert "Test level: of the 16 draws that reach this" in out
+        assert "Test level: a motion request carries" in asked(line, 0)
+        on_test[0] = False
+        # A plan that no draw wins is an experiment.
+        for text, reason in ((request, "0 go on to win the rehearsed plan"),
+                             (line, "has no expected outcome")):
+            steps = session.observe().ledger.level_steps
+            out = asked(text, 0)
+            assert (reason in out) != test_only
+            assert ("Nothing was charged" in out) != test_only
+            charged = session.observe().ledger.level_steps > steps
+            assert charged == test_only
+        utils.update_config({
+            "continual_plan_conditions_strict": False,
+            "continual_strict_conditions_test_only": False,
+            "continual_training_ready_gate": False,
+        })
+        ctx.practise_gate = None
+        ctx.rehearsal_gate = None
+
+    driver.body = body
+    ContinualRun(env, approach, driver).run()
+
+
 @pytest.mark.parametrize("where", ["off", "test", "all"])
 def test_raw_control_is_refused_where_it_is_disallowed(tmp_path: Any,
                                                        where: str) -> None:

@@ -415,6 +415,10 @@ def build_play_system_prompt(
                 sections.append(
                     render("play_system",
                            "plan_conditions_strict",
+                           reset_level=(
+                               "" if CFG.continual_strict_conditions_test_only
+                               else ", and on a training level after its "
+                               "first reset,"),
                            kept=f"{CFG.continual_condition_kept_share:.0%}",
                            win=f"{CFG.continual_rehearsal_win_share:.0%}"))
             elif CFG.continual_plan_conditions_required:

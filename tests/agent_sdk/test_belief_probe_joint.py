@@ -504,6 +504,35 @@ def test_outcome_leads_name_what_the_failing_draws_lean_on():
     assert "no single parameter separates" not in report
 
 
+def test_the_condition_table_names_the_requests_it_is_about():
+    """The report on a plan's conditions speaks of every real request, and of a
+    test level's requests under continual_strict_conditions_test_only."""
+    draws = [{
+        "params": {},
+        "success": False,
+        "solved": False,
+        "goal_reached": False,
+        "failure": None,
+        "num_actions": 5,
+        "conditions": {
+            (0, "end", "On(a:b)"): index < 2
+        }
+    } for index in range(4)]
+    result = ProbeJointResult(draws, 0.0, 0.0, True)
+    texts = []
+    for test_only in (False, True):
+        utils.reset_config({
+            "continual_plan_conditions_strict": True,
+            "continual_strict_conditions_test_only": test_only,
+        })
+        texts.append(repr(result))
+    assert "(a real request may carry a condition" in texts[0]
+    assert "2 of 4 draws - TOO FEW: a request with it is refused" in texts[0]
+    assert "(a test-level request may carry a condition" in texts[1]
+    assert "TOO FEW: a test-level request with it is refused" in texts[1]
+    utils.reset_config({})
+
+
 class _PrefixEvaluator(TaskEvaluator):
     """Solved only when the episode began with a Move and reached the goal:
 
