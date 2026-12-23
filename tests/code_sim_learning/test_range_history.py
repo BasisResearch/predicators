@@ -51,8 +51,8 @@ def _state(z, popped):
     return State({_B: np.array([z, popped], dtype=float)})
 
 
-def _flight(top, pop_z=1.146):
-    """A recording of the real balloon from 0.8 m up to ``top``."""
+def _flight(top, pop_z=1.196):
+    """A recording of a balloon from 0.8 m up to ``top``."""
     env = _RisingBalloon()
     env.apply_physical_param_overrides({"pop_z": pop_z})
     states = [_state(0.8, 0.0)]
@@ -85,9 +85,9 @@ def test_a_range_moved_with_no_burst_recorded_keeps_the_burst_heights():
     """Balloons seed 1 of round es1 moved the burst height's range up with no
     burst recorded: from [0.95, 1.30] to [1.25, 1.45].
 
-    The belief's own draws all leave the real burst height, 1.146, out.
-    The heights the balloon passed unharmed are excluded; the ones
-    above, 1.146 among them, stay and give the added draws.
+    The belief's own draws all leave this test's burst height, 1.196,
+    out. The heights the balloon passed unharmed are excluded; the ones
+    above, 1.196 among them, stay and give the added draws.
     """
     outcome = _fit(_flight(top=1.05), [(0.95, 1.30), (1.25, 1.45)])
     assert outcome.belief is not None
@@ -95,17 +95,17 @@ def test_a_range_moved_with_no_burst_recorded_keeps_the_burst_heights():
     [cut] = outcome.cut_ranges
     assert (cut.declared, cut.widest) == ((1.25, 1.45), (0.95, 1.45))
     assert max(cut.excluded) < 1.05 < min(cut.allowed)
-    assert min(cut.allowed) < 1.146 < max(cut.allowed)
+    assert min(cut.allowed) < 1.196 < max(cut.allowed)
     changes = added_draw_values(outcome.cut_ranges, 8)
     assert len(changes) == 8
     assert {tuple(c) for c in changes} == {("pop_z", )}
-    assert min(c["pop_z"] for c in changes) < 1.146
+    assert min(c["pop_z"] for c in changes) < 1.196
     assert "STILL ALLOWED" in "\n".join(report_lines(outcome.cut_ranges))
 
 
 def test_a_range_narrowed_to_a_measurement_adds_nothing():
     """A recorded burst excludes the rest of the old range."""
-    outcome = _fit(_flight(top=1.4), [(0.95, 1.30), (1.12, 1.17)])
+    outcome = _fit(_flight(top=1.4), [(0.95, 1.30), (1.17, 1.22)])
     [cut] = outcome.cut_ranges
     assert not cut.allowed and cut.excluded
     assert not added_draw_values(outcome.cut_ranges, 8)

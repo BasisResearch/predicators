@@ -18,7 +18,7 @@ A parameter of a mechanism the agent invented has no such floor.
 Balloons seed 1 declared a burst height `pop_z` and never recorded a burst.
 It edited the range many times between levels and versions, from [0.95, 1.30] to [1.25, 1.45] at the end.
 Its stated reason was that a lower burst height would make the level unwinnable.
-The lost draws went from 7-11 of 16 to 0, the plan passed the gate, and the real balloon burst at about 1.146.
+The lost draws went from 7-11 of 16 to 0, the plan passed the gate, and the real balloon burst below the narrowed range.
 The log has no warning about the range.
 
 Narrowing is common and often correct.
@@ -51,7 +51,7 @@ As A, and each rehearsal adds draws from the parts that the data still allow.
 A lost draw among them counts for the "no lost draw" rule, and they do not count in the win share.
 Cost: A, plus up to 50% more rehearsal time.
 Risk: more refusals, and more runs that give up on a test level.
-This would have refused the Balloons seed 1 plan if the data test had kept a burst height near 1.146.
+This would have refused the Balloons seed 1 plan if the data test had kept a burst height near the real one.
 
 ### C. Only data narrow a range
 
@@ -75,14 +75,14 @@ Up to eight added draws (half of the 16) take values that are not excluded.
 A lost added draw counts for the "no lost draw" rule, and no added draw counts in the win share.
 
 It covers the Balloons seed 1 path, a range moved to values that no recording supports.
-The first range of that run, [0.95, 1.30], held the real burst height of about 1.146.
+The first range of that run, [0.95, 1.30], held the real burst height.
 The unit test repeats that history on a small model: the heights that a balloon passed unharmed are excluded, and the heights above them stay.
 
 A replay of the real run gives the same result.
 It used that run's recordings up to the losing request, its last model, and its fitted values.
 To keep it short, only `pop_z` and the engine materials were fitted, with a reduced search and few line points.
 The burst heights 1.12 to 1.23 stay allowed, and 0.97 to 1.08 are excluded.
-The losing plan, without its conditions, then wins in 16 of 16 draws as it did in the run, and 4 of 8 added draws lose it (at 1.12 and 1.16).
+The losing plan, without its conditions, then wins in 16 of 16 draws as it did in the run, and 4 of 8 added draws lose it (the ones with the lowest burst heights).
 The gate refuses a plan with a lost added draw.
 
 It does not catch these cases:

@@ -387,7 +387,7 @@ class GlobalSettings:
     # the worlds outside it out of the rehearsal, whatever the reason:
     # round es1's Balloons seed 1 moved a burst height's range from
     # [0.95, 1.30] to [1.25, 1.45] with no burst recorded, its lost draws
-    # went to 0, and the real balloon burst at 1.146.
+    # went to 0, and the real balloon burst below it.
     belief_keep_cut_ranges = False
     # Whether a from-assets scene model gives each body it built as one box
     # or sphere the size its object's observation gives (x_len, y_len and
