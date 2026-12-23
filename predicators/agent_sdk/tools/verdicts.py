@@ -1,7 +1,8 @@
 """Task-evaluator verdict helpers."""
 import logging
 import os
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, \
+    Tuple
 
 from predicators.agent_sdk.config import SessionConfig
 from predicators.agent_sdk.tools.context import ToolContext
@@ -48,10 +49,33 @@ class _EvalStateCollector:
     analysis); option-boundary states give garbage verdicts, so prefer
     the option model's ``last_trajectory`` and flag the verdict as
     coarse (``self.coarse``) when it is unavailable.
+
+    With an ``evaluator`` it also follows the episode: a real one stops
+    at its first terminal step, won or lost, in the middle of a skill
+    too. Once a line reaches that step, ``end`` is its state count, the
+    states after it are dropped, and ``end_state`` tells the rollout to
+    stop. ``prefix_states`` and ``prefix_labels`` are the episode before
+    the rollout.
     """
 
-    def __init__(self, option_model: Any, init_state: State) -> None:
+    def __init__(
+        self,
+        option_model: Any,
+        init_state: State,
+        evaluator: Optional[Any] = None,
+        prefix_states: Sequence[State] = (),
+        prefix_labels: Sequence[Any] = ()
+    ) -> None:
         self._option_model = option_model
+        self._evaluator = evaluator
+        self._prefix_states = list(prefix_states)
+        self._prefix_labels = list(prefix_labels)
+        self._judged = 0
+        self._judge_error: Optional[Exception] = None
+        # How many states the rollout has where its episode ends, and
+        # whether that cut its last line's skill short.
+        self.end: Optional[int] = None
+        self.cut_short = False
         self.states: List[State] = [init_state]
         self.labels: List[Any] = []
         # The action that led to each state after the first, None where the
@@ -98,28 +122,73 @@ class _EvalStateCollector:
         """``execute_plan_forward`` ``on_step`` adapter."""
         self.collect(outcome)
         self.line_ends.append((i, len(self.states)))
+        self.find_end()
 
-    def first_terminal(self, evaluator: Any,
-                       prefix_states: Sequence[State]) -> Optional[int]:
+    def find_end(self) -> None:
+        """Judge the states not judged yet, and drop those after the first one
+        at which the episode ends.
+
+        An evaluator that raises stops the judging and leaves the
+        rollout to run on; :meth:`verdict` raises its error.
+        """
+        if (self._evaluator is None or self.coarse or self.end is not None
+                or self._judge_error is not None):
+            return
+        try:
+            end = self.first_terminal(self._evaluator,
+                                      self._prefix_states,
+                                      begin=self._judged + 1)
+        except Exception as e:  # pylint: disable=broad-except
+            self._judge_error = e
+            return
+        self._judged = len(self.states)
+        if end is None:
+            return
+        self.end = end
+        self.cut_short = end < len(self.states)
+        del self.states[end:]
+        del self.labels[end - 1:]
+        del self.actions[end - 1:]
+        self.line_ends = [(line, min(count, end))
+                          for line, count in self.line_ends]
+
+    def end_state(self) -> Optional[State]:
+        """The state the episode ended in, None while it is open."""
+        return None if self.end is None else self.states[-1]
+
+    @property
+    def scorable(self) -> bool:
+        """Whether the evaluator can judge the rollout: it has per-step states
+        and took a step, or ended where it started."""
+        return (self._evaluator is not None and not self.coarse
+                and (len(self.states) > 1 or self.end is not None))
+
+    def verdict(self, sim_env: Optional[Any] = None) -> Dict[str, Any]:
+        """The evaluator's verdict on the episode, the rollout included, up to
+        its end (see :func:`evaluate_states_with`)."""
+        if self._judge_error is not None:
+            raise self._judge_error
+        return evaluate_states_with(self._evaluator,
+                                    self._prefix_states + self.states,
+                                    self._prefix_labels + self.labels,
+                                    sim_env=sim_env)
+
+    def first_terminal(self,
+                       evaluator: Any,
+                       prefix_states: Sequence[State],
+                       begin: int = 1) -> Optional[int]:
         """How many of the rollout's states lead up to the first one at which
         ``evaluator``, after ``prefix_states``, calls the episode terminated,
         won or lost; None when it never does. A real episode stops there, so a
         draw is judged on those states only.
 
-        Found by halving: a terminal event, once in a trajectory, stays
-        in every longer one.
+        Read step by step from the ``begin``-th state on, by the rule
+        that ends the real level (:meth:`TaskEvaluator.first_end`).
         """
         prefix = list(prefix_states)
-        if not evaluator.terminated_trajectory(prefix + self.states):
-            return None
-        low, high = 1, len(self.states)
-        while low < high:
-            middle = (low + high) // 2
-            if evaluator.terminated_trajectory(prefix + self.states[:middle]):
-                high = middle
-            else:
-                low = middle + 1
-        return low
+        end = evaluator.first_end(prefix + self.states,
+                                  begin=len(prefix) + begin)
+        return None if end is None else end - len(prefix)
 
     def moving_at(self, count: int) -> bool:
         """Whether a body other than the robot was still moving at the
@@ -177,8 +246,10 @@ def step_conditions(step: Any) -> List[Tuple[str, Any, bool]]:
     return found
 
 
-def score_conditions(sketch: Sequence[Any], collector: _EvalStateCollector,
-                     failed_line: Optional[int]) -> Dict[ConditionKey, bool]:
+def score_conditions(sketch: Sequence[Any],
+                     collector: _EvalStateCollector,
+                     failed_line: Optional[int],
+                     won: bool = False) -> Dict[ConditionKey, bool]:
     """Whether each condition of the plan lines that ran in one rollout held
     there, keyed by ``(line, kind, text)``.
 
@@ -187,15 +258,25 @@ def score_conditions(sketch: Sequence[Any], collector: _EvalStateCollector,
     condition on the state the line left, unless the line's skill failed
     (``failed_line``): it then left no outcome. A condition whose
     predicate raises on the model's state is left out.
+
+    The lines are read up to where the episode ended. In a rollout that
+    ``won`` there, a condition it had no state left to break counts as
+    held: the outcome of the skill the win cut short, and everything on
+    the lines after it (:func:`count_after_win`).
     """
     held: Dict[ConditionKey, bool] = {}
     begin = 1
-    for line, end in collector.line_ends:
+    last = len(collector.line_ends) - 1
+    for index, (line, end) in enumerate(collector.line_ends):
         if line >= len(sketch):
             break
+        cut_by_win = won and collector.cut_short and index == last
         first = collector.states[begin - 1]
         ran = collector.states[begin:end]
         for kind, atom, absent in step_conditions(sketch[line]):
+            if cut_by_win and (kind == END or (kind == DURING and not ran)):
+                held[(line, kind, condition_text(atom, absent))] = True
+                continue
             if kind == START:
                 states = [first]
             elif kind == DURING:
@@ -211,7 +292,28 @@ def score_conditions(sketch: Sequence[Any], collector: _EvalStateCollector,
                 continue
             held[(line, kind, condition_text(atom, absent))] = ok
         begin = end
+    if won and collector.line_ends:
+        count_after_win(held, sketch_conditions(sketch),
+                        collector.line_ends[-1][0])
     return held
+
+
+def sketch_conditions(sketch: Sequence[Any]) -> List[ConditionKey]:
+    """The keys of every condition the lines of ``sketch`` carry."""
+    return [(line, kind, condition_text(atom, absent))
+            for line, step in enumerate(sketch)
+            for kind, atom, absent in step_conditions(step)]
+
+
+def count_after_win(held: Dict[ConditionKey,
+                               bool], conditions: Iterable[ConditionKey],
+                    last_line: int) -> None:
+    """Count as held, in a rollout whose episode was won on ``last_line``, each
+    of ``conditions`` on a later line: the level is over before that line
+    starts, so nothing is left to break it."""
+    for key in conditions:
+        if key[0] > last_line:
+            held.setdefault(key, True)
 
 
 def condition_table(

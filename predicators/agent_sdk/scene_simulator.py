@@ -186,10 +186,7 @@ class Rehearsal(_StrLikeResult):
             head = f"  draw {k}"
             ended = (", GAME_OVER"
                      if d.get("lost") and _counts_game_over() else "")
-            if d["failure"] and d["success"]:
-                lines.append(f"{head}: solved ({d['num_actions']} actions), "
-                             f"then FAILED - {d['failure']}")
-            elif d["failure"]:
+            if d["failure"]:
                 lines.append(f"{head}: FAILED{ended} - {d['failure']}")
             elif d["solved"] is False:
                 lines.append(

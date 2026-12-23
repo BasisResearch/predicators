@@ -1286,11 +1286,17 @@ def build_continual_tools(
                                     and rehearsal.wins[draw])
             if inside or missed:
                 bad.append(draw)
-        caught = [
-            draw for draw in bad
-            if not all(rehearsal.draw_conditions[draw].get(key, False)
-                       for key in keys)
-        ]
+
+        def _shows(draw: int) -> bool:
+            held = rehearsal.draw_conditions[draw]
+            if (draw < len(rehearsal.lost_lines)
+                    and rehearsal.lost_lines[draw] is not None):
+                # A lost draw stopped at its loss: a line after it says
+                # nothing about it.
+                return any(held.get(key) is False for key in keys)
+            return not all(held.get(key, False) for key in keys)
+
+        caught = [draw for draw in bad if _shows(draw)]
         if bad and not caught:
             return _error_result(
                 f"{head} {len(bad)} draws of this request's rehearsal fail "

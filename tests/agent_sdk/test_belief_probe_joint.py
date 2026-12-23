@@ -752,9 +752,9 @@ def test_a_draw_whose_skill_fails_partway_is_scored_on_what_it_did(
     sim = BeliefProbe(ctx)
     _on_observation(sim, ctx)
     res = sim.run(_PLAN, render=False)
-    # Draws 1 and 3 sit in the hole.
-    assert [d["failure"] is not None
-            for d in res.draws] == [False, True, False, True]
+    # Draws 1 and 3 sit in the hole. The episode ended in GAME_OVER on the
+    # step before the skill failed, so, as in a real one, no failure follows.
+    assert [d["failure"] for d in res.draws] == [None] * 4
     assert [d["solved"] for d in res.draws] == [True, False, True, False]
     assert [d["lost"] for d in res.draws] == [False, True, False, True]
     # Both lost during the plan's only line, and the rehearsal the gate
@@ -762,8 +762,9 @@ def test_a_draw_whose_skill_fails_partway_is_scored_on_what_it_did(
     assert [d["lost_line"] for d in res.draws] == [None, 0, None, 0]
     assert ctx.live_rehearsals[-1].lost_lines == [None, 0, None, 0]
     assert "could not be scored" not in res.text
-    assert sum(": FAILED, GAME_OVER - " in line
-               for line in res.splitlines()) == 2
+    assert sum(
+        ": goal atoms did not hold, NOT solved, GAME_OVER (1 actions)" in line
+        for line in res.splitlines()) == 2
     assert "; 2 of the 2 failing draws the task's evaluator scored end " \
         "the episode in GAME_OVER" in res.splitlines()[0]
     utils.reset_config({})
@@ -861,10 +862,12 @@ def test_a_draw_that_wins_before_a_later_loss_counts_as_won():
     assert [d["lost"] for d in res.draws] == [False, False, False, False]
     assert [d["lost_line"] for d in res.draws] == [None] * 4
     assert ctx.live_rehearsals[-1].scored == [True] * 4
-    # Both lines ran in every draw; a draw whose block jumped in a line was
-    # still moving at its end.
-    assert ctx.live_rehearsals[-1].lines_run == [[0, 1]] * 4
-    assert ctx.live_rehearsals[-1].moving_lines[0] == [0, 1]
+    # A won draw stopped there: its second line never ran, and that its block
+    # was still moving at the win leaves nothing open.
+    assert ctx.live_rehearsals[-1].lines_run == [[0], [0, 1], [0], [0, 1]]
+    assert ctx.live_rehearsals[-1].moving_lines[0] == []
+    assert [d["ended_line"] for d in res.draws] == [0, None, 0, None]
+    assert [d["num_actions"] for d in res.draws][0] == 1
     utils.reset_config({})
 
 

@@ -83,7 +83,8 @@ def _until_goal(tries):
 
 def test_each_draw_of_a_plan_function_follows_its_own_lines():
     """The function runs once per draw; P-hat counts the draws that win on
-    their own path, and the rehearsal is recorded under the shared lines."""
+    their own path, and the rehearsal is recorded under the shared lines: a
+    draw whose episode ended parts from no longer path that begins as it."""
     sim, ctx = _probe()
     res = sim.run(_until_goal(6), render=False)
     assert isinstance(res, ProbeJointResult)
@@ -91,17 +92,16 @@ def test_each_draw_of_a_plan_function_follows_its_own_lines():
     assert [d["success"] for d in res.draws] == [True] * 4
     assert res.p_hat == pytest.approx(1.0)
     text = res.text
-    assert "The plan function took 3 path(s) over the 4 draws" in text
-    assert "share its first 2 line(s)" in text
-    assert "draws 0, 3 (2 of 2 won), after the shared lines: 0 line(s)" \
-        in text
-    assert "draws 2 (1 of 1 won), after the shared lines: 4 line(s)" in text
-    # What a request is matched against: the lines before the first
-    # choice that differs, and the mark that the draws went on.
+    assert "The plan function took 1 path(s) over the 4 draws" in text
+    assert "share its first 6 line(s)" in text
+    assert "draws 0, 1, 2, 3 (4 of 4 won), after the shared lines: " \
+        "0 line(s)" in text
+    # What a request is matched against: every draw moves until it wins, as
+    # the real level ends at its first win, so the longest path covers all.
     assert len(ctx.live_rehearsals) == 1
     rehearsal = ctx.live_rehearsals[0]
-    assert rehearsal.plan_text == _STEP + "\n" + _STEP
-    assert rehearsal.open_ended
+    assert rehearsal.plan_text == "\n".join([_STEP] * 6)
+    assert not rehearsal.open_ended
     assert rehearsal.wins == [True] * 4
     assert [len(states) for states in rehearsal.line_states] == [2, 4, 6, 2]
     # The rollout from the belief mean runs the lines the function yields
@@ -386,6 +386,13 @@ def test_shared_lines_and_path_lines():
     assert shared_lines(paths) == 1
     assert shared_lines([]) == 0
     assert shared_lines([["A(x)[1]"], []]) == 0
+    # A path that ended with its episode bounds nothing; one that stopped
+    # for another reason, or that parts from the others before, does.
+    two = ["A(x)[1]", "B(x)[]"]
+    assert shared_lines([two, two[:1]]) == 1
+    assert shared_lines([two, two[:1]], [False, True]) == 2
+    assert shared_lines([two, two[:1]], [True, True]) == 2
+    assert shared_lines([two, ["C(x)[]"]], [False, True]) == 0
     lines = path_lines(paths, [True, False, True])
     assert "took 2 path(s) over the 3 draws" in lines[0]
     assert "draws 0, 2 (2 of 2 won)" in lines[1]

@@ -1168,6 +1168,23 @@ class TaskEvaluator:
         """
         return bool(states) and self.terminated(states[-1])
 
+    def first_end(self,
+                  states: Sequence[State],
+                  begin: int = 1) -> Optional[int]:
+        """How many of ``states`` an episode has when it ends, won or lost:
+        the smallest count from ``begin`` on whose states
+        :meth:`terminated_trajectory` calls terminated; None when no count is.
+
+        An episode is judged after every step and stops at the first end,
+        so a later state cannot change its outcome: a goal that held for
+        its dwell and was then undone is a win. The real level and every
+        rehearsal find their end here.
+        """
+        for count in range(max(begin, 1), len(states) + 1):
+            if self.terminated_trajectory(states[:count]):
+                return count
+        return None
+
     def reward(self,
                states: Sequence[State],
                step_options: Optional[Sequence[StepOption]],

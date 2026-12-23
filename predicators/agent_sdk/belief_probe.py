@@ -52,8 +52,8 @@ from predicators.agent_sdk.tools.context import LiveRehearsal, \
     StartRehearsal, absolute_rollout_seed, decorrelated_rollout_seed, \
     kept_draws_needed, unrunnable_share
 from predicators.agent_sdk.tools.verdicts import ConditionKey, \
-    _EvalStateCollector, condition_table, evaluate_states_with, \
-    make_solved_check, score_conditions, step_conditions, task_evaluator
+    _EvalStateCollector, condition_table, count_after_win, make_solved_check, \
+    score_conditions, step_conditions, task_evaluator
 from predicators.code_sim_learning.model_state import memory_written_note
 from predicators.code_sim_learning.range_history import losses_note
 from predicators.run.branch_view import BranchObserver
@@ -701,12 +701,7 @@ class ProbeJointResult(_StrLikeResult):
             head = f"  draw {k} [{_fmt_draw_params(d['params'])}]"
             ended = (", GAME_OVER"
                      if d.get("lost") and _counts_game_over() else "")
-            if d["failure"] and d["success"]:
-                # The evaluator counted the episode solved before the
-                # step failed, as a real episode ends there.
-                lines.append(f"{head}: solved ({d['num_actions']} actions), "
-                             f"then FAILED - {d['failure']}")
-            elif d["failure"]:
+            if d["failure"]:
                 lines.append(f"{head}: FAILED{ended} - {d['failure']}")
             elif d["solved"] is False:
                 lines.append(
@@ -1569,6 +1564,7 @@ class _ProbeCore(_RolloutCore):
             solved: Optional[bool] = None
             lost: Optional[bool] = None
             lost_line: Optional[int] = None
+            ended_line: Optional[int] = None
             lines_run: List[int] = []
             moving_lines: List[int] = []
             unreconstructed: List[str] = []
@@ -1590,7 +1586,10 @@ class _ProbeCore(_RolloutCore):
                 if settle:
                     start = _settled(getattr(model, "sim_env", None), start)
                 task_k = dataclasses.replace(probe_task, init=start)
-                collector = (_EvalStateCollector(model, start) if
+                # It follows the episode and stops the draw where a real
+                # one stops: at its first terminal step, won or lost.
+                collector = (_EvalStateCollector(
+                    model, start, evaluator, prefix_states, prefix_labels) if
                              (evaluator is not None
                               or has_conditions) else None)
 
@@ -1616,7 +1615,9 @@ class _ProbeCore(_RolloutCore):
                         sketch=sketch_steps,
                         on_step=_on_step,
                         stop_on_failure=True,
-                        more=source.more if source is not None else None)
+                        more=source.more if source is not None else None,
+                        end_state=(collector.end_state
+                                   if collector is not None else None))
                 finally:
                     if source is not None:
                         source.close()
@@ -1624,41 +1625,28 @@ class _ProbeCore(_RolloutCore):
                              if source is not None else sketch_steps)
                 memory_written = _memory_written(
                     getattr(model, "sim_env", None))
-                if collector is not None and has_conditions:
-                    # Read here, under the draw's own parameters.
-                    conditions = score_conditions(ran_steps, collector,
-                                                  r.first_failure_idx)
-                if (collector is not None and evaluator is not None
-                        and not collector.coarse
-                        and len(collector.states) > 1):
+                if collector is not None and collector.end is not None:
+                    ended_line = collector.line_ends[-1][0]
+                if collector is not None and collector.scorable:
                     try:
-                        # A real episode stops at its first terminal step,
-                        # won or lost, so the draw is judged on the states
-                        # up to it: a win there is not undone by later
-                        # lines.
-                        end = collector.first_terminal(evaluator,
-                                                       prefix_states)
-                        upto = len(collector.states) if end is None else end
-                        verdict = evaluate_states_with(
-                            evaluator,
-                            prefix_states + collector.states[:upto],
-                            prefix_labels + collector.labels[:upto - 1],
-                            sim_env=getattr(model, "sim_env", None))
+                        verdict = collector.verdict(
+                            getattr(model, "sim_env", None))
                         solved = bool(verdict["solved"])
                         # The evaluator ends the episode without counting
                         # it, as a real one ends in GAME_OVER.
                         lost = bool(verdict["terminated"]) and not solved
-                        if lost and end is not None:
+                        if lost and collector.end is not None:
                             # Where it was lost: the rehearsal gate weighs
                             # only the losses a request's own lines risk; a
                             # draw lost at its start charges no line.
-                            lost_line = collector.line_of(end)
+                            lost_line = collector.line_of(collector.end)
                         # Where the scene was still moving: the gate asks
-                        # that a request's rehearsal run until it rests.
+                        # that a request's rehearsal run until it rests. No
+                        # motion matters after the end of the episode.
                         lines_run = [line for line, _ in collector.line_ends]
                         moving_lines = [
-                            line for line, count in collector.line_ends
-                            if collector.moving_at(count)
+                            line for line, count in collector.line_ends if
+                            line != ended_line and collector.moving_at(count)
                         ]
                     except Exception as e:  # pylint: disable=broad-except
                         # The report says the draw went unscored; the log
@@ -1666,6 +1654,12 @@ class _ProbeCore(_RolloutCore):
                         logging.warning("Joint-draw verdict failed: %r", e)
                         solved = lost = None
                         lost_line = None
+                if collector is not None and has_conditions:
+                    # Read here, under the draw's own parameters.
+                    conditions = score_conditions(ran_steps,
+                                                  collector,
+                                                  r.first_failure_idx,
+                                                  won=bool(solved))
             failure: Optional[str] = None
             moved = ""
             if r.first_failure_idx is not None:
@@ -1684,6 +1678,8 @@ class _ProbeCore(_RolloutCore):
                 for st in r.steps:
                     if st.post_state is not None:
                         last = st.post_state
+                if collector is not None:
+                    last = collector.end_state() or last
                 final = sanitize_state(last)
             # What a request that starts this plan should leave behind,
             # line by line: the predictive check scores its real outcome
@@ -1706,18 +1702,24 @@ class _ProbeCore(_RolloutCore):
                 lost,
                 "lost_line":
                 lost_line,
+                # The line during which the episode ended, won or lost; no
+                # later line ran.
+                "ended_line":
+                ended_line,
                 "lines_run":
                 lines_run,
                 "moving_lines":
                 moving_lines,
                 "success":
                 success,
+                # Up to the end of the episode where it ended.
                 "num_actions":
-                sum(st.num_actions for st in r.steps),
+                (len(collector.states) - 1 if collector is not None
+                 and collector.end is not None else sum(st.num_actions
+                                                        for st in r.steps)),
                 "failure":
                 failure,
-                # Where a failed skill stopped the draw, unless the
-                # evaluator had counted the episode solved by then.
+                # Where a failed skill stopped the draw.
                 "failed_line":
                 (None if success or failure is None else r.first_failure_idx),
                 # What the model had moved by then, other than the robot.
@@ -1759,6 +1761,20 @@ class _ProbeCore(_RolloutCore):
         choices = [d.pop("choices") for d in results]
         if plan_function is not None:
             check_choices(plan_function, choices, set(all_predicates))
+            # A win leaves no later line to break its conditions: also on
+            # the lines the draws share that this draw's function never
+            # came to yield.
+            shared = shared_lines(
+                [d["lines"] or [] for d in results],
+                [d["ended_line"] is not None for d in results])
+            written = {
+                key
+                for d in results for key in d["conditions"] if key[0] < shared
+            }
+            for d in results:
+                if d["solved"] and d["ended_line"] is not None:
+                    count_after_win(d["conditions"], sorted(written),
+                                    d["ended_line"])
         added = [{
             **d, "change": dict(change)
         } for d, change in zip(results[num_draws:], changes)]
@@ -1948,17 +1964,14 @@ class _ProbeCore(_RolloutCore):
         if evaluator is None:
             return None
         prefix_states, prefix_labels = self._episode_prefix(from_observation)
-        collector = _EvalStateCollector(None, rollout.states[0])
+        collector = _EvalStateCollector(None, rollout.states[0], evaluator,
+                                        prefix_states, prefix_labels)
         collector.states = list(rollout.states)
         collector.labels = list(rollout.labels)
+        collector.find_end()
         try:
-            end = collector.first_terminal(evaluator, prefix_states)
-            upto = len(collector.states) if end is None else end
-            verdict = evaluate_states_with(
-                evaluator,
-                prefix_states + collector.states[:upto],
-                prefix_labels + collector.labels[:upto - 1],
-                sim_env=getattr(self._option_model(), "sim_env", None))
+            verdict = collector.verdict(
+                getattr(self._option_model(), "sim_env", None))
         except Exception as e:  # pylint: disable=broad-except
             # As for a draw: the report says nothing, the log keeps why.
             logging.warning("Mean-rollout verdict failed: %r", e)
@@ -2096,11 +2109,12 @@ class _ProbeCore(_RolloutCore):
                                            plan_function=plan,
                                            changes=changes)
             paths = [list(d.get("lines") or []) for d in result.draws]
-            shared = shared_lines(paths)
-            plan_text = "\n".join(paths[0][:shared])
+            ended = [d.get("ended_line") is not None for d in result.draws]
+            shared = shared_lines(paths, ended)
+            plan_text = "\n".join(max(paths, key=len)[:shared])
             open_ended = any(len(path) > shared for path in paths)
             result.paths = path_lines(
-                paths, [bool(d["success"]) for d in result.draws])
+                paths, [bool(d["success"]) for d in result.draws], ended)
             mean_text = "\n".join(self._plan_function_lines(plan, seed))
         else:
             plan_text = mean_text = plan
@@ -2614,6 +2628,9 @@ class _ProbeCore(_RolloutCore):
             # replacing physics for every trial, including synthesis.
             fresh_scope = self._fresh_scope()
             trial_dicts: List[Dict[str, Any]] = []
+            prefix_states, prefix_labels = (self._episode_prefix(
+                self._on_current_observation(probe_task.init)) if evaluator
+                                            is not None else ([], []))
             base_planner_seed = seed if seed is not None else CFG.seed
 
             def _one_trial(trial_idx: int) -> Dict[str, Any]:
@@ -2636,8 +2653,11 @@ class _ProbeCore(_RolloutCore):
                         absolute_rollout_seed(seed), \
                         decorrelated_rollout_seed(trial_idx):
                     model = self._option_model()
-                    collector = (_EvalStateCollector(model, probe_task.init)
-                                 if evaluator is not None else None)
+                    # As for a draw: judged, and stopped, where a real
+                    # episode ends.
+                    collector = (_EvalStateCollector(
+                        model, probe_task.init, evaluator, prefix_states,
+                        prefix_labels) if evaluator is not None else None)
 
                     def _trial_on_step(i: int, outcome: Any) -> None:
                         # The first option's execution resets the
@@ -2662,20 +2682,18 @@ class _ProbeCore(_RolloutCore):
                         predicates=all_predicates,
                         sketch=sketch_steps,
                         on_step=_trial_on_step,
-                        stop_on_failure=True)
+                        stop_on_failure=True,
+                        end_state=(collector.end_state
+                                   if collector is not None else None))
                     # Score INSIDE the scope: the evaluator's
                     # certificate probes at the (fresh) env the
                     # rollout ran on.
                     if collector is not None:
                         coarse = collector.coarse
-                    if (collector is not None and not coarse
-                            and len(collector.states) > 1):
+                    if collector is not None and collector.scorable:
                         try:
-                            verdict = evaluate_states_with(
-                                evaluator,
-                                collector.states,
-                                collector.labels,
-                                sim_env=getattr(model, "sim_env", None))
+                            verdict = collector.verdict(
+                                getattr(model, "sim_env", None))
                             # Reward first: it is the only fallible
                             # conversion, so a malformed verdict is
                             # caught below with BOTH fields still None
@@ -2702,7 +2720,9 @@ class _ProbeCore(_RolloutCore):
                     failure = (f"step {r.first_failure_idx} "
                                f"({_fmt_option(fs.option)}): "
                                f"{fs.failure_reason or 'not initiable'}")
-                total = sum(s.num_actions for s in r.steps)
+                total = (len(collector.states) - 1 if collector is not None
+                         and collector.end is not None else sum(
+                             s.num_actions for s in r.steps))
                 return {
                     "goal_reached": r.goal_reached,
                     "num_actions": total,

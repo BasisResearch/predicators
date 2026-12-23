@@ -254,9 +254,9 @@ def test_a_motion_failure_says_how_few_frames_its_start_rests_on():
         """The move's controller stalls wherever it starts."""
 
         def get_next_state_and_num_actions(self, state, option):
-            nxt, _ = super().get_next_state_and_num_actions(state, option)
+            del option
             self.last_execution_failure = "[Move/Push] stalled"
-            return nxt, 0
+            return state.copy(), 0
 
     ctx, model, _, _ = _joint_ctx()
     model.__class__ = _AlwaysStalls

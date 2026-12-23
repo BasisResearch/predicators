@@ -343,7 +343,8 @@ class BaseEnv(abc.ABC):
         if evaluator is not None and observations and all(
                 isinstance(o, State) for o in observations):
             states = [o for o in observations if isinstance(o, State)]
-            return evaluator.terminated_trajectory(states)
+            # Called after every step: only the newest state is unjudged.
+            return evaluator.first_end(states, begin=len(states)) is not None
         return self.goal_reached()
 
     @staticmethod

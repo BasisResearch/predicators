@@ -279,24 +279,37 @@ def _same_text(line: str) -> str:
     return "".join(line.split())
 
 
-def shared_lines(paths: Sequence[Sequence[str]]) -> int:
-    """How many leading lines every one of ``paths`` begins with."""
-    if not paths:
-        return 0
+def shared_lines(
+    paths: Sequence[Sequence[str]], ended: Sequence[bool] = ()) -> int:
+    """How many leading lines every one of ``paths`` begins with.
+
+    A path is ``ended`` when its draw's episode ended, won or lost, on
+    its last line: no line could follow there, so the path parts from no
+    longer one that begins with it.
+    """
+    over = list(ended) or [False] * len(paths)
     count = 0
-    for lines in zip(*paths):
-        if len({_same_text(line) for line in lines}) != 1:
-            break
+    while True:
+        if any(
+                len(path) <= count and not done
+                for path, done in zip(paths, over)):
+            return count
+        lines = {
+            _same_text(path[count])
+            for path in paths if len(path) > count
+        }
+        if len(lines) != 1:
+            return count
         count += 1
-    return count
 
 
 def path_lines(paths: Sequence[Sequence[str]],
-               wins: Sequence[bool]) -> List[str]:
+               wins: Sequence[bool],
+               ended: Sequence[bool] = ()) -> List[str]:
     """The report's lines on the paths the draws of a plan function took: the
     lines all draws share, then each different rest with its draws and how many
     of them won."""
-    shared = shared_lines(paths)
+    shared = shared_lines(paths, ended)
     groups: List[Tuple[Tuple[str, ...], List[int]]] = []
     for draw, lines in enumerate(paths):
         rest = tuple(lines[shared:])

@@ -123,6 +123,7 @@ def execute_plan_forward(
     stop_on_failure: bool = False,
     more: Optional[Callable[[State], Sequence[Tuple[_Option,
                                                     SketchStep]]]] = None,
+    end_state: Optional[Callable[[], Optional[State]]] = None,
 ) -> ForwardResult:
     """Execute a fully-grounded plan step by step through the option model.
 
@@ -150,6 +151,12 @@ def execute_plan_forward(
     option with its sketch step, or none to end. A plan function is run
     this way (``plan_function``): what it does next can depend on what
     the lines before left.
+
+    ``end_state``, called after each step's ``on_step``, says that the
+    episode ended during that step, by returning the state it ended in.
+    Execution stops there, as a real episode does: that state is the
+    final one, and what the step did after it, a failure too, does not
+    count.
     """
     plan = list(plan)
     if more is not None:
@@ -221,6 +228,14 @@ def execute_plan_forward(
         if on_step is not None:
             on_step(i, outcome)
 
+        ended = end_state() if end_state is not None else None
+        if ended is not None:
+            state = ended
+            total_actions += num_actions
+            if goal_step_idx is None and task.goal_holds(state):
+                goal_step_idx = i
+                actions_to_goal = total_actions
+            break
         if failure_reason is not None and first_failure_idx is None:
             first_failure_idx = i
         if post is None:
