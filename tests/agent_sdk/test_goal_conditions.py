@@ -66,8 +66,9 @@ def test_a_flicker_tests_nothing_and_an_ending_frame_does() -> None:
     not hide it."""
     flicker = Recording(1, _states([0.9] * 14, [0.0] * 4 + [1.0] * 9 + [0.0]),
                         "reset")
-    assert [u.name
-            for u in _check(_CODE, _WON, flicker).untested] == ["Leaked"]
+    [left] = _check(_CODE, _WON, flicker).untested
+    assert str(left).startswith(
+        "`Leaked` true (for at most 9 frame(s) in a row, 10 needed; reached")
     end = _states([0.9] * 4, [0.0, 0.0, 1.0, 0.0])
     assert _check(_CODE, _WON, Recording(1, end, "game_over:rejected: leak",
                                          1)).done

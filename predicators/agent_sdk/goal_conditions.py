@@ -83,17 +83,25 @@ class Conditions:
 
 @dataclass(frozen=True)
 class Untested:
-    """A condition the recordings never showed at ``missing``, and how far the
-    readings it uses went."""
+    """A condition the recordings never showed at ``missing`` for long enough.
+
+    ``frames`` is the most frames in a row they did, and ``reached`` how
+    far the readings it uses went.
+    """
     name: str
     missing: bool
+    frames: int = 0
     reached: Tuple[str, ...] = ()
 
     def __str__(self) -> str:
-        text = f"`{self.name}` {str(self.missing).lower()}"
+        notes = []
+        if self.frames:
+            notes.append(f"for at most {self.frames} frame(s) in a row, "
+                         f"{_FRAMES} needed")
         if self.reached:
-            text += f" (reached so far: {', '.join(self.reached)})"
-        return text
+            notes.append(f"reached so far: {', '.join(self.reached)}")
+        text = f"`{self.name}` {str(self.missing).lower()}"
+        return text + (f" ({'; '.join(notes)})" if notes else "")
 
 
 @dataclass(frozen=True)
@@ -117,7 +125,7 @@ class Report:
                          " ".join(self.problems))
         if self.untested:
             parts.append(
-                "Never seen in your recordings: " +
+                "Not seen in your recordings: " +
                 "; ".join(str(u) for u in self.untested) +
                 ". So your model's rules for this are untested. While this "
                 "level is open, reset it and run an experiment that should "
@@ -199,14 +207,13 @@ def _groundings(pred: Predicate, state: State) -> Iterator[Tuple[Object, ...]]:
             yield objects
 
 
-def _held(values: Sequence[bool], wanted: bool) -> bool:
-    """Whether ``wanted`` held for enough frames in a row."""
-    run = 0
+def _longest(values: Sequence[bool], wanted: bool) -> int:
+    """The most frames in a row that ``wanted`` held for."""
+    longest = run = 0
     for value in values:
         run = run + 1 if value == wanted else 0
-        if run >= _FRAMES:
-            return True
-    return False
+        longest = max(longest, run)
+    return longest
 
 
 def _readings(pred: Predicate, states: Sequence[State]) -> List[Reading]:
@@ -264,27 +271,32 @@ def _reached(readings: Sequence[Reading],
     return tuple(out)
 
 
-def _judge(pred: Predicate, is_goal: bool,
-           recordings: Sequence[Recording]) -> Tuple[Set[bool], List[int]]:
-    """The values ``pred`` was seen at on any objects, and for each recording
-    on how many of its last frames it was true on some objects.
+def _judge(
+    pred: Predicate, is_goal: bool, recordings: Sequence[Recording]
+) -> Tuple[Set[bool], Dict[bool, int], List[int]]:
+    """The values ``pred`` was seen at on any objects, the most frames in a row
+    it held each, and for each recording on how many of its last frames it was
+    true on some objects.
 
     The frame that ended an episode counts alone when it agrees with the
     end: nothing follows it.
     """
     seen: Set[bool] = set()
+    longest = {True: 0, False: 0}
     at_end = []
     for rec in recordings:
         close = np.zeros(min(_CLOSE, rec.last + 1), dtype=bool)
         for objects in _groundings(pred, rec.states[0]):
             values = [bool(pred.holds(s, objects)) for s in rec.states]
-            seen |= {v for v in (True, False) if _held(values, v)}
+            for value in longest:
+                longest[value] = max(longest[value], _longest(values, value))
             if (rec.won and values[rec.last] == is_goal) or \
                     (rec.lost and values[rec.last] != is_goal):
                 seen.add(values[rec.last])
             close |= values[rec.last + 1 - len(close):rec.last + 1]
         at_end.append(int(close.sum()))
-    return seen, at_end
+    seen |= {value for value, frames in longest.items() if frames >= _FRAMES}
+    return seen, longest, at_end
 
 
 def check_conditions(conditions: Conditions,
@@ -304,7 +316,7 @@ def check_conditions(conditions: Conditions,
     for pred in conditions.goal + conditions.losing:
         is_goal = pred in conditions.goal
         try:
-            seen, at_end = _judge(pred, is_goal, recordings)
+            seen, longest, at_end = _judge(pred, is_goal, recordings)
         except Exception as e:  # pylint: disable=broad-except
             problems.append(f"`{pred.name}` raised {type(e).__name__} on "
                             f"your recordings: {str(e)[:200]}.")
@@ -333,7 +345,7 @@ def check_conditions(conditions: Conditions,
                 for s in (rec.states[0], rec.states[rec.last])
             ]
             untested.append(
-                Untested(pred.name, value,
+                Untested(pred.name, value, longest[value],
                          _reached(_readings(pred, frames), recordings)))
     # A condition that did not load may be the one a loss showed.
     for index in sorted(unexplained) if not conditions.problems else ():

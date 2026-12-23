@@ -60,7 +60,7 @@ from predicators.approaches.agent_sim_learning_approach import \
     count_residual_hits, residual_hint_from_hits, \
     resolve_kept_predicate_names
 from predicators.approaches.agent_sim_predicate_invention_approach import \
-    AgentSimPredicateInventionApproach
+    AgentSimPredicateInventionApproach, predicates_context
 from predicators.approaches.continual_play_mixin import ContinualPlayMixin
 from predicators.approaches.scene_package_mixin import ScenePackageMixin
 from predicators.code_sim_learning.config import DEFAULT_NOISE_SIGMA, \
@@ -752,7 +752,7 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
                 self._conditions_report[0] == key:
             return self._conditions_report[1]
         report = check_conditions(
-            load_conditions(code, self._predicates_context()),
+            load_conditions(code, predicates_context(self)),
             self._training_recordings(session))
         self._conditions_report = (key, report)
         logging.info(

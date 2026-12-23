@@ -1141,8 +1141,8 @@ def test_a_won_training_level_waits_for_the_agents_conditions(
         assert "`GOAL` and `LOSING`" in run.messages[-1]
         _write_conditions(run, _CONDITIONS)
         out = run.call("env_observe")
-        assert "Never seen in your recordings: `Started` false" in out
-        assert "Never seen" in run.call("give_up", note="enough")
+        assert "Not seen in your recordings: `Started` false" in out
+        assert "Not seen" in run.call("give_up", note="enough")
 
     def gives_a_reason(run: _HeldRun) -> None:
         assert "`Started` false" in run.messages[-1]
