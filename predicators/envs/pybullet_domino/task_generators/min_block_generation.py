@@ -61,6 +61,8 @@ def _domino_code_digest() -> str:
     for rel in ("envs/pybullet_domino", "ground_truth_models/domino",
                 "ground_truth_models/skill_factories"):
         for source in sorted((base / rel).rglob("*.py")):
+            if source.name == "gt_policy.py":
+                continue  # plays the tasks; generation never reads it
             digest.update(source.name.encode())
             digest.update(source.read_bytes())
     return digest.hexdigest()

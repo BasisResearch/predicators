@@ -256,9 +256,10 @@ class GlobalSettings:
     # predicates (goal_conditions.py), and the last won training level is held
     # until its recordings show each of them both true and false, or the agent
     # says why one cannot be tested. The hold ends at the same share of the
-    # run's steps. Round es2's Boil seed 3 modelled a full jug as one that
-    # never spills after a short test, and lost its test level to a spill.
-    # Needs continual_training_whole_plan_check.
+    # run's steps. Without it, a model can hold a rule for something that
+    # never happened, and no rehearsal shows that the rule is a guess.
+    # Needs continual_training_whole_plan_check, and takes the place of
+    # continual_unmoved_readings_note.
     continual_goal_conditions_check = False
     # Whether such a rehearsal also names the parameters that the recordings
     # have hardly narrowed and that change what the plan does, so that the
@@ -350,6 +351,10 @@ class GlobalSettings:
     # recorded range until the ball left the deck. Needs
     # continual_predictive_check, which installs the scored features.
     continual_rehearsal_speed_note = False
+    # Whether the message that opens a level without resets names the
+    # readings that stood at zero in every recording so far: no recording
+    # shows what changes them, so the model's rule for them is untested.
+    continual_unmoved_readings_note = False
     # Whether a fit report compares how far each scored body goes in the
     # segments the fit kept with the replays at the fitted values, and
     # names the features whose replays stop short of a recorded highest or
@@ -360,6 +365,13 @@ class GlobalSettings:
     # four recorded peaks), and a failure that turns on how far a body goes
     # can then happen while a rehearsal clears it.
     continual_fit_reach_check = False
+    # Whether that check's findings on on/off changes (an exact reading
+    # that a recording takes from 0 to 1 or back) lead the fit report, each
+    # with its object, its recording, its step and the steps its replay
+    # covered, instead of closing the list of gaps. Such a gap
+    # is an event the model misses, not a distance it falls short by. Needs
+    # continual_fit_reach_check.
+    continual_fit_onoff_note = False
     # Whether a fit report with a joint belief names the parameters whose
     # most likely value sits on an end of the range the model declares, and
     # a rehearsal of that model repeats it. The recordings push such a
@@ -395,7 +407,7 @@ class GlobalSettings:
     # the worlds outside it out of the rehearsal, whatever the reason:
     # round es1's Balloons seed 1 moved a burst height's range from
     # [0.95, 1.30] to [1.25, 1.45] with no burst recorded, its lost draws
-    # went to 0, and the real balloon burst at 1.146.
+    # went to 0, and the real balloon burst below it.
     belief_keep_cut_ranges = False
     # Whether a from-assets scene model gives each body it built as one box
     # or sphere the size its object's observation gives (x_len, y_len and
@@ -504,6 +516,42 @@ class GlobalSettings:
     # until the next observation (predicators/start_poses.py). For the
     # state-based setting: a camera's first image is no exact pose.
     continual_exact_first_observation = False
+    # RGB-D and segmentation observations (docs/protocol/rgbd.md,
+    # predicators/rgbd). The agent's state gives each object one feature,
+    # its id in the mask images, and calibrated cameras give the rest as
+    # colour, depth and mask images. The robot's own state stays. The
+    # masks are the simulator's. The feature noise above does not apply;
+    # the depth images have their own. Skills and evaluators keep the true
+    # state. Supports the Direct arm, and EMPIRIC with
+    # continual_rgbd_perception.
+    continual_rgbd_observation = False
+    # For an arm with a model: its own code, ./perception.py, turns each
+    # frame into object poses, and the fit, the belief and the rehearsals
+    # work on those. Needs a frame of every step. The two sigmas are the
+    # errors of those poses (metres, radians) that the fit and the belief
+    # assume.
+    continual_rgbd_perception = False
+    continual_rgbd_pose_sigma = 0.002
+    continual_rgbd_angle_sigma = 0.02
+    continual_rgbd_num_cameras = 3
+    continual_rgbd_width = 640
+    continual_rgbd_height = 480
+    # The fixed cameras stand evenly around the scene, this far (metres)
+    # from its centre, and look down at it.
+    continual_rgbd_camera_distance = 1.2
+    continual_rgbd_camera_fov = 45.0
+    continual_rgbd_camera_pitch = -35.0
+    # One more camera that moves with the hand. Its pose is in each frame.
+    continual_rgbd_wrist_camera = True
+    continual_rgbd_wrist_camera_fov = 58.0
+    # A frame is stored every this many steps, and whenever a skill ends.
+    continual_rgbd_frame_stride = 5
+    # Depth noise in metres at one metre; it grows with the square of the
+    # distance, as a stereo camera's does. Pixels at a depth jump of at
+    # least edge_jump metres lose their reading with chance edge_dropout.
+    continual_rgbd_depth_noise = 0.0027
+    continual_rgbd_edge_dropout = 0.5
+    continual_rgbd_edge_jump = 0.02
     # The execution-time belief (docs/uncertainty/design.md, sections
     # 3.3 and 3.6; predicators/observation_belief.py). Under a declared
     # channel the observation carries, beside the raw frame, the

@@ -84,6 +84,59 @@ RESIDUAL_ENV = MyScene
 A URDF may place a body's origin away from the observed pose reference; check that `sim.reset(current=True)` reconstructs the initial observation before relying on the scene.
 __LEVEL_SCENES__
 
+<!-- section: simulator_scene_cameras -->
+## `simulator.py`: a scene simulator subclass
+
+Export `RESIDUAL_ENV`, a subclass of the supplied `SceneBase`, from `./simulator.py`.
+`SceneBase` is pre-injected when the file loads; its source is at `reference/base_sim/scene_base.py`, read-only.
+It supplies the robot, its home pose and gripper conventions, the observation types, the render camera, the binding of observed object names to the bodies you load, and your bodies' engine materials as parameters; it holds no scene, no mechanism and no calibration.
+Override the classmethod `initialize_pybullet(cls, using_gui)`: call `super()` (it connects the engine and loads the ground plane and the robot), build a body for every object the state lists and for whatever else the images show that a body can touch, such as the table, with `p.createCollisionShape`, `p.createVisualShape` and `p.createMultiBody`, and return the bodies dict with each observed object's body id under its observed name (`None` under the name of an observed object that has no body).
+Take each body's shape and size from the images, and put the body's origin and axes where your `track` puts the object's frame.
+The poses your `track` returns set body poses through the base; your own features that no pose carries (a level, a counter, a flag) round-trip through the base's feature store unless you override `_set_domain_specific_state` and `_get_domain_specific_feature` to back them with joints or your own state, calling `super()` for the rest.
+Implement the mechanisms in `_domain_specific_step(self)`; ordinary Python functions and methods can keep simple mechanisms small.
+
+Declare learnable constants in the class's `AGENT_PARAM_SPECS` and read their current values with `self.agent_param(name)`.
+The base offers the engine materials of your bodies as parameters: for every observed type whose objects have bodies, `<type>_mass` (total mass, with inertia scaled to it), `<type>_lateral_friction`, `<type>_spinning_friction` (resistance to twisting about a contact), `<type>_rolling_friction`, `<type>_restitution`, `<type>_linear_damping` and `<type>_angular_damping`; and `support_lateral_friction`, `support_spinning_friction`, `support_rolling_friction` and `support_restitution` for the static bodies you load without an observed name.
+Declare any of these names in `AGENT_PARAM_SPECS` to make it a parameter of your model: the base sets it on every body of its group after each reset and whenever its value changes, so do not also set it in your own code.
+__UNDECLARED_MATERIALS__
+Declare `RESIDUAL_FEATURES` on the class or module as `{type_name: [feature_name, ...]}` to select the observed quantities __FEATURE_SCORER__ your scene on: the poses that forces and contacts move and the readings your mechanisms change.
+The deployment gate requires it; an empty one scores every feature of the scene's objects that the recorded data shows changing.
+Export only `RESIDUAL_ENV` as the dynamics implementation.
+
+```python
+# SceneBase, np and ParamSpec are supplied by the loader.
+import pybullet as p
+
+class MyScene(SceneBase):
+    AGENT_PARAM_SPECS = [ParamSpec("rate", 0.03, lo=0.0, hi=0.1)]
+    RESIDUAL_FEATURES = {"widget": ["progress"]}
+
+    @classmethod
+    def initialize_pybullet(cls, using_gui):
+        client, robot, bodies = super().initialize_pybullet(using_gui)
+        half = [0.02, 0.03, 0.05]  # measured in the images
+        shape = p.createCollisionShape(p.GEOM_BOX, halfExtents=half,
+                                       physicsClientId=client)
+        look = p.createVisualShape(p.GEOM_BOX, halfExtents=half,
+                                   rgbaColor=[0.8, 0.2, 0.2, 1],
+                                   physicsClientId=client)
+        bodies["widget0"] = p.createMultiBody(baseMass=0.1,
+                                              baseCollisionShapeIndex=shape,
+                                              baseVisualShapeIndex=look,
+                                              basePosition=[0.8, 1.3, 0.5],
+                                              physicsClientId=client)
+        return client, robot, bodies
+
+    def _domain_specific_step(self):
+        update_widgets(self, self.agent_param("rate"))
+
+RESIDUAL_ENV = MyScene
+```
+
+`widget`, its numbers and `update_widgets` above illustrate the structure; use this environment's objects, types and your own features.
+Check that `sim.reset(current=True)` reconstructs your tracked poses, and compare `sim.render` with the camera images, before relying on the scene.
+__LEVEL_SCENES__
+
 <!-- section: simulator_scene_loaded -->
 ## `simulator.py`: a scene simulator subclass
 
@@ -210,6 +263,14 @@ When a state sets another size, the base rebuilds the body at that size, with th
 So get a body's id from `self.body(name)` or from its object's `id` when you use it; do not keep a copy from the build.
 A body of another kind keeps the size you build it with, and a rehearsal names the size features that it cannot take.
 When a level adds objects that your scene does not load, edit `initialize_pybullet` to load them too; the harness rebuilds your world when the file changes.
+
+<!-- section: level_scenes_cameras_sized -->
+The fit replays the recordings of every level with your current model, so build a scene that fits every level you have seen, not the numbers of one level.
+When an object's size can differ between levels, name its size as features of your own: `x_len`, `y_len` and `z_len` of a box along its own axes, or `radius` of a sphere.
+Measure a size once per episode and return the same number on every frame.
+The base then gives a body built as one box or one sphere on a base without links the size of the state it restores, and rebuilds the body when a state sets another size.
+So get a body's id from `self.body(name)` or from its object's `id` when you use it; do not keep a copy from the build.
+When a level adds objects that your scene does not build, edit `initialize_pybullet` to build them too; the harness rebuilds your world when the file changes.
 
 <!-- section: level_scenes_sized_no_fit -->
 The base gives a body built as one box or one sphere on a base without links (`p.createCollisionShape` with `p.GEOM_BOX` or `p.GEOM_SPHERE`, then `p.createMultiBody`) the size that its object's observation gives (`x_len`, `y_len` and `z_len`, or `half_x`, `half_y` and `half_z`, or `radius`).

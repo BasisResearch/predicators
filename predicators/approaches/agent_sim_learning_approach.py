@@ -206,8 +206,9 @@ class AgentSimLearningApproach(AgentBaseApproach):
         # PyBullet GUI client.
         self._base_env = self._create_initial_base_env(types)
         if option_model is None:
-            option_model = _OracleOptionModel(initial_options,
-                                              self._base_env.simulate)
+            option_model = _OracleOptionModel(
+                self._skills_for_model(initial_options),
+                self._base_env.simulate)
             option_model.sim_env = self._base_env
         super().__init__(initial_predicates,
                          initial_options,
@@ -795,6 +796,13 @@ class AgentSimLearningApproach(AgentBaseApproach):
             len(self._fitted_params),
             len(getattr(self, "_learned_predicates", set()) or set()))
 
+    def _skills_for_model(
+            self,
+            options: Set[ParameterizedOption]) -> Set[ParameterizedOption]:
+        """The skills as the arm's model runs them; an arm whose states are not
+        the skills' own overrides this."""
+        return options
+
     def _build_option_model(
         self,
         simulator_fn: Callable[[State, Action], State],
@@ -805,7 +813,8 @@ class AgentSimLearningApproach(AgentBaseApproach):
         ``get_gt_options(CFG.env)`` to avoid spawning a second cached
         PyBullet env via ``get_or_create_env``.
         """
-        model = _OracleOptionModel(self._get_all_options(), simulator_fn)
+        model = _OracleOptionModel(
+            self._skills_for_model(self._get_all_options()), simulator_fn)
         # The learned simulator_fn rides on top of _base_env's physics,
         # so that env is the one physics-needing task-evaluator
         # certificates (the domino counterfactual push probe) must run

@@ -226,9 +226,11 @@ class SegmentPhysics:
     _stopped: bool = False
 
     def _motion(self, point: _Point) -> Tuple[str, ...]:
-        """The parameters that change the calls. Following in vain costs about
-        a third of what following saves, so one that is followed now and then
-        is not among them."""
+        """The parameters that change the calls.
+
+        Following in vain costs about a third of what following saves,
+        so one that is followed now and then is not among them.
+        """
         tally = self._tally
         return tuple(
             name for name in sorted(point)

@@ -762,8 +762,10 @@ def test_belief_lines_in_the_frame(tmp_path: Any, monkeypatch: Any) -> None:
 
 
 def test_play_tool_names_drop_raw_control_when_disabled() -> None:
-    """No agent has env_step unless continual_raw_control_disallowed says so:
-    with "test" and "off" the list is unchanged."""
+    """No agent has env_step unless continual_raw_control_disallowed says so.
+
+    With "test" and "off" the list is unchanged.
+    """
     for where in ("off", "test"):
         utils.reset_config({"continual_raw_control_disallowed": where})
         assert play_tool_names(CONTINUAL_TOOL_NAMES) == CONTINUAL_TOOL_NAMES
@@ -1378,9 +1380,10 @@ def test_predictive_check_scores_a_request_against_its_rehearsal(
     would lie two spreads out, unless the draws came from the prior or an
     earlier program.
 
-    A check that fails says so beside the step's result, and a skill whose
-    controller stopped short is not scored. A request whose last Wait line the
-    rehearsal did not repeat is scored after the last line it did.
+    A check that fails says so beside the step's result, and a skill
+    whose controller stopped short is not scored. A request whose last
+    Wait line the rehearsal did not repeat is scored after the last line
+    it did.
     """
     env, approach, ctx = _setup(tmp_path)
     first_task = env.get_train_tasks()[0].task
@@ -1487,8 +1490,9 @@ def test_wait_check_rehearses_a_wait_and_a_form_miss_holds_the_next_motion(
     """Under continual_wait_check the harness rehearses a Wait the agent did
     not, and the predictive check scores it.
 
-    Under continual_model_doubt_gate, an outcome no parameter value reaches
-    then holds the next test-level motion until the model's program changes.
+    Under continual_model_doubt_gate, an outcome no parameter value
+    reaches then holds the next test-level motion until the model's
+    program changes.
     """
     env, approach, ctx = _setup(tmp_path)
     ctx.options = set(ctx.options) | {_wait_option()}
@@ -1638,9 +1642,9 @@ def test_conditions_hold_stop_and_check_a_real_skill(tmp_path: Any) -> None:
     charges no step; a during-condition that fails on two steps in a row stops
     the skill.
 
-    One a draw of the plan's rehearsal broke is not enforced. One every draw
-    kept and the real step broke is reported, and under the model doubt gate it
-    holds the next test-level motion.
+    One a draw of the plan's rehearsal broke is not enforced. One every
+    draw kept and the real step broke is reported, and under the model
+    doubt gate it holds the next test-level motion.
     """
     env, approach, ctx = _setup(tmp_path)
     ctx.options = set(ctx.options) | {_hold_option()}
@@ -2014,8 +2018,8 @@ def test_training_plan_waits_until_most_draws_win(tmp_path: Any) -> None:
     rehearsed plan wins in some draws and in fewer than 90% of them is refused,
     charging nothing.
 
-    A plan no draw wins passes, as does a plan that wins in enough draws, and
-    any plan once the run has used its share of the steps.
+    A plan no draw wins passes, as does a plan that wins in enough
+    draws, and any plan once the run has used its share of the steps.
     """
     env, approach, ctx = _setup(tmp_path)
     task = env.get_train_tasks()[0].task

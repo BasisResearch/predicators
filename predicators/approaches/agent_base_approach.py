@@ -24,6 +24,7 @@ from predicators.agent_sdk.tools import ALL_TOOL_NAMES, ToolContext, \
 from predicators.approaches import ApproachFailure
 from predicators.approaches.base_approach import BaseApproach
 from predicators.option_model import _OptionModelBase, create_option_model
+from predicators.rgbd.channel import masked_types
 from predicators.settings import CFG
 from predicators.structs import Action, Dataset, LowLevelTrajectory, \
     ParameterizedOption, Predicate, State, Task, Type
@@ -373,6 +374,12 @@ class AgentBaseApproach(BaseApproach):
         assert self._agent_session is not None
         return run_query_sync(self._agent_session, message, **query_kwargs)
 
+    def _agent_types(self) -> Set[Type]:
+        """The object types as the agent's states have them."""
+        if CFG.continual_rgbd_observation:
+            return masked_types(self._types)
+        return self._types
+
     def _sync_tool_context(self) -> None:
         """Push current approach state into the shared ToolContext.
 
@@ -382,7 +389,7 @@ class AgentBaseApproach(BaseApproach):
         options added). Subclasses should call super() and then set
         additional fields (e.g. skill_factory_context).
         """
-        self._tool_context.types = self._types
+        self._tool_context.types = self._agent_types()
         # The agent's predicate vocabulary, not the raw env set: tools
         # abstract states, list predicates, and parse plan annotations
         # from this, so stripped predicates (agent_sim_learning

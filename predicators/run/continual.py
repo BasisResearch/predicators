@@ -36,6 +36,9 @@ from predicators.observation_belief import BeliefFrame, atom_fractions, \
     smooth_frames, stand_fixed, stand_unmoved, with_motion
 from predicators.observation_noise import ObservationNoise, noise_or_none, \
     step_rng
+from predicators.rgbd import channel as rgbd
+from predicators.rgbd import rgbd_tools, true_scene
+from predicators.rgbd.perception import Frame
 from predicators.run import paths
 from predicators.run.branch_view import BranchObserver
 from predicators.run.conditions import DURING_PATIENCE, Conditions
@@ -43,8 +46,8 @@ from predicators.run.episode import EpisodeOver, EpisodeRunner, EpisodeState, \
     InvocationOutcome, StepOutcome, public_skill_failure
 from predicators.run.interaction import RAW_CONTROL_DISALLOWED, \
     InteractionExecutor
-from predicators.run.recording import LevelRecording, restore_actions, \
-    sanitize_state, states_close
+from predicators.run.recording import RGBD_DIRNAME, LevelRecording, \
+    restore_actions, sanitize_state, states_close
 from predicators.run.scorecard import EpisodeRecord, LevelCard, RunCard, \
     launch_claude_account
 from predicators.settings import CFG
@@ -197,6 +200,9 @@ class ProtocolObservation:
     # How far the last training level that opened without such a plan was
     # from it (continual_training_hold_step_share); empty when none did.
     unproven: str = ""
+    # The file name of this step's camera frame
+    # (continual_rgbd_observation).
+    rgbd_frame: Optional[str] = None
     # The agent's own conditions which that level left untested
     # (continual_goal_conditions_check); empty when none.
     untested: str = ""
@@ -317,6 +323,8 @@ class ProtocolSession:
     def _notify_if_changed(self, before: Tuple[int, int]) -> None:
         if self._data_listener is None or self._charged() == before:
             return
+        # The step the agent is left at always has a frame.
+        self._run.rgbd_frame()
         try:
             self._data_listener()
         except Exception:  # pylint: disable=broad-except
@@ -498,15 +506,30 @@ class ProtocolSession:
         after a reset or resume.
         """
         tasks = []
-        for k, spec in enumerate(self.levels[:self.level_index + 1]):
+        for k in range(self.level_index + 1):
             episodes = (self.level_episodes() if k == self.level_index else
                         self.previous_level_episodes(k))
             if not episodes or not episodes[0]["states"]:
                 raise RuntimeError(f"No initial observation for level {k}")
             initial = self._run.level_initial_frame(
                 k, [ep["states"] for ep in episodes if ep["states"]])
-            tasks.append(replace(spec.task, init=initial))
+            tasks.append(self._run.observed_task(k, episodes[-1], initial))
         return tasks
+
+    def forget_views(self) -> None:
+        """Observe every recorded step anew, after the arm changed how it
+        tracks objects in the camera frames."""
+        self._run.forget_views()
+
+    def opening_frame(self) -> Any:
+        """The camera frame that opened the episode in progress, as the arm's
+        perception reads it."""
+        return self._run.opening_frame()
+
+    def rgbd_dirs(self) -> List[str]:
+        """Where the camera frames of the levels reached so far are; empty
+        without ``continual_rgbd_observation``."""
+        return self._run.rgbd_dirs()
 
     def execution_step_budget(self) -> int:
         """Remaining primitive actions before the next real execution cap."""
@@ -698,6 +721,12 @@ class ContinualRun:
         if skills is None:
             skills = _skill_library(env, approach)
         self._skills = sorted(skills, key=lambda o: o.name)
+        # The true states of finished levels, for the camera view of a step.
+        self._earlier_states: Dict[Tuple[int, int], List[State]] = {}
+        self._rgbd: Optional[rgbd.RGBDChannel] = None
+        if CFG.continual_rgbd_observation:
+            rgbd.check_supported(self._arm, self._skills)
+            true_scene.clear_true_scenes()
         self._predicates: Set[Predicate] = set(env.predicates)
         # One directory per run (predicators/run/paths.py): the scorecard,
         # the level recordings, the agent's files and the video.
@@ -1474,10 +1503,44 @@ class ContinualRun:
             unproven=next((past.opened_unproven
                            for past in reversed(self._card.levels[:lv.index])
                            if past.opened_unproven), ""),
+            rgbd_frame=None if truth else self.rgbd_frame(),
             untested=next((past.opened_untested
                            for past in reversed(self._card.levels[:lv.index])
                            if past.opened_untested), ""),
         )
+
+    def rgbd_dirs(self) -> List[str]:
+        """Where the camera frames of the levels reached so far are."""
+        if self._rgbd is None or self._current is None:
+            return []
+        return [
+            os.path.join(paths.level_dir(self._run_dir, k), RGBD_DIRNAME)
+            for k in range(self._current + 1)
+        ]
+
+    def rgbd_frame(self) -> Optional[str]:
+        """The file name of the current step's camera frame, stored now if it
+        is not yet; None without the RGB-D channel."""
+        if self._rgbd is None:
+            return None
+        runner, _ = self._require_level()
+        return self._store_frame(runner.num_steps, runner.observation())
+
+    def _store_frame(self, step: int, state: State) -> str:
+        """Store the camera frame of ``step`` of the current episode, unless it
+        is there, while the world stands at that step's true ``state``; its
+        file name."""
+        assert self._rgbd is not None
+        _, lv = self._require_level()
+        coordinates = (lv.index, self._episode_index(), step)
+        name = rgbd.frame_name(*coordinates)
+        path = os.path.join(self.rgbd_dirs()[-1], name)
+        if not os.path.isfile(path):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            rgbd.save_frame(
+                path,
+                self._rgbd.capture(state, step_rng(CFG.seed, *coordinates)))
+        return name
 
     def ledger(self) -> Ledger:
         """The current ledger."""
@@ -1566,18 +1629,117 @@ class ContinualRun:
         key = (level, episode, step)
         view = self._observed_views.get(key)
         if view is None:
-            view = self._view_of(state,
-                                 step_rng(CFG.seed, level, episode, step),
-                                 first=step == 0)
+            if self._rgbd is not None:
+                view = self._camera_view(state, *key)
+            else:
+                view = self._view_of(state,
+                                     step_rng(CFG.seed, level, episode, step),
+                                     first=step == 0)
             self._observed_views[key] = view
         return view
+
+    def _camera_view(self, state: State, level: int, episode: int,
+                     step: int) -> State:
+        """What the agent has of ``state`` through its cameras: the mask ids,
+        and the features its own perception tracks once it has one."""
+        assert self._rgbd is not None
+        view = self._rgbd.view(state)
+        tracks = self._approach.object_tracks()
+        if tracks is None:
+            return view
+        states = self._episode_states(level, episode)
+        # The newest step is observed before the recording has it.
+        poses = tracks.poses(
+            level, episode, step, lambda k: self._perception_frame(
+                state if k == step else states[k], level, episode, k))
+        return rgbd.tracked_state(view, poses, tracks.perception.features)
+
+    def _episode_states(self, level: int, episode: int) -> Sequence[State]:
+        """The true states of a recorded episode."""
+        if level == self._current:
+            return next(ep["states"] for ep in self._level_episodes
+                        if ep["episode"] == episode)
+        key = (level, episode)
+        if key not in self._earlier_states:
+            rec = LevelRecording(paths.level_dir(self._run_dir, level))
+            try:
+                episodes = rec.read_episodes()
+            finally:
+                rec.close()
+            for ep in episodes:
+                self._earlier_states[(level, ep["episode"])] = ep["states"]
+        return self._earlier_states[key]
+
+    def _perception_frame(self, state: State, level: int, episode: int,
+                          step: int) -> Frame:
+        """The stored camera frame of a step, for the agent's perception."""
+        assert self._rgbd is not None
+        path = os.path.join(paths.level_dir(self._run_dir,
+                                            level), RGBD_DIRNAME,
+                            rgbd.frame_name(level, episode, step))
+        if not os.path.isfile(path):
+            # Only the step the world stands at can still be captured.
+            runner, lv = self._require_level()
+            assert (level, episode, step) == (lv.index, self._episode_index(),
+                                              runner.num_steps), path
+            self.rgbd_frame()
+        view = self._rgbd.view(state)
+        robot = next(obj for obj in view if obj.type.name == "robot")
+        objects = [obj for obj in view if obj is not robot]
+        return Frame(views=rgbd_tools.load_frame(path),
+                     mask_ids={
+                         obj.name: int(view.get(obj, rgbd.MASK_FEATURE))
+                         for obj in objects
+                     },
+                     robot={
+                         f: float(view.get(robot, f))
+                         for f in robot.type.feature_names
+                     },
+                     type_of={obj.name: obj.type.name
+                              for obj in objects})
+
+    def opening_frame(self) -> Frame:
+        """The camera frame that opened the episode in progress."""
+        _, lv = self._require_level()
+        episode = self._level_episodes[-1]
+        return self._perception_frame(episode["states"][0], lv.index,
+                                      episode["episode"], 0)
+
+    def forget_views(self) -> None:
+        """Drop every observed view and what was derived from one."""
+        self._observed_views.clear()
+        self._initial_cache.clear()
+        self._prefix_cache.clear()
+        self._model_state_key = None
+        self._draw_tracker_key = None
+        self._redraw_tracker_key = None
+
+    def observed_task(self, level: int, episode: Dict[str, Any],
+                      initial: State) -> Task:
+        """Level ``level``'s task as the agent holds it, from its observed
+        ``initial`` state.
+
+        ``episode`` is the latest one. An arm that tracks objects names
+        their poses in frames of its own, so its goal test and its win
+        rule go through the harness's private translation, which the
+        opening of that episode fixes.
+        """
+        task = self._levels[level].task
+        if self._approach.object_tracks() is None:
+            return replace(task, init=initial)
+        true_opening = self._episode_states(level, episode["index"])[0]
+        true_scene.set_true_scene(level, true_opening, episode["states"][0])
+        return true_scene.tracked_task(task, initial, level)
 
     def _view_of(self,
                  state: State,
                  rng: np.random.Generator,
                  first: bool = False) -> State:
         """What the agent observes of ``state``, with the channel's noise drawn
-        from ``rng``; ``first`` for the observation that opens an episode."""
+        from ``rng``: a true state without cameras, or a state of its model.
+
+        ``first`` is for the observation that opens an episode.
+        """
         if self._noise is None:
             return sanitize_state(state)
         view = self._noise.perturb(state, rng, first)
@@ -1964,6 +2126,13 @@ class ContinualRun:
         if not CFG.continual_render or self._recording is None or \
                 self._level_env is None:
             return None
+        if self._rgbd is not None:
+            # The agent sees what its cameras see and no other view.
+            name = self.rgbd_frame()
+            assert name is not None
+            return self._recording.save_render(
+                tag, rgbd.colour_strip(os.path.join(self.rgbd_dirs()[-1],
+                                                    name)))
         try:
             frames = self._level_env.render()
         except Exception as e:  # pylint: disable=broad-except
@@ -1986,6 +2155,8 @@ class ContinualRun:
             if fresh is not None:
                 self._fresh_env = fresh
                 self._level_env = fresh
+        if CFG.continual_rgbd_observation:
+            self._rgbd = rgbd.RGBDChannel(self._level_env)
         self._runner = EpisodeRunner(
             self._level_env,
             horizon=CFG.continual_episode_horizon,
@@ -2178,6 +2349,8 @@ class ContinualRun:
             self._recording.append_step(ep.index, ep.steps - 1, action)
         self._level_episodes[-1]["actions"].append(action)
         self._level_episodes[-1]["states"].append(outcome.observation)
+        if ep.steps % max(int(CFG.continual_rgbd_frame_stride), 1) == 0:
+            self.rgbd_frame()
         if outcome.state is EpisodeState.WIN:
             self._on_win(runner, lv)
         elif outcome.state is EpisodeState.GAME_OVER:
@@ -2240,11 +2413,14 @@ class ContinualRun:
         """
         if not CFG.continual_record_until_rest or not self._level_episodes:
             return
+        episode = self._level_episodes[-1]
+        last = len(episode["states"]) - 1
         states, actions = runner.settle(
-            CFG.continual_record_until_rest_max_steps)
+            CFG.continual_record_until_rest_max_steps,
+            on_step=None if self._rgbd is None else
+            lambda count, state: self._store_frame(last + count, state))
         if not states:
             return
-        episode = self._level_episodes[-1]
         episode["after_end"] = episode.get("after_end", 0) + len(states)
         episode["states"].extend(states)
         episode["actions"].extend(actions)
@@ -2270,6 +2446,7 @@ class ContinualRun:
             "states": [runner.observation()],
             "actions": [],
         })
+        self.rgbd_frame()
         if runner.episode_state is EpisodeState.WIN:
             self._on_win(runner, lv)
         elif runner.episode_state is EpisodeState.GAME_OVER:

@@ -1,10 +1,10 @@
 """Forward execution and validation of grounded option plans.
 
-Split out of ``bilevel_sketch`` (see that module's docstring for the full
-layout); holds the shared forward-execution core (``execute_plan_forward`` with
-its ``StepOutcome`` / ``ForwardResult`` records) and the continuous re-
-execution check (``validate_plan_forward``) that ``sketch_refinement`` runs
-after a successful refinement.
+Split out of ``bilevel_sketch`` (see that module's docstring for the
+full layout); holds the shared forward-execution core
+(``execute_plan_forward`` with its ``StepOutcome`` / ``ForwardResult``
+records) and the continuous replay check (``validate_plan_forward``)
+that ``sketch_refinement`` runs after a successful refinement.
 """
 import dataclasses
 import logging
@@ -40,12 +40,12 @@ def _fmt_state_features(state: State,
 class StepOutcome:
     """Result of executing one option in ``execute_plan_forward``.
 
-    ``post_state`` is ``None`` when the option was not initiable or raised (no
-    state to continue from). ``failure_reason`` is ``None`` on a clean step,
-    else the reason (``"not initiable"`` / ``"0 actions"`` / the option model's
-    last failure / ``"env failure: ..."``). ``subgoal_missing`` holds the
-    step's positive subgoal atoms that did NOT hold afterwards (only set when a
-    sketch is supplied).
+    ``post_state`` is ``None`` when the option was not initiable or
+    raised (no state to continue from). ``failure_reason`` is ``None``
+    on a clean step, else the reason (``"not initiable"`` / ``"0
+    actions"`` / the option model's last failure / ``"env failure:
+    ..."``). ``subgoal_missing`` holds the step's positive subgoal atoms
+    that did NOT hold afterwards (only set when a sketch is supplied).
     """
     option: _Option
     pre_state: State
@@ -99,12 +99,13 @@ class ForwardResult:
         before the step that first reaches it.
 
         Mirrors the real closed-loop executor, which aborts at the first
-        failing option: a 0-action / not-initiable failure *after* the goal
-        already holds is harmless, but one before it dooms the rollout.
-        ``execute_plan_forward`` itself continues past such failures (the
-        option model returns an unchanged post-state), so this guards against
-        accepting a plan whose goal atoms only hold because forward simulation
-        pressed on through a collision the real env would abort on.
+        failing option: a 0-action / not-initiable failure *after* the
+        goal already holds is harmless, but one before it dooms the
+        rollout. ``execute_plan_forward`` itself continues past such
+        failures (the option model returns an unchanged post-state), so
+        this guards against accepting a plan whose goal atoms only hold
+        because forward simulation pressed on through a collision the
+        real env would abort on.
         """
         if not self.goal_reached or self.goal_step_idx is None:
             return False

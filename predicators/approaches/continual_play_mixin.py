@@ -65,6 +65,7 @@ from predicators.agent_sdk.tools.continual_tools import \
 from predicators.agent_sdk.tools.digests import render_options_digest, \
     render_types_digest
 from predicators.run import paths
+from predicators.run.recording import RGBD_DIRNAME
 from predicators.settings import CFG
 from predicators.structs import Dataset, LowLevelTrajectory, Predicate
 
@@ -422,6 +423,7 @@ class ContinualPlayMixin:
         obs = session.observe()
         ctx.current_observation = obs.frame
         sandbox = ctx.sandbox_dir
+        self._copy_rgbd_frames(session)
         render = self._save_render(f"round_{self._rounds_played + 1:03d}")
         observation = format_observation(
             obs,
@@ -539,7 +541,27 @@ class ContinualPlayMixin:
         progress included."""
         self._sync_level_trajectories(session)
         self._refresh_arm_data(session)
+        self._copy_rgbd_frames(session)
         self._export_sandbox_data()
+
+    def _copy_rgbd_frames(self, session: ProtocolSession) -> None:
+        """Put the recorded camera frames under ``./rgbd/`` in the sandbox."""
+        source_dirs = session.rgbd_dirs()
+        sandbox = self._tool_context.sandbox_dir
+        if not source_dirs or not sandbox:
+            return
+        target = os.path.join(sandbox, RGBD_DIRNAME)
+        os.makedirs(target, exist_ok=True)
+        present = set(os.listdir(target))
+        for source in source_dirs:
+            if not os.path.isdir(source):
+                continue
+            for name in sorted(os.listdir(source)):
+                if name.endswith(".npz") and name not in present:
+                    # A copy, so that an edit in the sandbox leaves the
+                    # recording as it was.
+                    shutil.copyfile(os.path.join(source, name),
+                                    os.path.join(target, name))
 
     def _refresh_arm_data(self, session: ProtocolSession) -> None:
         """What an arm derives from the trajectory list beyond the list itself

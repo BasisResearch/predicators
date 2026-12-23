@@ -53,9 +53,9 @@ def clean_push_in_states(states: Sequence[State], first_action: int,
     """Whether the contacts that ``states`` carry show a clean push.
 
     The rule of ``PyBulletDominoComposedEnv.clean_push_contacts`` for a
-    rollout in an agent's model, whose states each say what the
-    robot touched in the action that led to them. A state without that
-    record (one of the real episode, or a hand-made one) proves nothing.
+    rollout in an agent's model, whose states each say what the robot
+    touched in the action that led to them. A state without that record
+    (one of the real episode, or a hand-made one) proves nothing.
     """
     dominoes = {obj.name for obj in states[0] if obj.type.name == "domino"}
     allowed = {green.name for green in greens}

@@ -788,8 +788,8 @@ class PyBulletEnv(BaseEnv):
         until the next substep, so a brief one needs reading here."""
 
     def _notes_robot_touches(self) -> bool:
-        """Whether this world's states carry what the robot touched: only
-        those of an agent's model do, which names the skills it is for."""
+        """Whether this world's states carry what the robot touched: only those
+        of an agent's model do, which names the skills it is for."""
         return CFG.rehearsal_contact_verdict and \
             getattr(self, "_skill_env_name", None) is not None
 

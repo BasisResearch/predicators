@@ -30,8 +30,16 @@ jobs:
         pip install -e .
         pip install pytest-cov==2.12.1 pytest-split
     - name: Pytest (group ${{ matrix.group }}/8)
+      # Each group runs as two pytest processes, one after the other. The
+      # tests and the shared skill simulators keep their PyBullet worlds
+      # open until the process ends. One process for a whole group grew to
+      # 15 GB on a 16 GB runner, and two runners were lost in that group.
       run: |
-        pytest -s tests/ --splits 8 --group ${{ matrix.group }} --splitting-algorithm least_duration --cov-config=.coveragerc --cov=predicators/ --cov=tests/ --cov-report=term-missing:skip-covered
+        status=0
+        for half in 1 0; do
+          pytest -s tests/ --splits 16 --group $((2 * ${{ matrix.group }} - half)) --splitting-algorithm least_duration --cov-config=.coveragerc --cov=predicators/ --cov=tests/ --cov-append --cov-report=term-missing:skip-covered || status=$?
+        done
+        exit $status
       env:
         PYTHONHASHSEED: 0
     - name: Upload coverage
