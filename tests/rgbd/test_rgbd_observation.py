@@ -168,6 +168,10 @@ def test_unsupported_runs_are_refused(tmp_path: Any) -> None:
     check_supported("agent_continual_direct", [])
     with pytest.raises(ValueError, match="supports .* only"):
         check_supported("agent_continual_program_world_model", [])
+    utils.update_config({"continual_exact_first_observation": True})
+    with pytest.raises(ValueError, match="exact_first_observation"):
+        check_supported("agent_continual_direct", [])
+    utils.update_config({"continual_exact_first_observation": False})
     utils.update_config({"continual_provide_scene_package": True})
     with pytest.raises(ValueError, match="no object assets"):
         check_supported("agent_continual_direct", [])
