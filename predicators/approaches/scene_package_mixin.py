@@ -21,6 +21,7 @@ from predicators.code_sim_learning.scene_loader import static_signature
 from predicators.code_sim_learning.scene_manifest import GeneratedAsset, \
     build_scene_manifest, manifest_asset_files, scene_manifest_text
 from predicators.envs import create_new_env
+from predicators.observation_belief import POSE_FEATURES
 from predicators.run import paths
 from predicators.settings import CFG
 from predicators.structs import State
@@ -58,6 +59,8 @@ class ScenePackageMixin:
     # (bodies, asset files) of the last scene manifest built, for the
     # prompt's reference list; None until the first one is built.
     _scene_package_summary: Optional[Tuple[int, int]] = None
+    # level index -> its fixed objects' poses (fixed_object_poses).
+    _fixed_poses: Optional[Dict[int, Dict[str, Dict[str, float]]]] = None
 
     def _scene_state(self) -> State:
         """The initial state of the level being played (the run's first train
@@ -232,6 +235,36 @@ class ScenePackageMixin:
             for path, source in manifest_asset_files(kept["manifest"]).items():
                 files.setdefault(path, source)
         return files
+
+    def fixed_object_poses(self, level: int) -> Dict[str, Dict[str, float]]:
+        """Where the scene file of ``level`` has each object with a static
+        base: the poses the agent reads in ``scene/levels/level_NN.json``.
+
+        Empty until that file is written, for an arm that gets none, and
+        with ``scene_loader_static_poses`` off.
+        """
+        if not CFG.scene_loader_static_poses or not (
+                CFG.scene_manifest_loader
+                or CFG.continual_provide_level_scenes):
+            return {}
+        if self._fixed_poses is None:
+            self._fixed_poses = {}
+        if level not in self._fixed_poses:
+            path = os.path.join(paths.level_dir(paths.run_dir(), level),
+                                "scene_level.json")
+            if not os.path.isfile(path):
+                return {}
+            with open(path, encoding="utf-8") as f:
+                signature = json.load(f)["signature"]
+            self._fixed_poses[level] = {
+                name: {
+                    feature: float(value)
+                    for feature, value in features.items()
+                    if feature in POSE_FEATURES
+                }
+                for name, features in signature.items()
+            }
+        return self._fixed_poses[level]
 
     def _record_level_manifest(self, text: str) -> None:
         """Write the manifest into the recording directory of the level being

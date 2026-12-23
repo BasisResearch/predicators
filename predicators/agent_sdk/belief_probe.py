@@ -26,28 +26,37 @@ annotation failed to hold).
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import functools
 import json
 import logging
 import os
 import time
-from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, List, \
-    Optional, Sequence, Set, Tuple, Union
+from typing import TYPE_CHECKING, Any, Callable, ContextManager, Dict, \
+    FrozenSet, List, Optional, Sequence, Set, Tuple, Union
 
+from predicators.agent_sdk import training_check
 from predicators.agent_sdk.config import RefinementConfig
 from predicators.agent_sdk.parallel_rollouts import prefetch_parallel
+from predicators.agent_sdk.plan_function import PlanRun, PlanView, \
+    check_choices, check_names, path_lines, shared_lines
 from predicators.agent_sdk.probe_results import ProbeRefineResult, \
     ProbeResult, ProbeTrialsResult, _StrLikeResult
 from predicators.agent_sdk.rollout_probe import _RUN_MEMORY_LEAD, \
     ProbeBudgetExceeded, _check_time_budget, _count_rollout, _failed_skills, \
     _fmt_option, _fmt_params, _grounded_steps, _line_states, _memory_written, \
-    _motion_failure_note, _motion_failures, _RolloutCore, _skill_record
+    _motion_failure_note, _motion_failures, _RolloutCore, _skill_record, \
+    moved_before
 from predicators.agent_sdk.tools.context import LiveRehearsal, \
-    absolute_rollout_seed, decorrelated_rollout_seed
-from predicators.agent_sdk.tools.verdicts import _EvalStateCollector, \
-    evaluate_states_with, make_solved_check, task_evaluator
+    StartRehearsal, absolute_rollout_seed, decorrelated_rollout_seed, \
+    kept_draws_needed, unrunnable_share
+from predicators.agent_sdk.tools.verdicts import ConditionKey, \
+    _EvalStateCollector, condition_table, evaluate_states_with, first_loss, \
+    make_solved_check, score_conditions, step_conditions, task_evaluator
 from predicators.code_sim_learning.model_state import memory_written_note
+from predicators.code_sim_learning.range_history import losses_note
+from predicators.run.branch_view import BranchObserver
 from predicators.structs import State, Task, excluded_object_type_names
 
 if TYPE_CHECKING:
@@ -149,8 +158,13 @@ def _log_rehearsal(ctx: "ToolContext", plan_text: str,
     """
     if not ctx.log_dir:
         return
-    keys = ("params", "success", "solved", "goal_reached", "lost", "lost_line")
+    keys = ("params", "success", "solved", "goal_reached", "lost", "lost_line",
+            "failure", "failed_line", "moved_before_failure")
     draws = [{k: d.get(k) for k in keys} for d in result.draws]
+    for logged, d in zip(draws, result.draws):
+        if d.get("lines") is not None:
+            # A plan function's draw: the lines it yielded there.
+            logged["lines"] = list(d["lines"])
     record = {
         "time": time.time(),
         "call": int(ctx.test_call_id),
@@ -159,7 +173,14 @@ def _log_rehearsal(ctx: "ToolContext", plan_text: str,
         "stderr": result.stderr,
         "from_observation": result.from_observation,
         "draws": draws,
+        "added": [{k: d.get(k)
+                   for k in ("change", *keys)} for d in result.added],
         "mean": result.mean_verdict,
+        # Per condition of the plan's lines: draws it held in, draws read.
+        "conditions": {
+            f"{line + 1}|{kind}|{text}": list(counts)
+            for (line, kind, text), counts in result.conditions.items()
+        },
     }
     try:
         with open(os.path.join(ctx.log_dir, "rehearsals.jsonl"),
@@ -465,6 +486,13 @@ def _outcome_leads(draws: List[Dict[str, Any]],
     return lines
 
 
+def _failure_with_motion(draw: Dict[str, Any]) -> str:
+    """A stopped draw's failure, with what the model had moved before it."""
+    moved = draw.get("moved_before_failure")
+    return (f"{draw['failure']}; before it the model had moved {moved}"
+            if moved else str(draw["failure"]))
+
+
 @dataclasses.dataclass(repr=False)
 class ProbeJointResult(_StrLikeResult):
     """Outcome of ``BeliefProbe.run(plan)`` under the joint belief.
@@ -496,6 +524,12 @@ class ProbeJointResult(_StrLikeResult):
     # verdict on the mean rollout as on a draw (``solved``, ``lost``); None
     # when it was not scored.
     mean_verdict: Optional[Dict[str, bool]] = None
+    # For a plan function: the report's lines on the paths its draws took.
+    paths: List[str] = dataclasses.field(default_factory=list)
+    # Draws at values the declared ranges no longer hold and the
+    # recordings allow (``added_draws_provider``), like ``draws`` with the
+    # ``change`` each made; ``p_hat`` leaves them out.
+    added: List[Dict[str, Any]] = dataclasses.field(default_factory=list)
 
     @property
     def successes(self) -> int:
@@ -538,6 +572,99 @@ class ProbeJointResult(_StrLikeResult):
             return "; no draw stopped at a failed skill"
         return f"; {failed} draw(s) stopped at a failed skill"
 
+    @property
+    def stopped(self) -> int:
+        """How many draws a failed skill stopped before the task's evaluator
+        counted them solved."""
+        return sum(1 for d in self.draws if d["failure"] and not d["success"])
+
+    @property
+    def conditions(self) -> Dict[ConditionKey, Tuple[int, int]]:
+        """Per condition of the plan's lines, ``(line, kind, text)`` -> in how
+        many draws it held and in how many it was read."""
+        return condition_table([d.get("conditions") or {} for d in self.draws])
+
+    def _condition_lines(self) -> List[str]:
+        """The report's lines on the plan's own conditions: in how many draws
+        each held, and which ones a real request does not enforce."""
+        table = self.conditions
+        if not table:
+            return []
+        # pylint: disable-next=import-outside-toplevel
+        from predicators.settings import CFG
+        if CFG.continual_plan_conditions_strict:
+            return self._strict_condition_lines(table)
+        lines = [
+            "  Plan conditions on the draws (a real request enforces a "
+            "start or during condition that no draw broke, and compares "
+            "the real step with every condition all draws kept):"
+        ]
+        for (line, kind, text), (held, ran) in sorted(table.items()):
+            head = (f"    line {line + 1} "
+                    f"{'-> ' if kind == 'end' else kind + ' '}{{{text}}}: "
+                    f"held in {held} of {ran} draws")
+            if held == ran:
+                lines.append(head)
+            elif kind == "end":
+                lines.append(head +
+                             " - the model does not expect this outcome in "
+                             "every draw")
+            else:
+                lines.append(head +
+                             " - NOT ENFORCED in the real step: it fails on "
+                             "this plan's own rehearsal")
+        return lines
+
+    def _strict_condition_lines(
+            self, table: Dict[ConditionKey, Tuple[int, int]]) -> List[str]:
+        """The report's condition lines under
+        ``continual_plan_conditions_strict``: each condition's count over all
+        draws, and whether a real request may carry it."""
+        # pylint: disable-next=import-outside-toplevel
+        from predicators.settings import CFG
+        total = len(self.draws)
+        need = kept_draws_needed(total)
+        request = ("test-level request"
+                   if CFG.continual_strict_conditions_test_only else "request")
+        real = ("test-level"
+                if CFG.continual_strict_conditions_test_only else "real")
+        lines = [
+            f"  Plan conditions on the {total} draws (a {real} request may "
+            f"carry a condition that held in at least {need} of them, at "
+            f"least {CFG.continual_condition_kept_share:.0%}; a draw that "
+            "did not reach the line counts as a failure):"
+        ]
+        for (line, kind, text), (held, _) in sorted(table.items()):
+            head = (f"    line {line + 1} "
+                    f"{'-> ' if kind == 'end' else kind + ' '}{{{text}}}: "
+                    f"held in {held} of {total} draws")
+            lines.append(head if held >= need else head +
+                         f" - TOO FEW: a {request} with it is refused")
+        return lines
+
+    def _unrunnable_note(self) -> str:
+        """Under ``continual_rehearsal_runnable_plan``, the line that says the
+        model could not run the plan, when a failed skill stopped more than
+        half of the draws."""
+        # pylint: disable-next=import-outside-toplevel
+        from predicators.settings import CFG
+        n = len(self.draws)
+        if not CFG.continual_rehearsal_runnable_plan or \
+                not unrunnable_share(self.stopped, n):
+            return ""
+        moved = next((d["moved_before_failure"]
+                      for d in self.draws if d["failure"] and not d["success"]
+                      and d.get("moved_before_failure")), "")
+        motion = (f" Before the stop, the model had moved {moved} (first "
+                  "stopped draw): check each against what the real scene "
+                  "would do." if moved else "")
+        return (f"  THE MODEL CANNOT RUN THIS PLAN: a failed skill stopped "
+                f"{self.stopped} of the {n} draws before the plan ended, so "
+                "this P-hat says nothing about what the plan does. A plan "
+                "that runs to its end and wins in no draw is a different "
+                f"result.{motion} Find out why the skill fails in the model "
+                "before you change the plan or act on it.")
+
     def __repr__(self) -> str:
         n = len(self.draws)
         scored = sum(1 for d in self.draws if d["solved"] is not None)
@@ -565,6 +692,11 @@ class ProbeJointResult(_StrLikeResult):
             lines.append(
                 f"  {n - scored} draw(s) could not be scored by the task "
                 "evaluator and count by whether the goal atoms held.")
+        unrunnable = self._unrunnable_note()
+        if unrunnable:
+            lines.append(unrunnable)
+        lines.extend(self.paths)
+        lines.extend(self._condition_lines())
         for k, d in enumerate(self.draws):
             head = f"  draw {k} [{_fmt_draw_params(d['params'])}]"
             ended = (", GAME_OVER"
@@ -800,9 +932,27 @@ class ProbeSuggestResult(_StrLikeResult):
         return "\n".join(lines)
 
 
+def _fixed_poses(belief: Any, state: State) -> Dict[str, Dict[str, float]]:
+    """The pose ``state`` gives each object that ``belief``, the last
+    observation's, has fixed in the scene."""
+    # pylint: disable-next=import-outside-toplevel
+    from predicators.observation_belief import POSE_FEATURES
+    names = getattr(belief, "fixed", None) or ()
+    return {
+        obj.name: {
+            feat: float(state.get(obj, feat))
+            for feat in POSE_FEATURES if feat in obj.type.feature_names
+        }
+        for obj in state if obj.name in names
+    }
+
+
 def _belief_frames_note(ctx: Any, grounded: Sequence[Any]) -> Optional[str]:
     """How few frames the state belief has of the bodies a plan acts on (its
     steps' objects, else every noisy body), when fewer than its window.
+
+    Objects fixed in the scene have an exact pose and count no frames
+    (:func:`observation_belief.stand_fixed`), so the note never names one.
 
     Each frame is a fresh noise draw, so a body that stays at rest
     narrows as sigma / sqrt(frames), up to ``continual_belief_window``
@@ -822,7 +972,8 @@ def _belief_frames_note(ctx: Any, grounded: Sequence[Any]) -> Optional[str]:
         return None
     bodies, fewest = found
     window = max(int(CFG.continual_belief_window), 1)
-    sigma = ObservationNoise.from_cfg().position
+    noise = ObservationNoise.from_cfg()
+    sigma = noise.position
     if fewest >= window or sigma <= 0.0:
         return None
     count = f"{fewest} frame{'s' if fewest != 1 else ''}"
@@ -830,12 +981,24 @@ def _belief_frames_note(ctx: Any, grounded: Sequence[Any]) -> Optional[str]:
     # Four times the frames halve the spread.
     halve = (f" (a Wait of {3 * fewest} steps halves the spread)"
              if 4 * fewest <= window else "")
+    turn = (f" and {their} orientation spread "
+            f"{noise.orientation / fewest**0.5:.2g} rad"
+            if noise.orientation > 0.0 else "")
+    stands = [
+        text for name, text in (
+            ("fixed", "fixed in the scene"),
+            ("unmoved", "not moved since the first observation"),
+        ) if getattr(ctx.current_belief, name, None)
+    ]
+    exact = (f" The objects {' or '.join(stands)} stand at their exact poses "
+             "in every draw." if stands else "")
     return (f"The state belief has {count} of {', '.join(bodies)}, so "
-            f"{their} position spread is {sigma / fewest**0.5:.2g} m. While a "
+            f"{their} position spread is {sigma / fewest**0.5:.2g} m{turn}. "
+            "While a "
             "body stays at rest, each new frame narrows that spread as 1 / "
             f"sqrt(frames), to {sigma / window**0.5:.2g} m at {window} "
             "frames, so a Wait before this request makes these rollouts plan "
-            f"on positions nearer the true ones{halve}.")
+            f"on positions nearer the true ones{halve}.{exact}")
 
 
 def _fewest_frames(ctx: Any,
@@ -843,13 +1006,18 @@ def _fewest_frames(ctx: Any,
     """The bodies a plan acts on (its steps' objects, else every noisy body)
     that the state belief has the fewest frames of, and how many; None without
     the belief the last observation showed."""
-    used = getattr(getattr(ctx, "current_belief", None), "frames_used", None)
+    belief = getattr(ctx, "current_belief", None)
+    used = getattr(belief, "frames_used", None)
     if not used:
         return None
-    names = [
-        obj.name for option in grounded
-        for obj in getattr(option, "objects", ()) if obj.name in used
-    ] or list(used)
+    named = {
+        obj.name
+        for option in grounded for obj in getattr(option, "objects", ())
+    }
+    names = [name for name in used if name in named]
+    if not names and named & set(getattr(belief, "unmoved", None) or ()):
+        return None
+    names = names or list(used)
     fewest = min(used[name] for name in names)
     return sorted({n for n in names if used[n] == fewest}), fewest
 
@@ -860,7 +1028,8 @@ def _belief_spread(ctx: Any,
     a plan acts on: one frame's noise over the square root of the fewest frames
     it has of them, up to ``continual_belief_window``.
 
-    None without the belief the last observation showed.
+    None without the belief the last observation showed, and zeros when
+    nothing has moved those bodies since the exact first observation.
     """
     # pylint: disable=import-outside-toplevel
     from predicators.observation_noise import ObservationNoise
@@ -869,7 +1038,9 @@ def _belief_spread(ctx: Any,
     # pylint: enable=import-outside-toplevel
     found = _fewest_frames(ctx, grounded)
     if found is None:
-        return None
+        unmoved = getattr(getattr(ctx, "current_belief", None), "unmoved",
+                          None)
+        return (0.0, 0.0) if unmoved else None
     frames = max(1, min(found[1], max(int(CFG.continual_belief_window), 1)))
     noise = ObservationNoise.from_cfg()
     return noise.position / frames**0.5, noise.orientation / frames**0.5
@@ -935,9 +1106,9 @@ class _ProbeCore(_RolloutCore):
         initial-state details.
 
         ``task_idx`` indexes ``train_tasks``, the levels reached so far;
-        ``None`` describes the current level. Purely informational -
-        does not change the probe's current state. Use
-        ``reset(task_idx)`` + ``render()`` for the scene image.
+        ``None`` describes the current level. Purely informational - does not
+        change the probe's current state. Use ``reset(task_idx)`` +
+        ``render()`` for the scene image.
         """
         # pylint: disable-next=import-outside-toplevel
         from predicators.agent_sdk.tools.digests import render_task_digest
@@ -1092,7 +1263,7 @@ class _ProbeCore(_RolloutCore):
         import numpy as np
 
         from predicators.observation_belief import BeliefFrame, \
-            atom_fractions, smooth_frames
+            atom_fractions, smooth_frames, stand_fixed, stand_unmoved
         from predicators.observation_noise import ObservationNoise
         from predicators.settings import CFG
 
@@ -1116,6 +1287,9 @@ class _ProbeCore(_RolloutCore):
         belief = shown if from_observation else smooth_frames(
             [current], noise, 1, float(CFG.continual_belief_sigmas))
         assert isinstance(belief, BeliefFrame)
+        if not from_observation:
+            belief = stand_fixed(belief, _fixed_poses(shown, current), noise)
+            belief = stand_unmoved(belief, self._exact_start(current, noise))
         num_draws = int(
             draws if draws is not None else CFG.continual_belief_draws)
         self._belief_draw_calls += 1
@@ -1127,12 +1301,24 @@ class _ProbeCore(_RolloutCore):
         objects = [
             belief.object_line(obj)
             for obj in sorted(belief.frame, key=lambda o: o.name)
-            if obj.name in belief.frames_used and obj.type.name not in hidden
+            if belief.shows(obj) and obj.type.name not in hidden
         ]
         return ProbeBeliefState(objects,
                                 {str(a): f
                                  for a, f in fractions.items()},
                                 from_observation, num_draws)
+
+    def _exact_start(self, current: State,
+                     noise: Any) -> Dict[str, Dict[str, float]]:
+        """The poses the first observation gave exactly, when ``current`` is a
+        level's unchanged start; else none."""
+        # pylint: disable-next=import-outside-toplevel
+        from predicators.start_poses import StartPoses
+        if not self._pristine:
+            return {}
+        start = StartPoses(noise)
+        start.step(current)
+        return start.poses()
 
     def _run_belief_draws(self, probe_task: Task, grounded: List[Any],
                           sketch_steps: Any, all_predicates: Any,
@@ -1171,12 +1357,20 @@ class _ProbeCore(_RolloutCore):
                                     (self._instance_id + 1) +
                                     self._belief_draw_calls)
         starts: List[State] = []
+        fixed = {
+            **_fixed_poses(belief, current),
+            **self._exact_start(current, noise)
+        }
         for _ in range(num_draws):
             if from_belief:
                 assert isinstance(belief, BeliefFrame)
                 starts.append(belief_draw(belief, rng))
             else:
-                starts.append(noise.perturb(current, rng))
+                start = noise.perturb(current, rng)
+                for obj in start:
+                    for feat, value in fixed.get(obj.name, {}).items():
+                        start.set(obj, feat, value)
+                starts.append(start)
 
         def _shift(start: State) -> float:
             by_name = {o.name: o for o in current}
@@ -1268,8 +1462,10 @@ class _ProbeCore(_RolloutCore):
         from_observation: Optional[bool] = None,
         return_final: bool = False,
         score: bool = True,
-        points: Optional[Sequence[Dict[str,
-                                       float]]] = None) -> ProbeJointResult:
+        points: Optional[Sequence[Dict[str, float]]] = None,
+        plan_function: Optional[Callable[[PlanView], Any]] = None,
+        changes: Sequence[Dict[str, float]] = ()
+    ) -> ProbeJointResult:
         """Rehearse the plan on ``num_draws`` joint draws of the belief.
 
         Each draw runs on a fresh env at its own physical parameters,
@@ -1290,6 +1486,14 @@ class _ProbeCore(_RolloutCore):
         parameter values (see :meth:`run_points`): each runs from the
         probe's own state at the same planner seed, so two points differ
         in their parameters alone.
+
+        ``plan_function`` replaces the plan's lines with a plan function
+        (see ``plan_function``): it runs once per draw, so each draw
+        follows its own lines, which the draw reports as ``lines``.
+
+        ``changes`` adds a draw each, one of the ``num_draws`` with those
+        parameters changed, at that draw's start and planner seed. They
+        are the result's ``added`` and count in none of its estimates.
         """
         # pylint: disable=import-outside-toplevel
         import contextlib
@@ -1313,7 +1517,9 @@ class _ProbeCore(_RolloutCore):
         if points is None:
             provider = ctx.joint_draws_provider
             assert provider is not None
-            draws = list(provider(num_draws, fresh=fresh))
+            draws = list(
+                provider(num_draws, fresh=fresh, changes=changes
+                         ) if changes else provider(num_draws, fresh=fresh))
         else:
             draws = [(dict(theta), probe_task.init.copy()) for theta in points]
         # A draw of the state belief under a noisy channel starts after a
@@ -1324,6 +1530,12 @@ class _ProbeCore(_RolloutCore):
             # rollout): the parameters still vary, the state is the
             # probe's own.
             draws = [(theta, probe_task.init.copy()) for theta, _ in draws]
+            starts = (self._level_start_draws(num_draws)
+                      if points is None else [])
+            if starts:
+                draws = [(theta, starts[k % len(starts)].copy())
+                         for k, (theta, _) in enumerate(draws)]
+                settle = ObservationNoise.from_cfg().enabled
         fresh_scope = self._fresh_scope()
         if fresh_scope is None:
             raise ValueError(
@@ -1342,9 +1554,16 @@ class _ProbeCore(_RolloutCore):
         base_seed = seed if seed is not None else CFG.seed
         draw_scope = ctx.joint_draw_scope
 
+        if plan_function is not None:
+            check_names(plan_function, _ProbeCore)
+        # A plan function's lines are known only once it has run.
+        has_conditions = plan_function is not None or any(
+            step_conditions(step) for step in sketch_steps or ())
+
         def _one_draw(k: int) -> Dict[str, Any]:
             theta, start = draws[k]
-            seed_index = k if points is None else 0
+            seed_index = k % num_draws if points is None else 0
+            source: Optional[PlanRun] = None
             phys = {n: v for n, v in theta.items() if n in physical}
             rule = {n: v for n, v in theta.items() if n not in physical}
             solved: Optional[bool] = None
@@ -1354,6 +1573,13 @@ class _ProbeCore(_RolloutCore):
             moving_lines: List[int] = []
             unreconstructed: List[str] = []
             memory_written: Dict[str, str] = {}
+            conditions: Dict[ConditionKey, bool] = {}
+            # Made outside the draw's scope: it reads the values the agent
+            # has, and the draw's are hidden from the plan function.
+            observer = (ctx.branch_observer_provider(start, from_observation,
+                                                     seed_index)
+                        if plan_function is not None
+                        and ctx.branch_observer_provider is not None else None)
             with (draw_scope(rule) if (rule and draw_scope is not None)
                   else contextlib.nullcontext()), \
                     (fresh_scope(physical_overrides=phys)
@@ -1364,8 +1590,9 @@ class _ProbeCore(_RolloutCore):
                 if settle:
                     start = _settled(getattr(model, "sim_env", None), start)
                 task_k = dataclasses.replace(probe_task, init=start)
-                collector = (_EvalStateCollector(model, start)
-                             if evaluator is not None else None)
+                collector = (_EvalStateCollector(model, start) if
+                             (evaluator is not None
+                              or has_conditions) else None)
 
                 def _on_step(i: int, outcome: Any) -> None:
                     # The first step resets the fresh world to the draw's
@@ -1377,31 +1604,40 @@ class _ProbeCore(_RolloutCore):
                     if collector is not None:
                         collector.on_step(i, outcome)
 
-                r = bilevel_sketch.execute_plan_forward(
-                    task_k,
-                    grounded,
-                    model,
-                    predicates=all_predicates,
-                    sketch=sketch_steps,
-                    on_step=_on_step,
-                    stop_on_failure=True)
+                if plan_function is not None:
+                    assert collector is not None
+                    source = self._plan_run(plan_function, observer, collector)
+                try:
+                    r = bilevel_sketch.execute_plan_forward(
+                        task_k,
+                        grounded,
+                        model,
+                        predicates=all_predicates,
+                        sketch=sketch_steps,
+                        on_step=_on_step,
+                        stop_on_failure=True,
+                        more=source.more if source is not None else None)
+                finally:
+                    if source is not None:
+                        source.close()
+                ran_steps = (source.steps
+                             if source is not None else sketch_steps)
                 memory_written = _memory_written(
                     getattr(model, "sim_env", None))
-                if (collector is not None and not collector.coarse
+                if collector is not None and has_conditions:
+                    # Read here, under the draw's own parameters.
+                    conditions = score_conditions(ran_steps, collector,
+                                                  r.first_failure_idx)
+                if (collector is not None and evaluator is not None
+                        and not collector.coarse
                         and len(collector.states) > 1):
                     try:
-                        # A real episode stops at its first terminal step,
-                        # won or lost, so the draw is judged on the states
-                        # up to it: a win there is not undone by later
-                        # lines.
-                        end = collector.first_terminal(evaluator,
-                                                       prefix_states)
-                        upto = len(collector.states) if end is None else end
-                        verdict = evaluate_states_with(
-                            evaluator,
-                            prefix_states + collector.states[:upto],
-                            prefix_labels + collector.labels[:upto - 1],
-                            sim_env=getattr(model, "sim_env", None))
+                        # A real episode stops at a loss, so the draw is
+                        # judged on the states up to it, also when the
+                        # scene comes back from it.
+                        verdict, end = collector.judge(
+                            evaluator, prefix_states, prefix_labels,
+                            getattr(model, "sim_env", None))
                         solved = bool(verdict["solved"])
                         # The evaluator ends the episode without counting
                         # it, as a real one ends in GAME_OVER.
@@ -1425,11 +1661,17 @@ class _ProbeCore(_RolloutCore):
                         solved = lost = None
                         lost_line = None
             failure: Optional[str] = None
+            moved = ""
             if r.first_failure_idx is not None:
                 fs = r.steps[r.first_failure_idx]
                 failure = (f"step {r.first_failure_idx} "
                            f"({_fmt_option(fs.option)}): "
                            f"{fs.failure_reason or 'not initiable'}")
+                reached = start
+                for st in r.steps:
+                    if st.post_state is not None:
+                        reached = st.post_state
+                moved = moved_before(start, reached)
             final: Optional[State] = None
             if return_final:
                 last = start
@@ -1444,21 +1686,52 @@ class _ProbeCore(_RolloutCore):
             success = (bool(solved) if solved is not None else
                        bool(r.goal_reached) and failure is None)
             return {
-                "final": final,
-                "line_states": line_states,
-                "params": dict(theta),
-                "goal_reached": bool(r.goal_reached),
-                "solved": solved,
-                "lost": lost,
-                "lost_line": lost_line,
-                "lines_run": lines_run,
-                "moving_lines": moving_lines,
-                "success": success,
-                "num_actions": sum(st.num_actions for st in r.steps),
-                "failure": failure,
-                "planner_seed": base_seed + seed_index,
-                "unreconstructed": sorted(set(unreconstructed)),
-                "memory_written": memory_written,
+                "final":
+                final,
+                "line_states":
+                line_states,
+                "params":
+                dict(theta),
+                "goal_reached":
+                bool(r.goal_reached),
+                "solved":
+                solved,
+                "lost":
+                lost,
+                "lost_line":
+                lost_line,
+                "lines_run":
+                lines_run,
+                "moving_lines":
+                moving_lines,
+                "success":
+                success,
+                "num_actions":
+                sum(st.num_actions for st in r.steps),
+                "failure":
+                failure,
+                # Where a failed skill stopped the draw, unless the
+                # evaluator had counted the episode solved by then.
+                "failed_line":
+                (None if success or failure is None else r.first_failure_idx),
+                # What the model had moved by then, other than the robot.
+                "moved_before_failure":
+                moved,
+                # Whether each condition of the plan's lines held here.
+                "conditions":
+                conditions,
+                "planner_seed":
+                base_seed + seed_index,
+                "unreconstructed":
+                sorted(set(unreconstructed)),
+                "memory_written":
+                memory_written,
+                # The lines a plan function yielded in this draw.
+                "lines":
+                list(source.lines) if source is not None else None,
+                # What it was shown before each answer, and the answers.
+                "choices":
+                (source.frames, source.yields) if source is not None else None,
             }
 
         prefetched = prefetch_parallel(
@@ -1477,6 +1750,13 @@ class _ProbeCore(_RolloutCore):
             notices.append(f"time budget expired after {len(results)}/"
                            f"{len(draws)} draws - the remaining draws were "
                            f"skipped ({e})")
+        choices = [d.pop("choices") for d in results]
+        if plan_function is not None:
+            check_choices(plan_function, choices, set(all_predicates))
+        added = [{
+            **d, "change": dict(change)
+        } for d, change in zip(results[num_draws:], changes)]
+        del results[num_draws:]
         n = len(results)
         p_hat = sum(1 for d in results if d["success"]) / n
         stderr = float(np.sqrt(p_hat * (1.0 - p_hat) / n))
@@ -1509,17 +1789,28 @@ class _ProbeCore(_RolloutCore):
                 f"{len(over)} successful draw(s) exceeded the remaining "
                 f"execution step budget ({budget} low-level steps) - the "
                 "real executor would run out of steps.")
+        # What a Wait would narrow in the draws' start, for a rehearsal some
+        # draw does not win.
+        frames = (_belief_frames_note(ctx, grounded) if from_observation
+                  and not CFG.continual_point_values_only else None)
         stalled = _motion_failures([d["failure"] for d in results])
+        missed = sum(not d["success"] for d in results)
+        if frames is not None and missed and not stalled:
+            notices.append(
+                f"{missed} of the {n} draws did not win. Each draw starts "
+                f"from its own draw of the observed poses. {frames}")
         if stalled:
             motion = _motion_failure_note(
                 f"In {stalled} of the {n} draws a skill's controller failed.",
                 _failed_skills([d["failure"] for d in results]),
-                _skill_record(ctx),
-                _belief_frames_note(ctx, grounded)
-                if from_observation else None,
+                _skill_record(ctx), frames,
                 _belief_spread(ctx, grounded) if from_observation else None)
             if motion is not None:
                 notices.append(motion)
+        if added:
+            notices.append(
+                losses_note([d["change"] for d in added],
+                            [d["lost"] for d in added]))
         undeclared_provider = ctx.undeclared_param_names_provider
         undeclared = set(undeclared_provider() if undeclared_provider else ())
         leads = ([] if points is not None or _separating_ranges(results) else
@@ -1529,7 +1820,66 @@ class _ProbeCore(_RolloutCore):
                                 stderr,
                                 from_observation,
                                 notes=notices,
-                                leads=leads)
+                                leads=leads,
+                                added=added)
+
+    def _at_level_start(self) -> bool:
+        """Whether the probe sits on the unchanged start of the level in
+        progress and the session keeps the rehearsals run there."""
+        return (self._ctx.start_draws_provider is not None and self._pristine
+                and self._tracking_current_task)
+
+    def _level_start_draws(self, num: int) -> List[State]:
+        """``num`` draws of where the bodies of the level in progress start,
+        with the memory of the probe's own start; none when the probe is not
+        there."""
+        if not self._at_level_start():
+            return []
+        provider = self._ctx.start_draws_provider
+        assert provider is not None
+        starts = [state.copy() for state in provider(num)]
+        for state in starts:
+            state.latent = copy.deepcopy(self._require_state().latent)
+        return starts
+
+    def _keep_start_rehearsal(self, plan_text: str,
+                              result: ProbeJointResult) -> None:
+        """Record a rehearsal from the level's start, staged or observed before
+        the episode's first step, and say what it means for the level."""
+        ctx = self._ctx
+        if ctx.start_draws_provider is None:
+            return
+        if result.from_observation:
+            if ctx.episode_prefix_provider is None or \
+                    len(ctx.episode_prefix_provider()[0]) != 1:
+                return
+        elif not self._at_level_start():
+            return
+        knowledge = ctx.knowledge_provider
+        done = StartRehearsal(knowledge() if knowledge else None, plan_text,
+                              [bool(d["success"]) for d in result.draws],
+                              sum(bool(d.get("lost")) for d in result.draws))
+        ctx.start_rehearsals.append(done)
+        passed = training_check.passes(done)
+        if ctx.level_held is not None and ctx.level_held():
+            # A plan that passes on a model that may not act opens nothing.
+            wait = training_check.missing(ctx) if passed else None
+            if not passed:
+                text = ("This whole plan does not pass the check of the level "
+                        "you have won, so the level stays open.")
+            elif wait is None:
+                text = ("This whole plan passes the check of the level you "
+                        "have won: stop, and the next level opens.")
+            else:
+                text = ("This whole plan wins in enough draws, but the level "
+                        f"you have won stays open: {wait}")
+            result.notes.append(text)
+        note = training_check.experiment_note(
+            training_check.untested_effects(
+                ctx, self, plan_text, [d.get("params") for d in result.draws]),
+            passed)
+        if note is not None:
+            result.notes.append(note)
 
     def _require_solved_evaluator(self, flag: str) -> Any:
         """Precondition gate shared by ``run(solved=True)`` and
@@ -1596,13 +1946,9 @@ class _ProbeCore(_RolloutCore):
         collector.states = list(rollout.states)
         collector.labels = list(rollout.labels)
         try:
-            end = collector.first_terminal(evaluator, prefix_states)
-            upto = len(collector.states) if end is None else end
-            verdict = evaluate_states_with(
-                evaluator,
-                prefix_states + collector.states[:upto],
-                prefix_labels + collector.labels[:upto - 1],
-                sim_env=getattr(self._option_model(), "sim_env", None))
+            verdict, _ = collector.judge(
+                evaluator, prefix_states, prefix_labels,
+                getattr(self._option_model(), "sim_env", None))
         except Exception as e:  # pylint: disable=broad-except
             # As for a draw: the report says nothing, the log keeps why.
             logging.warning("Mean-rollout verdict failed: %r", e)
@@ -1616,7 +1962,8 @@ class _ProbeCore(_RolloutCore):
     def run_points(self,
                    plan_text: str,
                    points: Sequence[Dict[str, float]],
-                   seed: Optional[int] = None) -> List[Dict[str, Any]]:
+                   seed: Optional[int] = None,
+                   final: bool = False) -> List[Dict[str, Any]]:
         """Run ``plan_text`` from the current state once per point of physical
         parameter values, each on a fresh env at those values with every other
         value at the planning model's.
@@ -1625,7 +1972,8 @@ class _ProbeCore(_RolloutCore):
         them differ in their parameters alone. Returns one record per
         point, a joint draw's (``params``, ``success``, ``solved``,
         ``lost``, ``lost_line``, ``failure``); fewer when the time
-        budget ends the runs early.
+        budget ends the runs early. With ``final``, each also has the
+        state it ended in.
         """
         _check_time_budget(self._ctx)
         probe_task, sketch_steps, all_predicates, _ = \
@@ -1636,32 +1984,136 @@ class _ProbeCore(_RolloutCore):
                                        all_predicates,
                                        len(points),
                                        seed, [],
+                                       return_final=final,
                                        points=points)
         return list(result.draws)
 
-    def _run_rehearsal(self, plan_text: str, render: bool,
-                       seed: Optional[int]) -> ProbeJointResult:
+    def _plan_run(self, function: Callable[[PlanView], Any],
+                  observer: Optional[BranchObserver],
+                  collector: _EvalStateCollector) -> PlanRun:
+        """One run of a plan function from the probe's state (see
+        ``plan_function``).
+
+        The function reads what ``observer`` makes of the states that
+        ``collector`` has gathered from the rollout; without an
+        observer, as outside a continual session, it reads the latest of
+        them.
+        """
+        # pylint: disable=import-outside-toplevel
+        import contextlib
+
+        from predicators.agent_sdk import bilevel_sketch
+        from predicators.run.recording import sanitize_state
+        from predicators.settings import CFG
+
+        # pylint: enable=import-outside-toplevel
+        probe_task, options, predicates, types = self._sketch_scope()
+
+        def _parse(text: str, state: State) -> Any:
+            return bilevel_sketch.parse_sketch_from_text(
+                text,
+                dataclasses.replace(probe_task, init=state),
+                predicates=predicates,
+                options=options,
+                types=types,
+                parse_continuous_params=True,
+                strict=True)
+
+        seen = 1
+
+        def _observe() -> State:
+            nonlocal seen
+            if observer is None:
+                return sanitize_state(collector.states[-1])
+            for state, action in zip(collector.states[seen:],
+                                     collector.actions[seen - 1:]):
+                observer.step(state, action)
+            seen = len(collector.states)
+            return observer.frame()
+
+        scope: Callable[[], ContextManager[None]] = contextlib.nullcontext
+        if observer is not None:
+            scope = observer.scope
+        return PlanRun(function,
+                       _parse,
+                       lambda step: _grounded_steps([step])[0],
+                       set(predicates),
+                       int(CFG.continual_plan_function_max_lines),
+                       observe=_observe,
+                       scope=scope)
+
+    def _plan_function_lines(self, function: Callable[[PlanView], Any],
+                             seed: Optional[int]) -> List[str]:
+        """The lines a plan function yields in one rollout from the probe's
+        state at the values the planning model runs at."""
+        probe_task, _, predicates, _ = self._sketch_scope()
+        unrolled = self._run_joint_draws(probe_task, [], [],
+                                         predicates,
+                                         1,
+                                         seed, [],
+                                         score=False,
+                                         points=[{}],
+                                         plan_function=function)
+        return list(unrolled.draws[0].get("lines") or [])
+
+    def _run_rehearsal(self, plan: Union[str, Callable[[PlanView], Any]],
+                       render: bool, seed: Optional[int]) -> ProbeJointResult:
         """``run(plan)`` under the joint belief: the K joint draws, then the
-        rollout from the belief mean (see :meth:`run`)."""
+        rollout from the belief mean (see :meth:`run`).
+
+        A plan function's draws each follow their own lines. The plan
+        the rehearsal is recorded under is the lines all draws share,
+        and the rollout from the belief mean runs the lines the function
+        yields at the planning model's values.
+        """
         # pylint: disable-next=import-outside-toplevel
         from predicators.settings import CFG
         ctx = self._ctx
         _check_time_budget(ctx)
         ctx.test_call_id += 1
-        probe_task, sketch_steps, all_predicates, notices = \
-            self._parse_sketch(plan_text)
-        result = self._run_joint_draws(probe_task,
-                                       _grounded_steps(sketch_steps),
-                                       sketch_steps, all_predicates,
-                                       int(CFG.belief_joint_draws), seed,
-                                       notices)
+        open_ended = False
+        num_draws = int(CFG.belief_joint_draws)
+        changes = (ctx.added_draws_provider(num_draws // 2)
+                   if ctx.added_draws_provider is not None else [])
+        if callable(plan):
+            probe_task, _, all_predicates, _ = self._sketch_scope()
+            notices: List[str] = []
+            result = self._run_joint_draws(probe_task, [], [],
+                                           all_predicates,
+                                           num_draws,
+                                           seed,
+                                           notices,
+                                           plan_function=plan,
+                                           changes=changes)
+            paths = [list(d.get("lines") or []) for d in result.draws]
+            shared = shared_lines(paths)
+            plan_text = "\n".join(paths[0][:shared])
+            open_ended = any(len(path) > shared for path in paths)
+            result.paths = path_lines(
+                paths, [bool(d["success"]) for d in result.draws])
+            mean_text = "\n".join(self._plan_function_lines(plan, seed))
+        else:
+            plan_text = mean_text = plan
+            probe_task, sketch_steps, all_predicates, notices = \
+                self._parse_sketch(plan)
+            result = self._run_joint_draws(probe_task,
+                                           _grounded_steps(sketch_steps),
+                                           sketch_steps,
+                                           all_predicates,
+                                           num_draws,
+                                           seed,
+                                           notices,
+                                           changes=changes)
+        # Before the rollout below moves the probe on.
+        self._keep_start_rehearsal(plan_text, result)
         # The step-by-step rollout starts from the belief mean when the
         # probe sits on the current observation (run moves it there).
-        result.mean = self.run(plan_text,
-                               render=render,
-                               contacts=bool(ctx.probe_engine_available),
-                               seed=seed,
-                               draws=0)
+        if mean_text:
+            result.mean = self.run(mean_text,
+                                   render=render,
+                                   contacts=bool(ctx.probe_engine_available),
+                                   seed=seed,
+                                   draws=0)
         if isinstance(result.mean, ProbeResult):
             if any(d.get("memory_written") for d in result.draws):
                 result.mean.notes[:] = [
@@ -1688,8 +2140,27 @@ class _ProbeCore(_RolloutCore):
             bound = ctx.bound_note_provider()
             if bound:
                 result.notes.append(bound)
+        if result.from_observation and \
+                ctx.memory_noise_note_provider is not None:
+            try:
+                unstable = ctx.memory_noise_note_provider()
+            except Exception as e:  # pylint: disable=broad-except
+                # A memory rule that raises under another noise draw is
+                # the tracker's to report; the rehearsal stands.
+                logging.warning("Memory noise check failed: %r", e)
+                unstable = None
+            if unstable:
+                result.notes.append(unstable)
         _log_rehearsal(ctx, plan_text, result)
-        if result.from_observation and ctx.current_observation is not None:
+        if any(d.get("lost") for d in result.draws + result.added):
+            ctx.loss_seen = True
+        if result.from_observation and ctx.current_observation is not None \
+                and not plan_text:
+            result.notes.append(
+                "The draws of this plan function share no first line, so "
+                "this rehearsal covers no request: yield first the lines "
+                "you will request, before any choice.")
+        elif result.from_observation and ctx.current_observation is not None:
             # What the rehearsal gate lets through: this plan, from this
             # observation (the bound keeps a long session's list small).
             basis = (ctx.prediction_basis_provider()
@@ -1711,7 +2182,24 @@ class _ProbeCore(_RolloutCore):
                     moving_lines=[
                         list(d.get("moving_lines") or []) for d in result.draws
                     ],
-                    notes=list(result.notes)))
+                    notes=list(result.notes),
+                    failed_lines=[d.get("failed_line") for d in result.draws],
+                    failures=[
+                        _failure_with_motion(d)
+                        if d.get("failed_line") is not None else None
+                        for d in result.draws
+                    ],
+                    conditions=result.conditions,
+                    draw_conditions=[
+                        dict(d.get("conditions") or {}) for d in result.draws
+                    ],
+                    wins=[bool(d.get("success")) for d in result.draws],
+                    draw_params=[d.get("params") for d in result.draws],
+                    added_changes=[d["change"] for d in result.added],
+                    added_lost_lines=[
+                        d.get("lost_line") for d in result.added
+                    ],
+                    open_ended=open_ended))
             del ctx.live_rehearsals[:-_LIVE_REHEARSALS_KEPT]
         return result
 
@@ -1719,7 +2207,7 @@ class _ProbeCore(_RolloutCore):
     # sit among the modes', and each mode returns its own result class.
     def run(  # type: ignore[override]  # pylint: disable=arguments-renamed
         self,
-        plan_text: str,
+        plan_text: Union[str, Callable[[PlanView], Any]],
         render: bool = True,
         trials: int = 1,
         solved: bool = False,
@@ -1876,6 +2364,23 @@ class _ProbeCore(_RolloutCore):
                 "rehearsal on the joint belief: sim.run(plan) reports the "
                 "success estimate over K joint draws (parameters, state and "
                 "memory), scored by the task evaluator.")
+        if callable(plan_text):
+            # A plan function (see ``plan_function``): rehearsed on the
+            # joint draws, or with draws=0 run once as the lines it yields
+            # at the planning model's values.
+            if not CFG.continual_plan_function:
+                raise ValueError("sim.run takes plan text in this session.")
+            if not joint or contacts or fresh or physics_sweep:
+                raise ValueError(
+                    "A plan function is rehearsed on the joint belief, as "
+                    "sim.run(plan), or run once with draws=0; the other "
+                    "modes take plan text.")
+            if draws is None:
+                return self._run_rehearsal(plan_text, render, seed)
+            lines = self._plan_function_lines(plan_text, seed)
+            if not lines:
+                raise ValueError("The plan function yielded no line.")
+            plan_text = "\n".join(lines)
         if joint and draws is None and not (contacts or fresh
                                             or physics_sweep):
             return self._run_rehearsal(plan_text, render, seed)
@@ -1946,10 +2451,10 @@ class _ProbeCore(_RolloutCore):
         probe_task, sketch_steps, all_predicates, notices = \
             self._parse_sketch(plan_text)
         mean_start: Optional[State] = None
-        if joint and not (fresh or physics_sweep):
-            # A single run under the joint belief starts where the
-            # rehearsal's rollout does; the probe's state moves only when
-            # the run completes.
+        if joint and not physics_sweep:
+            # A single run under the joint belief, fresh or not, starts
+            # where the rehearsal's rollout does; the probe's state moves
+            # only when the run completes.
             mean_start = self._belief_mean_start(probe_task.init)
             if mean_start is not None:
                 probe_task = dataclasses.replace(probe_task, init=mean_start)
@@ -2156,10 +2661,12 @@ class _ProbeCore(_RolloutCore):
                     if (collector is not None and not coarse
                             and len(collector.states) > 1):
                         try:
+                            upto = (first_loss(evaluator, collector.states)
+                                    or len(collector.states))
                             verdict = evaluate_states_with(
                                 evaluator,
-                                collector.states,
-                                collector.labels,
+                                collector.states[:upto],
+                                collector.labels[:upto - 1],
                                 sim_env=getattr(model, "sim_env", None))
                             # Reward first: it is the only fallible
                             # conversion, so a malformed verdict is
@@ -2274,6 +2781,7 @@ class _ProbeCore(_RolloutCore):
             contacts=contacts,
             seed=seed,
             fresh=fresh,
+            own_env=joint,
             motion_context=((lambda: (_belief_frames_note(ctx, grounded),
                                       _belief_spread(ctx, grounded)))
                             if mean_start is not None else None))

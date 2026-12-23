@@ -26,7 +26,8 @@ from predicators.agent_sdk.sandbox_prompts import build_claude_md
 from predicators.agent_sdk.sandbox_setup import GeneratedReference
 from predicators.agent_sdk.synthesis_backend import SynthesisBackend
 from predicators.agent_sdk.tools import ToolContext
-from predicators.agent_sdk.tools.continual_tools import CONTINUAL_TOOL_NAMES
+from predicators.agent_sdk.tools.continual_tools import CONTINUAL_TOOL_NAMES, \
+    play_tool_names
 from predicators.agent_sdk.tools.exploration import ProbeSurface, \
     belief_probe_blurb
 from predicators.agent_sdk.tools.sandbox_guard import _scrub_host_paths, \
@@ -184,7 +185,7 @@ def _golden_flags() -> Dict[str, Any]:
         k: v
         for k, v in _arm_flags(ARM).items()
         if k.startswith(("continual_", "belief_", "agent_", "scene_",
-                         "code_sim_"))
+                         "code_sim_", "pybullet_wrist_"))
     }
     flags.pop("continual_render")
     flags.pop("continual_make_video")
@@ -195,7 +196,7 @@ def test_golden_system_prompt() -> None:
     """The arm's system prompt, as the reviewable golden; no passage names a
     fit, and the other arms' goldens keep the sections it replaced."""
     utils.reset_config(_golden_flags())
-    tools = ["run_python"] + list(CONTINUAL_TOOL_NAMES)
+    tools = ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES)
     contract = play_prompts.build_model_contract(partially_observable=True,
                                                  declared_params_only=True,
                                                  scene_built=True)

@@ -13,13 +13,15 @@ from typing import List
 
 import predicators
 
-# PyBullet functions that are pure math and never reach a physics server.
+# PyBullet functions that are pure math and never reach a physics server, and
+# ``error``, its exception class.
 _PURE_FUNCTIONS = frozenset({
     "computeProjectionMatrix",
     "computeProjectionMatrixFOV",
     "computeViewMatrix",
     "computeViewMatrixFromYawPitchRoll",
     "connect",
+    "error",
     "getAxisAngleFromQuaternion",
     "getDifferenceQuaternion",
     "getEulerFromQuaternion",

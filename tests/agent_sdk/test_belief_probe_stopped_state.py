@@ -2,7 +2,7 @@
 step report says it changed, and the caveat on a controller's motion failure
 under observation noise."""
 # pylint: disable=protected-access
-from typing import Any, Optional
+from typing import Any, List, Optional
 
 import numpy as np
 import pytest
@@ -272,7 +272,8 @@ def test_a_motion_failure_says_how_few_frames_its_start_rests_on():
     ctx.current_belief = BeliefFrame(frame=ctx.current_observation.copy(),
                                      frames_used={"block0": 1})
     hint = ("The state belief has 1 frame of block0, so its position "
-            "spread is 0.01 m. While a body stays at rest, each new frame "
+            "spread is 0.01 m and its orientation spread 0.02 rad. While a "
+            "body stays at rest, each new frame "
             "narrows that spread as 1 / sqrt(frames), to 0.0035 m at 8 "
             "frames, so a Wait before this request makes these rollouts plan "
             "on positions nearer the true ones (a Wait of 3 steps halves the "
@@ -288,13 +289,23 @@ def test_a_motion_failure_says_how_few_frames_its_start_rests_on():
     assert ("estimates from noisy frames (0.01 m, 0.02 rad of noise each) to "
             "within about 0.01 m and 0.02 rad for the bodies this plan acts "
             "on") in res.text
+    # Nothing has moved the block since the exact first observation: neither
+    # its frames nor a Wait explain the failure.
+    ctx.current_belief = BeliefFrame(frame=ctx.current_observation.copy(),
+                                     frames_used={"block1": 1},
+                                     unmoved={"block0"})
+    _on_observation(sim, ctx)
+    res = sim.run("Move(block0:block)[0.95]", render=False)
+    assert "These rollouts plan on the exact poses of the first " in res.text
+    assert "The state belief has" not in res.text
+    assert "noisy frames" not in res.text
     # Four frames: a Wait can still narrow them, but no Wait within the
     # window halves the spread.
     ctx.current_belief = BeliefFrame(frame=ctx.current_observation.copy(),
                                      frames_used={"block0": 4})
     _on_observation(sim, ctx)
     res = sim.run("Move(block0:block)[0.95]", render=False)
-    assert "has 4 frames of block0, so its position spread is 0.005 m" in \
+    assert "has 4 frames of block0, so its position spread is 0.005 m and" in \
         res.text
     assert "nearer the true ones." in res.text
     assert "halves the spread" not in res.text
@@ -321,3 +332,66 @@ def test_a_motion_failure_says_how_few_frames_its_start_rests_on():
     assert ("planned on positions with the observation noise (0.01 m, "
             "0.02 rad)") in res.text
     utils.reset_config({})
+
+
+def test_missing_draws_say_how_few_frames_the_start_has():
+    """A rehearsal whose draws run and miss names the frames behind its start,
+    the spread they leave and the Wait that narrows it; one whose draws all win
+    does not, and neither does one on a full window or from a staged start."""
+    ctx, _, _, _ = _joint_ctx()
+    utils.reset_config({
+        "belief_joint_draws": 4,
+        "continual_uncertainty_decisions": True,
+        "continual_obs_noise_position": 0.01,
+        "continual_obs_noise_orientation": 0.02,
+        "continual_belief_window": 16,
+    })
+    sim = BeliefProbe(ctx)
+    _on_observation(sim, ctx)
+
+    def notes(frames: int, plan: str) -> List[str]:
+        ctx.current_belief = BeliefFrame(frame=ctx.current_observation.copy(),
+                                         frames_used={"block0": frames})
+        res = sim.run(plan, render=False)
+        assert isinstance(res, ProbeJointResult)
+        assert not any(d["failure"] for d in res.draws)
+        return [n for n in res.notes if "The state belief has" in n]
+
+    miss, win = "Move(block0:block)[0.1]", "Move(block0:block)[0.95]"
+    (note, ) = notes(1, miss)
+    assert note.startswith("4 of the 4 draws did not win. ")
+    assert ("1 frame of block0, so its position spread is 0.01 m and its "
+            "orientation spread 0.02 rad.") in note
+    assert "a Wait of 3 steps halves the spread" in note
+    assert not notes(1, win)
+    assert not notes(16, miss)
+    sim.reset(mods={"block0": {"x": 0.1}})
+    assert not notes(1, miss)
+
+
+def test_moved_before_names_the_bodies_the_model_moved():
+    """A failure says which bodies other than the robot lie away from where the
+    rollout started, farthest first."""
+    # pylint: disable=import-outside-toplevel
+    from predicators.agent_sdk.rollout_probe import moved_before
+    block = Type("block", ["x", "y", "z"])
+    robot = Type("robot", ["x", "y", "z"])
+    arm, low, far, rest = (Object("robot", robot), Object("span0", block),
+                           Object("span2", block), Object("span1", block))
+    start = State({
+        arm: np.array([0., 0., 1.]),
+        low: np.array([.5, 1., .53]),
+        far: np.array([.6, 1., .53]),
+        rest: np.array([.7, 1., .53]),
+    })
+    end = start.copy()
+    end.set(arm, "z", .4)
+    end.set(low, "z", .32)
+    end.set(far, "x", .65)
+    end.set(rest, "z", .535)
+    assert moved_before(start, start) == ""
+    text = moved_before(start, end)
+    assert text == ("span0 by 0.210 m (z 0.530 -> 0.320), "
+                    "span2 by 0.050 m (x 0.600 -> 0.650)")
+    assert moved_before(start, end, limit=1).startswith("span0")
+    assert "span2" not in moved_before(start, end, limit=1)

@@ -7,7 +7,7 @@ import pytest
 from predicators.observation_belief import _prefix_sums, _run_length_weights, \
     _run_means, _truncated_normal, atom_fractions, belief_draw, \
     change_point_belief, describe_fractions, initial_frame_belief, \
-    likely_atoms, smooth_frames, uncertain_atoms, with_motion
+    likely_atoms, smooth_frames, stand_fixed, uncertain_atoms, with_motion
 from predicators.observation_noise import ObservationNoise
 from predicators.structs import GroundAtom, Object, Predicate, State, Type
 from predicators.utils import PyBulletState
@@ -330,6 +330,34 @@ def _ball_frames(xs, engine=True):
     return frames
 
 
+def test_a_held_body_gets_no_velocity_and_a_free_one_keeps_its_own():
+    """A body in the hand moves with the hand, and a skill leaves the hand at
+    rest, so its readings from before the stop give it no speed.
+
+    A free body that moves beside it still gets one.
+    """
+    kind = Type("part", ["x", "y", "z", "is_held"])
+    carried, free = Object("carried", kind), Object("free", kind)
+    noise = ObservationNoise(position=0.01, orientation=0.0)
+
+    def seen(held: float):
+        frames = [
+            PyBulletState(
+                {
+                    body: np.array([0.3 + 0.02 * k, 1.5, 0.6, flag])
+                    for body, flag in ((carried, held), (free, 0.0))
+                },
+                simulator_state={"joint_positions": [0.0]}) for k in range(8)
+        ]
+        belief = change_point_belief(frames, noise, window=8, hazard=0.02)
+        return with_motion(belief, frames, 1.0 / 12.0)
+
+    assert set(seen(0.0).velocities) == {"carried", "free"}
+    moved = seen(1.0)
+    assert set(moved.velocities) == {"free"}
+    assert set(moved.frame.simulator_state["body_velocities"]) == {"free"}
+
+
 def test_motion_gets_the_slope_of_its_readings_and_rest_stays_still():
     """A body rolling through the window gets the slope of the line through its
     readings as its velocity: the frame carries it and draws scatter around it
@@ -426,3 +454,149 @@ def test_a_bobbing_or_stopped_body_stays_at_rest():
         frames = _ball_frames(xs)
         belief = change_point_belief(frames[-8:], noise, window=8, hazard=0.02)
         assert "ball" not in with_motion(belief, frames, dt).velocities
+
+
+def test_fixed_objects_stand_at_the_scene_s_pose_in_every_draw():
+    """An object the scene's file has fixed keeps its exact pose in the belief
+    and in every draw, however far the one noisy frame reads it.
+
+    A movable object keeps its noise, and so does a fixed one whose
+    observations put it farther off than the noise explains.
+    """
+    noise = ObservationNoise(position=0.005, orientation=0.02)
+    kind = Type("body", ["x", "y", "rot", "lit"], angular_features=["rot"])
+    wall, moved, ball = (Object(n, kind) for n in ("wall", "moved", "ball"))
+    stand = {"x": 0.5, "y": 1.2, "rot": 3.14, "lit": 1.0}
+    poses = {"wall": stand, "moved": stand}
+    # The frame reads the wall 3 sigmas off, across the turn of its angle.
+    frame = State({
+        wall: np.array([0.515, 1.2, -3.13, 0.0]),
+        moved: np.array([0.55, 1.2, 3.14, 1.0]),
+        ball: np.array([0.7, 1.3, 0.0, 1.0]),
+    })
+    for raw in (change_point_belief([frame], noise, 64, 0.01),
+                smooth_frames([frame], noise, 64, 3.0)):
+        # Without the scene's poses the draws move the wall, and some move
+        # it more than 4 sigmas from where it stands.
+        rng = np.random.default_rng(0)
+        free = [belief_draw(raw, rng) for _ in range(200)]
+        assert any(abs(d.get(wall, "x") - 0.5) > 0.02 for d in free)
+
+        belief = stand_fixed(raw, poses, noise)
+        assert belief.fixed == {"wall"}
+        rng = np.random.default_rng(0)
+        draws = [belief_draw(belief, rng) for _ in range(200)]
+        for draw in [belief.frame] + draws:
+            assert [draw.get(wall, f) for f in ("x", "y", "rot")] == \
+                [0.5, 1.2, 3.14]
+            # Only the pose is the scene's: a reading of its state stays.
+            assert draw.get(wall, "lit") == 0.0
+        for obj, x in ((moved, 0.55), (ball, 0.7)):
+            values = [d.get(obj, "x") for d in draws]
+            assert np.std(values) == pytest.approx(0.005, rel=0.3)
+            assert np.mean(values) == pytest.approx(x, abs=0.002)
+        assert set(belief.frames_used) == {"moved", "ball"}
+        assert belief.object_line(wall) == (
+            "wall: x 0.5000, y 1.2000, rot 3.1400 (fixed in the scene, exact)")
+        assert belief.shows(wall) and belief.shows(ball)
+        # The belief it came from is untouched.
+        assert raw.frame.get(wall, "x") == pytest.approx(0.515)
+    assert stand_fixed(raw, {}, noise) is raw
+
+
+_HAND = Type("robot", ["x", "y", "z", "roll", "tilt", "wrist"])
+_JUG = Type("jug", ["x", "y", "z", "rot", "is_held"], angular_features=["rot"])
+
+
+def _grasp_frames(poses, held, noise, seed=0):
+    """Noisy frames of a hand at ``poses`` (x, y, z, wrist) that holds a jug in
+    the steps ``held``, with the jug's true pose in each."""
+    hand, jug = Object("robot", _HAND), Object("jug0", _JUG)
+    rng = np.random.default_rng(seed)
+    sigma = noise.position
+    grip = None
+    where = np.array([0.6, 1.5, 0.61, -1.5])
+    frames, truth = [], []
+    for pose, holds in zip(np.asarray(poses, dtype=float), held):
+        if holds:
+            if grip is None:
+                grip = (where[:3] - pose[:3], where[3], pose[3])
+            turn = pose[3] - grip[2]
+            cos, sin = np.cos(turn), np.sin(turn)
+            offset = np.array([[cos, -sin, 0.0], [sin, cos, 0.0],
+                               [0.0, 0.0, 1.0]]) @ grip[0]
+            where = np.append(pose[:3] + offset, grip[1] + turn)
+        elif grip is not None:
+            # Let go, it drops to the support below.
+            grip = None
+            where = where - np.array([0.0, 0.0, 0.03, 0.0])
+        seen = where + rng.normal(
+            size=4) * [sigma, sigma, sigma, noise.orientation]
+        frames.append(
+            State({
+                hand: np.array([*pose[:3], 0.3, np.pi / 2, pose[3]]),
+                jug: np.array([*seen, float(holds)])
+            }))
+        truth.append(where.copy())
+    return frames, truth, jug
+
+
+@pytest.mark.parametrize("belief_of", [
+    lambda frames, noise: change_point_belief(frames, noise, 64, 0.02),
+    lambda frames, noise: smooth_frames(frames, noise, 64, 3.0)
+])
+def test_a_lifted_object_is_where_the_hand_has_taken_it(belief_of):
+    """An object at rest for long and then lifted by three noise sigmas in four
+    steps is believed in the hand, not on the support it left.
+
+    Round es1's Boil runs believed every jug they had just picked about
+    30 mm too low, and every rehearsal from there drove it into the
+    table.
+    """
+    noise = ObservationNoise(position=0.0125, orientation=0.05)
+    rest, lift = [[0.6, 1.4, 0.63, -1.5]] * 60, [
+        [0.6, 1.4, 0.63 + 0.01 * k, -1.5] for k in range(5)
+    ]
+    errors, spreads = [], []
+    for seed in range(20):
+        frames, truth, jug = _grasp_frames(rest + lift,
+                                           [False] * 60 + [True] * 5, noise,
+                                           seed)
+        belief = belief_of(frames, noise)
+        errors.append(belief.frame.get(jug, "z") - truth[-1][2])
+        spreads.append(belief.spread[(jug.name, "z")])
+    assert abs(np.mean(errors)) < 0.005
+    assert np.sqrt(np.mean(np.square(errors))) < 1.5 * np.mean(spreads)
+
+
+def test_a_carried_object_is_averaged_along_the_carry():
+    """The hand's pose is exact, so each reading of what it holds counts at
+    every step of a carry that also turns; a release starts a new run, and a
+    hand that tips the object does too."""
+    noise = ObservationNoise(position=0.0125, orientation=0.05)
+    carry = [[
+        0.6 + 0.01 * k, 1.4 - 0.005 * k, 0.63 + 0.005 * k, -1.5 + 0.05 * k
+    ] for k in range(30)]
+    held = [False] * 20 + [True] * 30
+    frames, truth, jug = _grasp_frames([carry[0]] * 20 + carry, held, noise)
+    belief = change_point_belief(frames, noise, 64, 0.02)
+    assert belief.frames_used[jug.name] > 20
+    for k, feat in enumerate(("x", "y", "z")):
+        assert belief.spread[(jug.name, feat)] < 0.005
+        assert belief.frame.get(jug, feat) == pytest.approx(truth[-1][k],
+                                                            abs=0.01)
+    assert belief.frame.get(jug, "rot") == pytest.approx(truth[-1][3],
+                                                         abs=0.04)
+
+    frames, truth, jug = _grasp_frames(
+        [carry[0]] * 20 + carry + [carry[-1]] * 3, held + [False] * 3, noise)
+    belief = change_point_belief(frames, noise, 64, 0.02)
+    assert belief.frames_used[jug.name] <= 3
+    assert belief.run_weights[jug.name].size == 3
+
+    frames, _, jug = _grasp_frames([carry[0]] * 20 + carry, held, noise)
+    hand = [o for o in frames[-1] if o.name == "robot"][0]
+    for frame in frames[-4:]:
+        frame.set(hand, "tilt", np.pi / 2 - 0.3)
+    belief = change_point_belief(frames, noise, 64, 0.02)
+    assert belief.run_weights[jug.name].size == 4

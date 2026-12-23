@@ -14,7 +14,9 @@ You may implement fitting and diagnostics for your own model.
 An environment win is authoritative; a predicted goal alone cannot certify it.
 Retain programs and your journal across levels and revise them as new evidence arrives.
 `sim.reset(current=True)` reconstructs memory by replaying this episode's recorded skill invocations under your latest program, starting each prediction from its observed pre-state.
-Model edits and resets therefore discard stale inferred memory.
+Model edits and resets therefore discard stale inferred memory.__RAW_CONTROL__
+
+<!-- section: raw_control -->
 The skill-level model cannot replay raw `env_step` actions; after such actions, current-state memory reconstruction reports this limitation instead of assuming fresh memory.
 
 <!-- section: supplied_nothing -->

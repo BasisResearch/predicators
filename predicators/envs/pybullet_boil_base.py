@@ -34,18 +34,21 @@ Physical layout (a tabletop, the robot at the near side):
   table; ``is_on`` is the switch joint past ``switch_on_threshold`` of
   its travel.
 """
+import os
 import random
 import re
+import tempfile
 from typing import Any, ClassVar, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 import pybullet as p
 
+from predicators import utils
 from predicators.envs.pybullet_env import PyBulletEnv
 from predicators.pybullet_helpers import retry_pybullet_call
 from predicators.pybullet_helpers.geometry import Pose3D, Quaternion
 from predicators.pybullet_helpers.objects import cap_switch_joint_travel, \
-    create_object, create_pybullet_block, update_object
+    create_object, create_pybullet_block, forget_body_asset, update_object
 from predicators.pybullet_helpers.robots import SingleArmPyBulletRobot
 from predicators.settings import CFG
 from predicators.structs import Object, State, Type
@@ -136,6 +139,27 @@ class PyBulletBoilBaseEnv(PyBulletEnv):
     # sits 0.04 m below; add a small clearance so the liquid box
     # doesn't z-fight the base.
     _LIQUID_OFFSET_BELOW_JUG: ClassVar[float] = 0.04
+    # Thickness of the jug's floor: its walls start at the table and its
+    # inner bottom is this far above it.
+    jug_floor_thickness: ClassVar[
+        float] = jug_height / 2 - _LIQUID_OFFSET_BELOW_JUG
+    # Wall heights a jug can be built with (boil_vary_jug_height). The
+    # handle keeps its size and place, so every skill grasps as before; a
+    # wall above the standard one would reach the faucet's spout.
+    jug_height_bounds: ClassVar[Tuple[float, float]] = (0.06, jug_height)
+    # Model files written for jugs of other wall heights, one per height.
+    _jug_model_dir: ClassVar[Optional[str]] = None
+
+    # The shelf of CFG.boil_jugs_on_shelf: a board on two end posts, at
+    # the back left of the table, clear of the burners and the faucet.
+    shelf_x: ClassVar[float] = 0.60
+    shelf_y: ClassVar[float] = 1.50
+    shelf_x_len: ClassVar[float] = 0.48
+    shelf_y_len: ClassVar[float] = 0.16
+    shelf_thickness: ClassVar[float] = 0.012
+    shelf_post_width: ClassVar[float] = 0.02
+    shelf_color: ClassVar[Tuple[float, float, float,
+                                float]] = (0.72, 0.56, 0.38, 1.0)
 
     # -------------------------------------------------------------------------
     # Colors
@@ -166,8 +190,10 @@ class PyBulletBoilBaseEnv(PyBulletEnv):
     # -------------------------------------------------------------------------
     # Types
     # -------------------------------------------------------------------------
-    _robot_type = Type("robot",
-                       ["x", "y", "z", "fingers", "roll", "tilt", "wrist"])
+    _robot_type = Type("robot", [
+        "x", "y", "z", "fingers", "roll", "tilt", "wrist",
+        *utils.WRIST_WRENCH_FEATURES
+    ])
 
     # Two jug types: the fully-observable `_jug_type` carries
     # `heat_level` as an observable feature, while the partially-
@@ -189,6 +215,8 @@ class PyBulletBoilBaseEnv(PyBulletEnv):
     _switch_type = Type("switch", ["x", "y", "z", "rot", "is_on"])
     _faucet_type = Type("faucet",
                         ["x", "y", "z", "rot", "is_on", "spilled_level"])
+    # x, y, z give the centre of the board.
+    _shelf_type = Type("shelf", ["x", "y", "z", "x_len", "y_len", "z_len"])
 
     def __init__(self, use_gui: bool = False, **kwargs: Any) -> None:
         # In partial-observability mode, swap the jug type to the
@@ -198,6 +226,22 @@ class PyBulletBoilBaseEnv(PyBulletEnv):
         # thus the agent-facing inspect tools.
         if CFG.partially_observable:
             self._jug_type = self._jug_type_po
+        extra_jug_features = []
+        if CFG.boil_vary_jug_height:
+            extra_jug_features.append("height")
+        if CFG.boil_jug_breaks_on_fall:
+            extra_jug_features.append("broken")
+        if extra_jug_features:
+            self._jug_type = Type(
+                "jug", [*self._jug_type.feature_names, *extra_jug_features],
+                sim_features=self._jug_type.sim_features)
+        # The wall height each jug's body is built with, by jug name.
+        self._jug_body_heights: Dict[str, float] = {}
+        # Which jugs are broken (1.0) under CFG.boil_jug_breaks_on_fall,
+        # by jug name. The env that owns the rule writes it.
+        self._jug_broken: Dict[str, float] = {}
+        self._shelf: Optional[Object] = (Object("shelf", self._shelf_type)
+                                         if CFG.boil_jugs_on_shelf else None)
 
         # Create the robot as an Object
         self._robot = Object("robot", self._robot_type)
@@ -233,10 +277,13 @@ class PyBulletBoilBaseEnv(PyBulletEnv):
     @property
     def types(self) -> Set[Type]:
         """The physical types of the kitchen."""
-        return {
+        types = {
             self._robot_type, self._jug_type, self._burner_type,
             self._switch_type, self._faucet_type
         }
+        if CFG.boil_jugs_on_shelf:
+            types.add(self._shelf_type)
+        return types
 
     # -------------------------------------------------------------------------
     # PyBullet Initialization
@@ -276,12 +323,11 @@ class PyBulletBoilBaseEnv(PyBulletEnv):
                        max(CFG.boil_num_jugs_test))
         all_white_jugs = False
         for _ in range(max_jugs):
-            # Example placeholder URDF for a jug
-            jug_id = create_object(asset_path="urdf/jug-pixel.urdf",
-                                   color=(1, 1, 1, 1) if all_white_jugs else
-                                   random.choice(cls._obj_colors_main),
-                                   use_fixed_base=False,
-                                   physics_client_id=physics_client_id)
+            jug_id = cls._create_jug_body(
+                cls.jug_height,
+                (1, 1, 1,
+                 1) if all_white_jugs else random.choice(cls._obj_colors_main),
+                physics_client_id)
             jug_ids.append(jug_id)
         bodies["jug_ids"] = jug_ids
 
@@ -337,7 +383,151 @@ class PyBulletBoilBaseEnv(PyBulletEnv):
         cls._cap_switch_joint_travel(faucet_switch_id, physics_client_id)
         bodies["faucet_switch_id"] = faucet_switch_id
 
+        # 6) Create the shelf: a board and its two end posts
+        if CFG.boil_jugs_on_shelf:
+            board_z = cls.shelf_board_z()
+            bodies["shelf_id"] = create_pybullet_block(
+                color=cls.shelf_color,
+                half_extents=(cls.shelf_x_len / 2, cls.shelf_y_len / 2,
+                              cls.shelf_thickness / 2),
+                mass=0,
+                friction=0.5,
+                position=(cls.shelf_x, cls.shelf_y, board_z),
+                physics_client_id=physics_client_id)
+            post_height = (board_z - cls.shelf_thickness / 2 -
+                           cls.table_height)
+            bodies["shelf_post_ids"] = [
+                create_pybullet_block(
+                    color=cls.shelf_color,
+                    half_extents=(cls.shelf_post_width / 2,
+                                  cls.shelf_y_len / 2, post_height / 2),
+                    mass=0,
+                    friction=0.5,
+                    position=(cls.shelf_x + side *
+                              (cls.shelf_x_len - cls.shelf_post_width) / 2,
+                              cls.shelf_y, cls.table_height + post_height / 2),
+                    physics_client_id=physics_client_id) for side in (-1, 1)
+            ]
+
         return physics_client_id, pybullet_robot, bodies
+
+    @classmethod
+    def shelf_top_z(cls) -> float:
+        """The height of the shelf board's top face."""
+        return cls.table_height + CFG.boil_shelf_height
+
+    @classmethod
+    def shelf_board_z(cls) -> float:
+        """The height of the shelf board's centre."""
+        return cls.shelf_top_z() - cls.shelf_thickness / 2
+
+    @classmethod
+    def _jug_model_path(cls, height: float) -> str:
+        """The model file of a jug with walls ``height`` tall.
+
+        The standard jug uses the shipped model. Any other height gets a
+        copy of it, written once, with only the four walls changed: they
+        still start at the table, and the base and the handle keep their
+        size and place.
+        """
+        standard = "urdf/jug-pixel.urdf"
+        if abs(height - cls.jug_height) < 1e-9:
+            return standard
+        low, high = cls.jug_height_bounds
+        if not low <= height <= high:
+            raise ValueError(f"Jug wall height {height} is outside "
+                             f"[{low}, {high}]")
+        if cls._jug_model_dir is None:
+            PyBulletBoilBaseEnv._jug_model_dir = tempfile.mkdtemp(
+                prefix="boil_jugs_")
+        assert cls._jug_model_dir is not None
+        path = os.path.join(cls._jug_model_dir,
+                            f"jug-pixel-{round(height * 1e4):04d}.urdf")
+        if os.path.exists(path):
+            return path
+        with open(utils.get_env_asset_path(standard), "r",
+                  encoding="utf-8") as f:
+            text = f.read()
+        # Model units: the body is built at scale 0.2 and its origin is the
+        # centre of the standard walls.
+        scale = 0.2
+        old_size = cls.jug_height / scale
+        new_size = height / scale
+        centre = (new_size - old_size) / 2
+        walls = 0
+        for wall in ("0.5 0.1", "0.1 0.5"):
+            old_box = f'<box size="{wall} {old_size:g}"/>'
+            pattern = re.compile(
+                re.escape(old_box) + r'(\s*</geometry>\s*<origin xyz=")'
+                r'(\S+ \S+) \S+"/>')
+            text, count = pattern.subn(
+                f'<box size="{wall} {new_size:.6f}"/>\\g<1>\\g<2> '
+                f'{centre:.6f}"/>', text)
+            walls += count
+        # Four walls, each with a visual and a collision shape.
+        assert walls == 8, f"Changed {walls} wall shapes, expected 8"
+        # Write to a private name first: other processes share this file
+        # only once it is complete.
+        partial = f"{path}.{os.getpid()}"
+        with open(partial, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(partial, path)
+        return path
+
+    @classmethod
+    def _create_jug_body(cls, height: float, color: Tuple[float, float, float,
+                                                          float],
+                         physics_client_id: int) -> int:
+        """Build a jug with walls ``height`` tall."""
+        path = cls._jug_model_path(height)
+        jug_id = create_object(asset_path=path,
+                               color=color,
+                               use_fixed_base=False,
+                               physics_client_id=physics_client_id)
+        if os.path.isabs(path):
+            # A jug of another height is no shipped asset: a scene record
+            # describes it by its shapes.
+            forget_body_asset(physics_client_id, jug_id)
+        return jug_id
+
+    def _jug_height_in(self, state: State, jug: Object) -> float:
+        """The wall height ``state`` gives ``jug``; the standard one when the
+        jugs carry no height."""
+        if "height" in jug.type.feature_names:
+            return float(state.get(jug, "height"))
+        return self.jug_height
+
+    def _rebuild_jugs_for(self, state: State) -> None:
+        """Give each jug in ``state`` a body with the state's wall height.
+
+        A collision shape cannot be resized in place, so a jug whose
+        height changed gets a new body. This happens when a new task
+        starts; states of one task all carry the same heights.
+        """
+        by_name = {o.name: o for o in state}
+        for jug in self._jugs:
+            if jug.name not in by_name or jug.id is None:
+                continue
+            height = self._jug_height_in(state, by_name[jug.name])
+            built = self._jug_body_heights.get(jug.name, self.jug_height)
+            if abs(height - built) < 1e-9:
+                continue
+            if self._held_obj_id == jug.id:
+                if self._held_constraint_id is not None:
+                    p.removeConstraint(self._held_constraint_id,
+                                       physicsClientId=self._physics_client_id)
+                    self._held_constraint_id = None
+                self._held_obj_id = None
+            p.removeBody(jug.id, physicsClientId=self._physics_client_id)
+            forget_body_asset(self._physics_client_id, jug.id)
+            jug.id = self._create_jug_body(height, (1, 1, 1, 1),
+                                           self._physics_client_id)
+            self._jug_body_heights[jug.name] = height
+
+    def _set_state(self, state: State) -> None:
+        if CFG.boil_vary_jug_height:
+            self._rebuild_jugs_for(state)
+        super()._set_state(state)
 
     def _store_pybullet_bodies(self, pybullet_bodies: Dict[str, Any]) -> None:
         """Store references to all PyBullet IDs in the environment objects."""
@@ -361,6 +551,8 @@ class PyBulletBoilBaseEnv(PyBulletEnv):
         self._faucet.id = pybullet_bodies["faucet_id"]
         # Faucet switch
         self._faucet_switch.id = pybullet_bodies["faucet_switch_id"]
+        if self._shelf is not None:
+            self._shelf.id = pybullet_bodies["shelf_id"]
 
     # -------------------------------------------------------------------------
     # State Creation / Feature Extraction
@@ -403,6 +595,20 @@ class PyBulletBoilBaseEnv(PyBulletEnv):
                         height = shape_data[0][3][2]
                         return height * self.water_height_to_level_ratio
                 return 0.0
+            if feature == "height":
+                return self._jug_body_heights.get(obj.name, self.jug_height)
+            if feature == "broken":
+                return self._jug_broken.get(obj.name, 0.0)
+
+        # Shelf
+        elif obj.type == self._shelf_type:
+            sizes = {
+                "x_len": self.shelf_x_len,
+                "y_len": self.shelf_y_len,
+                "z_len": self.shelf_thickness
+            }
+            if feature in sizes:
+                return sizes[feature]
 
         # Otherwise, rely on defaults (like the base PyBulletEnv) for x,y,z,...
         raise ValueError(f"Unknown feature {feature} for object {obj}.")

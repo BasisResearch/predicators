@@ -38,10 +38,10 @@ from typing import Any, Callable, Dict, List, Sequence
 RUN_COLUMNS = [
     "run_id", "env", "arm", "seed", "config", "git_sha", "claude_account",
     "claude_accounts", "obs_noise_position", "obs_noise_orientation",
-    "obs_noise_scalar", "obs_noise_declared", "end_reason", "levels_total",
-    "levels_completed", "total_steps", "total_resets",
-    "total_skill_invocations", "total_wall_clock", "total_downtime",
-    "total_llm_cost", "step_cap", "started_at", "finished_at"
+    "obs_noise_scalar", "obs_noise_declared", "raw_control_disallowed",
+    "end_reason", "levels_total", "levels_completed", "total_steps",
+    "total_resets", "total_skill_invocations", "total_wall_clock",
+    "total_downtime", "total_llm_cost", "step_cap", "started_at", "finished_at"
 ]
 
 LEVEL_COLUMNS = [
@@ -50,8 +50,9 @@ LEVEL_COLUMNS = [
     "failed_skill_invocations", "game_overs", "game_over_reasons",
     "divergences", "wall_clock", "wall_clock_env", "steps_before_first_win",
     "resets_before_first_win", "preemptions", "resumes", "downtime",
-    "harness_resets", "interrupted_invocations", "episodes", "llm_cost_usd",
-    "sim_rollouts", "fits", "rounds"
+    "harness_resets", "interrupted_invocations", "held", "held_steps",
+    "held_resets", "held_wall_clock", "opened_unproven", "episodes",
+    "llm_cost_usd", "sim_rollouts", "fits", "rounds"
 ]
 
 ACCOUNT_COLUMNS = [
@@ -182,6 +183,16 @@ def level_rows(cards: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 lv.get("resumes", 0),
                 "downtime":
                 lv.get("downtime", 0.0),
+                "held":
+                lv.get("held", False),
+                "held_steps":
+                lv.get("held_steps", 0),
+                "held_resets":
+                lv.get("held_resets", 0),
+                "held_wall_clock":
+                lv.get("held_wall_clock", 0.0),
+                "opened_unproven":
+                lv.get("opened_unproven", ""),
                 "harness_resets":
                 lv.get("harness_resets", 0),
                 "interrupted_invocations":

@@ -31,3 +31,11 @@ class SketchStep:
     # refinement tries these first (clipped to the option's box) on the first
     # arrival at this step, then falls back to the uniform draw.
     initial_params: Optional[np.ndarray] = None
+    # Optional conditions on the step itself, beside the outcome its
+    # subgoal names: atoms that hold (or, for the ``neg`` sets, do not
+    # hold) when the step starts, and on every state while it runs. None
+    # means the line carried no such annotation.
+    start_atoms: Optional[Set[GroundAtom]] = None
+    start_neg_atoms: Optional[Set[GroundAtom]] = None
+    during_atoms: Optional[Set[GroundAtom]] = None
+    during_neg_atoms: Optional[Set[GroundAtom]] = None

@@ -89,9 +89,10 @@ class _Env:
 
 
 def test_skill_library_values():
-    """Only the two library names are accepted."""
+    """Only the three library names are accepted."""
     assert check_skill_library("composite") == "composite"
     assert check_skill_library("primitive") == "primitive"
+    assert check_skill_library("general") == "general"
     with pytest.raises(ValueError, match="Unknown skill_library"):
         check_skill_library("bogus")
 

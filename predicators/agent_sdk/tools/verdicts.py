@@ -5,7 +5,9 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from predicators.agent_sdk.config import SessionConfig
 from predicators.agent_sdk.tools.context import ToolContext
-from predicators.structs import State, Task, TaskEvaluator, VLMPredicate
+from predicators.run.conditions import DURING, END, START, condition_text
+from predicators.structs import Action, State, Task, TaskEvaluator, \
+    VLMPredicate
 
 # A body moving more than this (metres a step, averaged over up to
 # _MOVING_SPAN transitions) has not come to rest.
@@ -52,6 +54,9 @@ class _EvalStateCollector:
         self._option_model = option_model
         self.states: List[State] = [init_state]
         self.labels: List[Any] = []
+        # The action that led to each state after the first, None where the
+        # model reports only where a skill ended.
+        self.actions: List[Optional[Action]] = []
         self.coarse = False
         # Per plan line that ran, its index and how many states the rollout
         # had once it ended.
@@ -78,6 +83,7 @@ class _EvalStateCollector:
         if step_traj is not None and len(step_traj.states) >= 2:
             self.states.extend(step_traj.states[1:])
             self.labels.extend([label] * len(step_traj.actions))
+            self.actions.extend(step_traj.actions)
         elif getattr(outcome, "num_actions", None) == 0 and \
                 pre_state is not None and \
                 outcome.post_state.allclose(pre_state):
@@ -85,6 +91,7 @@ class _EvalStateCollector:
         else:
             self.states.append(outcome.post_state)
             self.labels.append(label)
+            self.actions.append(None)
             self.coarse = True
 
     def on_step(self, i: int, outcome: Any) -> None:
@@ -113,6 +120,32 @@ class _EvalStateCollector:
             else:
                 low = middle + 1
         return low
+
+    def judge(
+            self,
+            evaluator: Any,
+            prefix_states: Sequence[State],
+            prefix_labels: Sequence[Any],
+            sim_env: Optional[Any] = None
+    ) -> Tuple[Dict[str, Any], Optional[int]]:
+        """``evaluator``'s verdict on the episode, begun with the prefix, that
+        the rollout goes on with, and how many of the rollout's states it has
+        where it ends (None when it stays open).
+
+        A state that loses the level before any win ends it, also when
+        the scene comes back from it. Otherwise the win rule is read at
+        the end of the rollout (:meth:`first_terminal`).
+        """
+        end = first_loss(evaluator, self.states, prefix_states)
+        if end is None:
+            end = self.first_terminal(evaluator, prefix_states)
+        upto = len(self.states) if end is None else end
+        verdict = evaluate_states_with(
+            evaluator,
+            list(prefix_states) + self.states[:upto],
+            list(prefix_labels) + self.labels[:upto - 1],
+            sim_env=sim_env)
+        return verdict, end
 
     def moving_at(self, count: int) -> bool:
         """Whether a body other than the robot was still moving at the
@@ -146,6 +179,97 @@ class _EvalStateCollector:
             if count <= end:
                 return line
         return None
+
+
+ConditionKey = Tuple[int, str, str]
+
+
+def step_conditions(step: Any) -> List[Tuple[str, Any, bool]]:
+    """The conditions one sketch step carries, as ``(kind, atom, absent)``:
+
+    its start and during conditions and, as its end condition, the
+    outcome it expects.
+    """
+    found: List[Tuple[str, Any, bool]] = []
+    for kind, required, absent in (
+        (START, step.start_atoms, step.start_neg_atoms),
+        (DURING, step.during_atoms, step.during_neg_atoms),
+        (END, step.subgoal_atoms, step.subgoal_neg_atoms),
+    ):
+        found.extend(
+            (kind, atom, False) for atom in sorted(required or (), key=str))
+        found.extend(
+            (kind, atom, True) for atom in sorted(absent or (), key=str))
+    return found
+
+
+def score_conditions(sketch: Sequence[Any], collector: _EvalStateCollector,
+                     failed_line: Optional[int]) -> Dict[ConditionKey, bool]:
+    """Whether each condition of the plan lines that ran in one rollout held
+    there, keyed by ``(line, kind, text)``.
+
+    A start condition is read on the state its line starts from, a
+    during-condition on every state the line reached, and an end
+    condition on the state the line left, unless the line's skill failed
+    (``failed_line``): it then left no outcome. A condition whose
+    predicate raises on the model's state is left out.
+    """
+    held: Dict[ConditionKey, bool] = {}
+    begin = 1
+    for line, end in collector.line_ends:
+        if line >= len(sketch):
+            break
+        first = collector.states[begin - 1]
+        ran = collector.states[begin:end]
+        for kind, atom, absent in step_conditions(sketch[line]):
+            if kind == START:
+                states = [first]
+            elif kind == DURING:
+                states = ran
+            else:
+                states = [] if line == failed_line else ran[-1:]
+            if not states:
+                continue
+            try:
+                ok = all(atom.holds(state) != absent for state in states)
+            except Exception as e:  # pylint: disable=broad-except
+                logging.info("Condition %s could not be read: %r", atom, e)
+                continue
+            held[(line, kind, condition_text(atom, absent))] = ok
+        begin = end
+    return held
+
+
+def condition_table(
+    draws: Sequence[Dict[ConditionKey, bool]]
+) -> Dict[ConditionKey, Tuple[int, int]]:
+    """Per condition, in how many of ``draws`` it held and in how many it was
+    read (the line ran there)."""
+    table: Dict[ConditionKey, Tuple[int, int]] = {}
+    for held in draws:
+        for key, ok in held.items():
+            yes, ran = table.get(key, (0, 0))
+            table[key] = (yes + int(ok), ran + 1)
+    return table
+
+
+def first_loss(
+    evaluator: Any,
+    states: Sequence[State],
+    prefix_states: Sequence[State] = ()) -> Optional[int]:
+    """How many of a rollout's ``states`` lead up to the first one that is a
+    loss by itself (:meth:`TaskEvaluator.lost`), when the episode, begun with
+    ``prefix_states``, has not ended before it; else None."""
+    lost = next(
+        (at for at, state in enumerate(states) if evaluator.lost(state)), None)
+    if lost is None:
+        return None
+    seen = list(prefix_states)
+    for state in states[:lost]:
+        seen.append(state)
+        if evaluator.terminated_trajectory(seen):
+            return None
+    return lost + 1
 
 
 def evaluate_states_with(evaluator: Any,
@@ -206,9 +330,10 @@ def make_solved_check(
         if coarse:
             return False, "evaluator unavailable: per-step states missing"
         try:
+            end = first_loss(evaluator, states) or len(states)
             v = evaluate_states_with(evaluator,
-                                     states,
-                                     labels,
+                                     states[:end],
+                                     labels[:end - 1],
                                      sim_env=sim_env)
         except Exception as e:  # pylint: disable=broad-except
             logging.debug("In-search solved gate failed: %s", e)

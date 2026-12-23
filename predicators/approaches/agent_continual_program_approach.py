@@ -8,11 +8,13 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, List, \
 import numpy as np
 
 from predicators.agent_sdk.belief_probe import _ProbeCore
-from predicators.agent_sdk.play_prompts import render_tool_list
+from predicators.agent_sdk.play_prompts import render_grammar, \
+    render_protocol, render_tool_list
 from predicators.agent_sdk.prompt_templates import render
 from predicators.agent_sdk.sandbox_setup import ReferenceFiles
 from predicators.agent_sdk.tools import _SnapshotTarget
-from predicators.agent_sdk.tools.continual_tools import CONTINUAL_TOOL_NAMES
+from predicators.agent_sdk.tools.continual_tools import CONTINUAL_TOOL_NAMES, \
+    play_tool_names
 from predicators.agent_sdk.tools.program_synthesis import \
     STANDALONE_NO_RECORDINGS_HINT, STANDALONE_PROBE_ABSENT, \
     STANDALONE_PROBE_DISABLED, STANDALONE_REWARD_MODEL_DESCRIPTION, \
@@ -62,7 +64,7 @@ class AgentContinualProgramWorldModelApproach(ContinualPlayMixin,
         return resolve_kept_predicate_names(frozenset())
 
     def _continual_tool_names(self) -> List[str]:
-        return ["run_python"] + list(CONTINUAL_TOOL_NAMES)
+        return ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES)
 
     def _learning_cycle_index(self) -> int:
         return self._rounds_played
@@ -146,7 +148,7 @@ class AgentContinualProgramWorldModelApproach(ContinualPlayMixin,
         invent = CFG.program_world_model_invent_predicates
         sections = [
             render("play_system", "identity_model_free"),
-            render("play_system", "protocol"),
+            render_protocol(),
             # With no invented predicate, the reading of the atoms the
             # direct arms have.
             render("play_system",
@@ -165,10 +167,14 @@ class AgentContinualProgramWorldModelApproach(ContinualPlayMixin,
         scene = CFG.continual_provide_scene_package
         kept_files = ("Keep world_model.py, predicates.py, and journal.md."
                       if invent else "Keep world_model.py and journal.md.")
+        tool_names = play_tool_names(CONTINUAL_TOOL_NAMES)
+        raw_control = ("\n" + render("play_program", "raw_control").strip()
+                       if "env_step" in tool_names else "")
         sections += [
             render(
                 "play_program",
                 "workflow",
+                raw_control=raw_control,
                 supplied_line=render(
                     "play_program",
                     "supplied_scene_assets" if scene else "supplied_nothing")),
@@ -176,8 +182,8 @@ class AgentContinualProgramWorldModelApproach(ContinualPlayMixin,
                 "play_system",
                 "tools",
                 tool_list=f"- `run_python`: {STANDALONE_RUN_PYTHON_BLURB}\n" +
-                render_tool_list(CONTINUAL_TOOL_NAMES)),
-            render("play_system", "grammar"),
+                render_tool_list(tool_names)),
+            render_grammar(tool_names),
             render("play_system", "sandbox", model_files=kept_files),
             render("play_system", "journal_model_free"),
             render("play_system", "context"),

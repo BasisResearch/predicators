@@ -239,6 +239,9 @@ _BIRRT_FINGER_KEY = "birrt_finger_{}"  # stores finger_status str
 _BIRRT_HOLD_KEY = "birrt_hold_{}"  # consecutive re-commands of a waypoint
 _BIRRT_LAST_CMD_KEY = "birrt_last_cmd_{}"  # index of the waypoint last sent
 _BIRRT_SETTLED_KEY = "birrt_settled_{}"  # replay tail done settling
+# Between the planner seeds of one path's extra attempts: far more than the
+# offsets that repeat rollouts add to CFG.seed (decorrelated_rollout_seed).
+_PLAN_SEED_STRIDE = 100_003
 _BIRRT_TAIL_REPLANS_KEY = "birrt_tail_replans_{}"  # replans for a moved target
 _FINGER_TARGET_KEY = "finger_target_{}"  # anchored CHANGE_FINGERS target
 
@@ -472,6 +475,13 @@ class Phase:
     # object did not rise with the gripper: pressing on only defers the
     # failure to a downstream option with less context to report it.
     verify_failure_msg: Optional[str] = None
+    # What the phase must have reached when it ends. Called at its end; a
+    # returned ``(detail, public)`` pair ends the option there with an
+    # ``OptionExecutionFailure``: ``detail`` for the logs, ``public`` for
+    # the agent (see ``utils.PUBLIC_REASON``). Unlike ``verify_fn`` it has
+    # no retry, and a stalled stroke that meets it is still a stall.
+    outcome_error_fn: Optional[Callable[[State], Optional[Tuple[str,
+                                                                str]]]] = None
 
 
 class PhaseSkill:
@@ -567,6 +577,13 @@ class PhaseSkill:
                 memory[dwell_key] = dwelled + 1
                 return self._execute_phase(phase, state, memory, objects,
                                            params)
+            error = None if phase.outcome_error_fn is None else \
+                phase.outcome_error_fn(state)
+            if error is not None:
+                detail, public = error
+                raise utils.OptionExecutionFailure(
+                    f"[{self._name}/{phase.name}] {detail}",
+                    info={utils.PUBLIC_REASON: public})
             retry_action = self._maybe_retry_phase(phase, state, memory,
                                                    objects, params)
             if retry_action is not None:
@@ -621,7 +638,11 @@ class PhaseSkill:
         # honest failure is still pending, the option is not done -- the
         # next policy call resolves it (rewinds, or raises
         # verify_failure_msg). Only a best-effort phase (no failure
-        # message, budget spent) terminates unverified.
+        # message, budget spent) terminates unverified. The same goes for
+        # an outcome the phase did not reach (outcome_error_fn).
+        if phase.outcome_error_fn is not None and \
+                phase.outcome_error_fn(state) is not None:
+            return False
         if phase.verify_fn is None:
             return True
         if phase.verify_fn(state, objects, params, self._config):
@@ -1071,10 +1092,13 @@ class PhaseSkill:
     # Random in-limit IK restarts for the BiRRT goal solve, tried after
     # the current-joints and home seeds (see _solve_goal_ik_candidates).
     _goal_ik_num_restarts: ClassVar[int] = 8
-    # Escalated restart count for the goal solve, used when every branch
-    # the normal solve found puts the goal configuration in collision
-    # (see _plan_with_simulator). A grasp pose in clutter can need an
-    # arm branch that eight restarts never sample.
+    # Escalated restart count for the goal solve, used when the normal
+    # solve found no branch, or only branches that put the goal
+    # configuration in collision (see _plan_with_simulator). PyBullet's IK
+    # ignores the joint limits: at a pose close to the robot three starts
+    # in four end past the elbow's limit, so eight restarts can all miss.
+    # A grasp pose in clutter can need an arm branch that eight restarts
+    # never sample.
     _goal_ik_escalated_num_restarts: ClassVar[int] = 32
     _ik_stall_min_progress: ClassVar[float] = 2e-3  # meters
 
@@ -1248,13 +1272,32 @@ class PhaseSkill:
                     memory[traj_key] = None
                 else:
                     detail = ""
-                    if self._last_plan_diagnostics:
-                        detail = (" Blocking contacts: " +
-                                  "; ".join(self._last_plan_diagnostics) + ".")
+                    no_ik = any(
+                        d.startswith("IK")
+                        for d in self._last_plan_diagnostics)
+                    if self._last_plan_diagnostics and not no_ik:
+                        clearance = max(CFG.pybullet_birrt_contact_margin,
+                                        CFG.pybullet_birrt_bystander_clearance)
+                        detail = (
+                            " Blocking contacts: " +
+                            "; ".join(self._last_plan_diagnostics) +
+                            ". Each distance is the gap to the named body, "
+                            "negative when the pose is inside it; the "
+                            f"planner asks for {clearance:.4f} m, so the "
+                            "pose must move away from each named body by "
+                            "that much less its distance.")
+                    if no_ik:
+                        raise utils.OptionExecutionFailure(
+                            f"[{self._name}/{phase.name}] IK failed: the arm "
+                            "cannot reach the pose commanded by this option's "
+                            f"parameters {_fmt_option_params(params)} "
+                            f"({'; '.join(self._last_plan_diagnostics)}). "
+                            "Nothing blocks the way - adjust the parameters.")
                     # A GOAL-config contact means the pose commanded by the
                     # option's parameters is itself infeasible - no path
                     # could ever reach it, so say that instead of blaming
                     # path planning.
+                    info = None
                     if any(
                             d.startswith("GOAL")
                             for d in self._last_plan_diagnostics):
@@ -1278,12 +1321,18 @@ class PhaseSkill:
                         headline = (
                             "start configuration in collision: the robot "
                             "begins this phase already in contact")
+                        info = {
+                            utils.PUBLIC_REASON:
+                            "The move could not start: the hand, or what it "
+                            "holds, is pressed against something."
+                        }
                     else:
                         headline = ("motion planning failed (no "
                                     "collision-free path)")
                     raise utils.OptionExecutionFailure(
                         f"[{self._name}/{phase.name}] BiRRT collision: "
-                        f"{headline}.{detail}")
+                        f"{headline}.{detail}",
+                        info=info)
             else:
                 # Skip the first waypoint — BiRRT includes the start
                 # position (current joints) as traj[0].  Commanding the
@@ -1878,16 +1927,36 @@ class PhaseSkill:
         # clips the target object and BiRRT then rejects a reachable grasp).
         validate_goal_ik = self._config.ik_validate or (phase is not None
                                                         and phase.validate_ik)
-        try:
-            goal_candidates = self._solve_goal_ik_candidates(
-                planning_robot, target_pose, pb_state.joint_positions,
-                validate_goal_ik)
-        except InverseKinematicsError:
-            pos = target_pose.position
-            logging.warning(
-                "[%s/%s] IK failed for BiRRT target "
-                "(%.3f, %.3f, %.3f); falling back to incremental IK.",
-                self._name, phase_name, pos[0], pos[1], pos[2])
+        goal_candidates: List[JointPositions] = []
+        # A contact phase has incremental IK to fall back on. Any other
+        # phase fails without a goal, so it starts from more places first.
+        for validate, num_restarts in ((validate_goal_ik, None),
+                                       (True,
+                                        self._goal_ik_escalated_num_restarts)):
+            try:
+                goal_candidates = self._solve_goal_ik_candidates(
+                    planning_robot,
+                    target_pose,
+                    pb_state.joint_positions,
+                    validate,
+                    num_restarts=num_restarts)
+            except InverseKinematicsError as e:
+                pos = target_pose.position
+                logging.warning(
+                    "[%s/%s] IK failed for BiRRT target "
+                    "(%.3f, %.3f, %.3f): %s", self._name, phase_name, pos[0],
+                    pos[1], pos[2], e)
+                if expect_contact:
+                    return None
+            else:
+                break
+        if not goal_candidates:
+            self._last_plan_diagnostics = [
+                "IK: no arm configuration within the joint limits was found "
+                "at that pose, from "
+                f"{_NUM_PRIORITY_GOAL_IK_SEEDS} set and "
+                f"{self._goal_ik_escalated_num_restarts} random starts"
+            ]
             return None
         target_joints: JointPositions = goal_candidates[0]
         goal_finger_joint = None
@@ -1908,6 +1977,7 @@ class PhaseSkill:
         def _plan(
             candidates: List[JointPositions],
             direct: Optional[bool] = None,
+            seed_offset: int = 0,
         ) -> Optional[Sequence[JointPositions]]:
             direct_diagnostics.clear()
             if direct is None:
@@ -1917,7 +1987,7 @@ class PhaseSkill:
                 initial_positions=pb_state.joint_positions,
                 target_positions=candidates[0],
                 collision_bodies=collision_bodies,
-                seed=CFG.seed,
+                seed=CFG.seed + seed_offset,
                 physics_client_id=sim._physics_client_id,  # pylint: disable=protected-access
                 held_object=held_object,
                 base_link_to_held_obj=base_link_to_held_obj,
@@ -1940,7 +2010,7 @@ class PhaseSkill:
                 # impossible from this arm branch. A checked free-space
                 # route is legitimate before contact, but never substitute
                 # an unchecked IK stroke for it.
-                traj = _plan(candidates, direct=False)
+                traj = _plan(candidates, direct=False, seed_offset=seed_offset)
                 if traj is not None:
                     self._last_plan_used_detour = True
                     direct_diagnostics.clear()
@@ -2020,6 +2090,21 @@ class PhaseSkill:
                             "arm configurations that reach this pose is "
                             "collision-free, so the pose itself sits in "
                             "clutter (no path or arm branch can fix it)")
+
+        if traj is None and not expect_contact and not diagnostics and \
+                not direct_diagnostics:
+            # Nothing blocks the start or the goal: the planner's random
+            # samples ran out before they joined the two. Other samples can
+            # still find a path. A model's rollout and the real skill both
+            # plan here, so a rehearsal retries as the real run does.
+            for attempt in range(1, CFG.skill_motion_plan_extra_seeds + 1):
+                traj = _plan(goal_candidates,
+                             seed_offset=attempt * _PLAN_SEED_STRIDE)
+                if traj is not None:
+                    logging.info(
+                        "[%s/%s] motion planning found a path with extra "
+                        "seed %d.", self._name, phase_name, attempt)
+                    break
 
         if traj is None and not expect_contact:
             # A direct path's own refusal reason (where along the line,

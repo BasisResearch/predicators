@@ -53,6 +53,8 @@ class ObservationNoise:
     # Whether the agent's contract states the sigmas (the base case) or
     # the agent has to find the noise itself (the harder ablation).
     declared: bool = True
+    # Whether an episode's first observation is exact.
+    exact_first: bool = False
 
     @classmethod
     def from_cfg(cls) -> "ObservationNoise":
@@ -60,7 +62,8 @@ class ObservationNoise:
         return cls(position=float(CFG.continual_obs_noise_position),
                    orientation=float(CFG.continual_obs_noise_orientation),
                    scalar=float(CFG.continual_obs_noise_scalar),
-                   declared=bool(CFG.continual_obs_noise_declared))
+                   declared=bool(CFG.continual_obs_noise_declared),
+                   exact_first=bool(CFG.continual_exact_first_observation))
 
     @property
     def enabled(self) -> bool:
@@ -81,6 +84,12 @@ class ObservationNoise:
                                                       "sensor_features", ()):
             return self.scalar
         return 0.0
+
+    @staticmethod
+    def is_pose(obj_type: Type, feat: str) -> bool:
+        """Whether ``feat`` belongs to the position or orientation class."""
+        return (feat in POSITION_FEATURES or feat in ORIENTATION_FEATURES
+                or feat in getattr(obj_type, "angular_features", ()))
 
     def residual_scale(self, obj_type: Type, feat: str, motion_scale: float,
                        noise_sigma: float) -> float:
@@ -112,8 +121,13 @@ class ObservationNoise:
             parts.append(f"orientation sigma {self.orientation:g} rad")
         if self.scalar > 0.0:
             parts.append(f"reading sigma {self.scalar:g}")
+        exact = "exact poses and readings" if self.scalar > 0.0 else \
+            "exact poses"
+        first = (f"; {exact} in the first observation of each attempt"
+                 if self.exact_first else "")
         return (", ".join(parts) +
-                " on object features (robot exact; one draw per step)")
+                " on object features (robot exact; one draw per step" + first +
+                ")")
 
     def describe(self) -> str:
         """One line for prompts and reports."""
@@ -135,10 +149,27 @@ class ObservationNoise:
                 "; ".join(parts) + "; discrete features, switch states and "
                 "the robot's own state are exact; one draw per env step, so "
                 "re-reading an observation without stepping returns the "
-                "same values")
+                "same values" + self._first_line())
 
-    def perturb(self, state: State, rng: np.random.Generator) -> State:
+    def _first_line(self) -> str:
+        """What the first observation of an attempt shows, as a sentence that
+        follows :meth:`describe`'s; empty when it is noisy as well."""
+        if not self.exact_first or not self.enabled:
+            return ""
+        readings = (" and the exact value of every reading"
+                    if self.scalar > 0.0 else "")
+        return (". The first observation of each level, and the first after "
+                f"each reset, gives the exact pose of every object{readings}; "
+                "later ones have noise")
+
+    def perturb(self,
+                state: State,
+                rng: np.random.Generator,
+                first: bool = False) -> State:
         """A copy of ``state`` as the agent observes it.
+
+        ``first`` says that ``state`` opens an episode: under
+        ``exact_first`` it gets no noise at all.
 
         Noisy features get one fresh draw each; the rest of ``data`` and
         the ``latent`` block are copied unchanged. The copy is the
@@ -150,8 +181,9 @@ class ObservationNoise:
         reads can carry the true state under the view.
         """
         view = sanitize_state(state)
+        exact = first and self.exact_first
         for obj, arr in view.data.items():
-            if obj.type.name in EXACT_TYPES:
+            if exact or obj.type.name in EXACT_TYPES:
                 continue
             for i, feat in enumerate(obj.type.feature_names):
                 sigma = self.feature_sigma(obj.type, feat)

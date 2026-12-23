@@ -1,4 +1,6 @@
 """Write-time versioned snapshots of agent-edited sandbox files."""
+import ast
+import hashlib
 import os
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -87,6 +89,19 @@ def make_write_snapshot_hook(
         return {}
 
     return _hook
+
+
+def code_key(raw: bytes) -> str:
+    """A digest of what a Python file runs: its syntax tree, so comments and
+    layout do not count and docstrings do.
+
+    A file that does not parse is keyed by its bytes.
+    """
+    try:
+        raw = ast.dump(ast.parse(raw)).encode()
+    except (SyntaxError, ValueError):
+        pass
+    return hashlib.sha256(raw).hexdigest()
 
 
 def _latest_snapshot(versions_dir: str, cycle_label: str,

@@ -25,7 +25,7 @@ Set each body's physical values once, from the manifest, the asset files and gen
 Edit the file only to fix the scene, such as a wrong body, joint or feature mapping, or to load a new level's bodies.
 `sim` has no world until `./simulator.py` loads; afterwards it runs the real skill controllers inside your scene.
 Nothing fits parameters, and the model has no hidden dynamics.
-Current object poses and sensor readings remain noisy, and hidden execution state is not provided.
+Object poses and sensor readings carry the declared observation noise, and hidden execution state is not provided.
 Use the model for planning and rehearsal. You may collect experience, adjust plans, and update predicates and journal.
 
 <!-- section: no_learning_loaded -->
@@ -37,7 +37,7 @@ You may set each body's physical values once, in `_on_scene_loaded` with `p.chan
 Edit the file only to fix the scene, such as a wrong joint or feature mapping.
 `sim` has no world until `./simulator.py` loads; afterwards it runs the real skill controllers inside your scene.
 Nothing fits parameters, and the model has no hidden dynamics.
-Current object poses and sensor readings remain noisy, and hidden execution state is not provided.
+Object poses and sensor readings carry the declared observation noise, and hidden execution state is not provided.
 Use the model for planning and rehearsal. You may collect experience, adjust plans, and update predicates and journal.
 
 <!-- section: oracle_dynamics -->
@@ -45,6 +45,6 @@ Use the model for planning and rehearsal. You may collect experience, adjust pla
 
 The supplied simulator, which runs inside `sim` and is not exposed as source, contains the environment's mechanism dynamics and correct parameter values.
 The model is fixed for the entire run; do not edit it, fit parameters, or route predictions through another dynamics model.
-Current observations remain noisy and hidden execution state is not handed to you.
+Observations carry the declared noise, and hidden execution state is not handed to you.
 You still choose experiments and actions, plan, rehearse, infer current state, and invent predicates.
 An oracle dynamics model does not supply an oracle controller or guarantee a successful plan from an uncertain current state.

@@ -32,6 +32,7 @@ from typing import Callable, Optional, Sequence, Tuple
 import pybullet as p
 from gym.spaces import Box
 
+from predicators import utils
 from predicators.ground_truth_models.skill_factories.base import Phase, \
     PhaseAction, PhaseSkill, SkillConfig, TargetPoseFn
 from predicators.pybullet_helpers.geometry import Pose
@@ -51,6 +52,7 @@ def create_move_to_skill(
     validate_ik: bool = False,
     base_mode: Optional[str] = None,
     dwell_steps: int = 0,
+    above_z_fn: Optional[Callable[[Array, SkillConfig], float]] = None,
 ) -> ParameterizedOption:
     """Create a move-to-pose skill.
 
@@ -85,6 +87,10 @@ def create_move_to_skill(
             "move there and DWELL" semantics, e.g. for sustained-
             proximity glue application.
 
+        above_z_fn: The height of the MoveAbove and Retreat poses as
+            a function of ``(params, config)``, in place of
+            ``config.transport_z``.
+
     Returns:
         A ``ParameterizedOption`` implementing the move-to-pose skill.
     """
@@ -96,11 +102,18 @@ def create_move_to_skill(
         cfg: SkillConfig,
     ) -> Tuple[float, float, float, float]:
         x, y, _, yaw = get_target_pose_fn(state, objects, params, cfg)
-        return x, y, cfg.transport_z, yaw
+        above_z = (cfg.transport_z if above_z_fn is None else float(
+            above_z_fn(params, cfg)))
+        return x, y, above_z, yaw
 
     phases = []
     if use_move_above:
-        phases.append(make_move_to_phase("MoveAbove", _above_pose))
+        # As a place's first move: it can start where a pick ended, with
+        # what the hand holds still on its support.
+        phases.append(
+            make_move_to_phase("MoveAbove",
+                               _above_pose,
+                               allow_shallow_held_object_contacts=True))
     phases.append(
         make_move_to_phase("Move",
                            get_target_pose_fn,
@@ -133,12 +146,16 @@ def _get_current_ee_pose(state: State, robot_obj: Object) -> Pose:
 
 def _get_finger_status(state: State, robot_obj: Object,
                        cfg: SkillConfig) -> str:
-    """Infer 'open' or 'closed' from current finger state."""
+    """Infer 'open' or 'closed' from the current finger state.
+
+    A wide object in the hand keeps the fingers nearer to open than to
+    closed, and an opening command would drop it: 'hold' then.
+    """
     current_fingers = state.get(robot_obj, "fingers")
     finger_joint = cfg.fingers_state_to_joint(cfg.robot, current_fingers)
     if abs(finger_joint - cfg.open_fingers_joint) < \
             abs(finger_joint - cfg.closed_fingers_joint):
-        return "open"
+        return "open" if utils.held_object(state) is None else "hold"
     return "closed"
 
 
@@ -161,6 +178,8 @@ def make_move_to_phase(
     retry_to_phase: Optional[str] = None,
     max_retries: int = 0,
     verify_failure_msg: Optional[str] = None,
+    outcome_error_fn: Optional[Callable[[State], Optional[Tuple[str,
+                                                                str]]]] = None,
     freeze_target: bool = False,
     step_norm_fn: Optional[Callable[[Array], float]] = None,
     on_blocked: str = "fail",
@@ -222,6 +241,8 @@ def make_move_to_phase(
         verify_failure_msg: When set, exhausting the verification budget
             raises ``OptionExecutionFailure`` with this message instead
             of advancing best-effort (see ``Phase.verify_failure_msg``).
+        outcome_error_fn: What the phase must have reached when it ends
+            (see ``Phase.outcome_error_fn``).
 
         freeze_target: Evaluate the target once, on the phase's first
             step, and hold it (see ``Phase.freeze_target``): for a
@@ -303,6 +324,7 @@ def make_move_to_phase(
         retry_to_phase=retry_to_phase,
         max_retries=max_retries,
         verify_failure_msg=verify_failure_msg,
+        outcome_error_fn=outcome_error_fn,
         freeze_target=freeze_target or disturbance_abort_tol is not None,
         step_norm_fn=step_norm_fn,
         on_blocked=on_blocked,

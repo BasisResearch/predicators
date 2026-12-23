@@ -22,6 +22,7 @@ from typing import Any, ClassVar, Dict, List, Optional, Set, Tuple
 import numpy as np
 import pybullet as p
 
+from predicators import utils
 from predicators.envs.pybullet_env import BuiltMesh, PyBulletEnv
 from predicators.pybullet_helpers.geometry import Pose3D, Quaternion
 from predicators.pybullet_helpers.objects import cap_switch_joint_travel, \
@@ -280,8 +281,10 @@ class PyBulletFanBaseEnv(PyBulletEnv):
     # -------------------------------------------------------------------------
     # Types
     # -------------------------------------------------------------------------
-    _robot_type = Type("robot",
-                       ["x", "y", "z", "fingers", "roll", "tilt", "wrist"],
+    _robot_type = Type("robot", [
+        "x", "y", "z", "fingers", "roll", "tilt", "wrist",
+        *utils.WRIST_WRENCH_FEATURES
+    ],
                        angular_features=["roll", "tilt", "wrist"])
     _fan_type = Type(
         "fan",
@@ -412,6 +415,10 @@ class PyBulletFanBaseEnv(PyBulletEnv):
             if not CFG.fan_inertial_transfer:
                 raise ValueError("Ramp transfer requires inertial transfer")
             self._platforms.append(Object("ramp_0", self._ramp_type))
+            if CFG.fan_test_second_ramp_length > 0:
+                self._platforms.append(Object("ramp_1", self._ramp_type))
+        elif CFG.fan_test_second_ramp_length > 0 or CFG.fan_test_slot_width > 0:
+            raise ValueError("The test course additions require the ramp")
 
         # Ball
         self._ball = Object("ball", self._ball_type)
@@ -647,10 +654,13 @@ class PyBulletFanBaseEnv(PyBulletEnv):
         # ball ROLLS ON TOP of it; with zero rolling resistance a driven
         # ball speeds up several-fold there and shoots across the
         # target instead of resting on it.
-        p.changeDynamics(target_id,
-                         -1,
-                         rollingFriction=0.001,
-                         physicsClientId=physics_client_id)
+        p.changeDynamics(
+            target_id,
+            -1,
+            rollingFriction=(0.0001 if
+                             (CFG.fan_target_pad_rolls_as_deck
+                              and CFG.fan_inertial_transfer) else 0.001),
+            physicsClientId=physics_client_id)
         bodies["target_id"] = target_id
 
         return physics_client_id, pybullet_robot, bodies
@@ -988,6 +998,10 @@ class PyBulletFanBaseEnv(PyBulletEnv):
                        if CFG.fan_ramp_transfer else cls.fan_x_ub)
             coordinates = np.linspace(cls.fan_x_lb, upper_x, count)
             y = cls.down_fan_y if side_idx == 2 else cls.up_fan_y
+            if side_idx == 3 and CFG.fan_ramp_transfer:
+                # The wind is a fixed force along the row's direction, so
+                # the row's distance does not change it.
+                y += CFG.fan_far_row_setback
             yaw = np.pi / 2 if side_idx == 2 else -np.pi / 2
             return [(float(x) + x_offset, y, yaw) for x in coordinates]
         raise ValueError(f"Unknown fan side {side_idx}")

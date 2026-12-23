@@ -8,12 +8,13 @@ cannot drift.
 """
 from __future__ import annotations
 
-from typing import Any, Iterable, List, Mapping, Sequence
+from typing import Any, Iterable, List, Mapping, Optional, Sequence
 
 from predicators.agent_sdk.prompt_templates import load_sections
 from predicators.agent_sdk.prompt_templates import render as _render_shared
 from predicators.code_sim_learning.scene_base import plausible_materials_text
 from predicators.observation_noise import ObservationNoise
+from predicators.run.interaction import raw_control_disallowed
 from predicators.settings import CFG
 
 # Tool descriptions shown in the system prompt, in this order. The
@@ -86,15 +87,55 @@ def _loaded(built: str, loaded: str) -> str:
     return loaded if CFG.scene_manifest_loader else built
 
 
+# The advice in the tool blurbs that the direct agents do not get.
+_TOOL_BLURB_ADVICE = {
+    "env_reset":
+    ("One step and one reset, and a last resort.", "One step and one reset."),
+    "give_up": ("(takes effect when you stop). A last resort.",
+                "(takes effect when you stop)."),
+}
+# The advice in the run rules that the direct agents do not get.
+_PROTOCOL_ADVICE = (" Recover in place when possible; inspect why an "
+                    "attempt failed before resetting.")
+
+# What the run rules say of time, for a run with a limit on it.
+_PROTOCOL_TIME = (", but uses wall-clock time", " wall-clock time,")
+
+
+def _without(text: str, passage: str, replacement: str = "") -> str:
+    """``text`` with ``passage`` replaced; a missing passage is an error."""
+    assert text.count(passage) == 1, passage
+    return text.replace(passage, replacement)
+
+
+def render_protocol(advice: bool = True) -> str:
+    """The run rules.
+
+    They leave out the ``advice`` for the direct agents, and the time
+    when the run has no limit on it.
+    """
+    text = render("play_system", "protocol")
+    if not advice:
+        text = _without(text, _PROTOCOL_ADVICE)
+    if not CFG.continual_wall_clock_hours:
+        for passage in _PROTOCOL_TIME:
+            text = _without(text, passage)
+    return text
+
+
 def render_tool_list(tool_names: Iterable[str],
                      fit_available: bool = True,
-                     base_simulator: bool = False) -> str:
+                     base_simulator: bool = False,
+                     advice: bool = True,
+                     run_python: Optional[str] = None) -> str:
     """One bullet per tool the session exposes.
 
     ``fit_available`` False drops ``sim.fit`` from the ``run_python``
     blurb, for the arms whose probe refuses to fit. ``base_simulator``
     gives ``run_python`` the blurb of the direct agent with the supplied
-    base simulator.
+    base simulator. ``advice`` False leaves out the advice on when to
+    call a tool, for the direct agents. ``run_python`` is an arm's own
+    blurb for that tool.
     """
     names = list(tool_names)
     lines = []
@@ -102,12 +143,45 @@ def render_tool_list(tool_names: Iterable[str],
         blurb = TOOL_BLURBS.get(name)
         if blurb is None:
             continue
-        if name == "run_python" and base_simulator:
+        if name == "run_python" and run_python is not None:
+            blurb = run_python
+        elif name == "run_python" and base_simulator:
             blurb = _RUN_PYTHON_BASE_SIMULATOR_BLURB
         elif name == "run_python" and not fit_available:
             blurb = _RUN_PYTHON_NO_FIT_BLURB
+        if name == "env_step" and raw_control_disallowed("test"):
+            blurb += " Refused on a test level, uncharged."
+        if name == "env_observe" and "env_step" not in names:
+            blurb = blurb.replace(" and their action-space order",
+                                  " and joint_names")
+        if not advice and name in _TOOL_BLURB_ADVICE:
+            blurb = _without(blurb, *_TOOL_BLURB_ADVICE[name])
         lines.append(f"- `{name}`: {blurb}")
     return "\n".join(lines)
+
+
+def joint_order(tool_names: Iterable[str]) -> str:
+    """What an observation's ``[control]`` says of its joints: the order of an
+    action's entries only where ``env_step`` takes one."""
+    return ("action-space order"
+            if "env_step" in tool_names else "names (`joint_names`)")
+
+
+def _hold_end_text() -> str:
+    """What ends the hold of a won training level other than a passing plan
+    (``continual_training_hold_step_share``)."""
+    share = float(CFG.continual_training_hold_step_share)
+    if share >= 1.0:
+        return render("play_system", "training_hold_to_the_end").strip()
+    return render("play_system", "training_hold_share",
+                  spent=f"{share:.0%}").strip()
+
+
+def render_grammar(tool_names: Iterable[str]) -> str:
+    """The plan grammar, and what an observation's ``[control]`` holds."""
+    return render("play_system",
+                  "grammar",
+                  joint_order=joint_order(tool_names))
 
 
 def build_play_system_prompt(
@@ -192,21 +266,23 @@ def build_play_system_prompt(
                      and not CFG.agent_sim_learn_declared_params_only)
     # The arm that is told only what its model runs at.
     declared_text = bool(CFG.agent_sim_learn_fit_invisible)
-    identity = ("identity_frozen" if supplied else
-                "identity_real_to_sim" if scene_built else "identity" +
-                variant)
+    identity = ("identity_frozen" if supplied else "identity_real_to_sim"
+                if scene_built else "identity" if model else "identity_direct")
     sections = [
         render("play_system", identity),
-        render("play_system", "protocol"),
+        render_protocol(advice=model),
         render("play_system", "observations" + variant),
     ]
     noise = ObservationNoise.from_cfg()
     if noise.enabled and noise.declared:
         sections.append(
-            render("play_system",
-                   "observation_noise_raw"
-                   if raw_point_estimate else "observation_noise" + variant,
-                   noise_line=noise.describe() + "."))
+            render(
+                "play_system",
+                "observation_noise_raw" if raw_point_estimate else
+                "observation_noise" if model else "observation_noise_direct",
+                noise_line=noise.describe() + "."))
+    if not model and CFG.pybullet_wrist_wrench:
+        sections.append(render("play_system", "wrist_wrench_direct"))
     if frozen:
         sections.append(frozen_section)
     if scene_built and not frozen_scene:
@@ -314,17 +390,69 @@ def build_play_system_prompt(
                         "rehearsal_game_over_gate",
                         share=f"{CFG.continual_rehearsal_game_over_gate:.0%}"))
             if CFG.continual_rehearsal_safe_plan:
-                sections.append(render("play_system", "rehearsal_safe_plan"))
+                spread = render(
+                    "play_system", "start_spread_exact"
+                    if noise.exact_first else "start_spread_noisy").strip()
+                if noise.exact_first and noise.scalar > 0.0:
+                    spread += "\n" + render(
+                        "play_system", "start_spread_exact_readings").strip()
+                sections.append(
+                    render("play_system",
+                           "rehearsal_safe_plan",
+                           start_spread=spread))
+            if CFG.belief_keep_cut_ranges:
+                sections.append(render("play_system", "cut_ranges"))
             if CFG.continual_rehearsal_still_start:
                 sections.append(
                     render("play_system",
                            "rehearsal_still_start",
                            wait=str(CFG.continual_rehearsal_still_wait)))
+            if CFG.continual_rehearsal_runnable_plan:
+                sections.append(
+                    render("play_system", "rehearsal_runnable_plan"))
+                sections.append(render("play_system", "rehearsal_margins"))
+            if CFG.continual_plan_conditions_strict:
+                sections.append(
+                    render("play_system",
+                           "plan_conditions_strict",
+                           reset_level=(
+                               "" if CFG.continual_strict_conditions_test_only
+                               else ", and on a training level after its "
+                               "first reset,"),
+                           kept=f"{CFG.continual_condition_kept_share:.0%}",
+                           win=f"{CFG.continual_rehearsal_win_share:.0%}"))
+            elif CFG.continual_plan_conditions_required:
+                sections.append(render("play_system", "plan_conditions"))
+                sections.append(
+                    render("play_system", "plan_conditions_required"))
+            if CFG.continual_plan_function:
+                sections.append(
+                    render("play_system",
+                           "plan_function",
+                           lines=str(CFG.continual_plan_function_max_lines)))
+            if CFG.continual_training_ready_gate:
+                sections.append(
+                    render(
+                        "play_system",
+                        "training_ready_gate",
+                        win=f"{CFG.continual_training_win_share:.0%}",
+                        spent=f"{CFG.continual_training_ready_step_share:.0%}")
+                )
+            if CFG.continual_training_whole_plan_check:
+                sections.append(
+                    render("play_system",
+                           "training_whole_plan_check",
+                           win=f"{CFG.continual_training_win_share:.0%}",
+                           otherwise=_hold_end_text()))
+        if CFG.pybullet_wrist_wrench:
+            sections.append(render("play_system", "wrist_wrench"))
         if CFG.continual_practise_after_reset and joint:
             sections.append(
-                render(
-                    "play_system", "practise_after_reset_declared"
-                    if declared_text else "practise_after_reset"))
+                render("play_system",
+                       "practise_after_reset_declared"
+                       if declared_text else "practise_after_reset",
+                       raw_control=("Raw control waits for the model too.\n"
+                                    if "env_step" in names else "")))
         if CFG.continual_claim_check:
             sections.append(
                 render("play_system",
@@ -337,6 +465,17 @@ def build_play_system_prompt(
                 render(
                     "play_system", "predictive_check_declared"
                     if declared_text else "predictive_check"))
+            if CFG.continual_wait_check and CFG.continual_rehearsal_gate:
+                sections.append(
+                    render("play_system",
+                           "wait_check",
+                           steps=str(CFG.continual_wait_check_min_steps)))
+            if CFG.continual_model_doubt_gate and \
+                    CFG.continual_rehearsal_gate:
+                sections.append(render("play_system", "model_doubt_gate"))
+            if int(CFG.continual_memory_noise_redraws) > 0 and \
+                    ObservationNoise.from_cfg().enabled:
+                sections.append(render("play_system", "memory_noise"))
         if CFG.agent_model_repair and not frozen:
             if point_estimate:
                 sections.append(
@@ -355,8 +494,6 @@ def build_play_system_prompt(
                            repair_reference=
                            "your reconstructed scene and the engine"
                            if scene_built else "the visible base"))
-    else:
-        sections.append(render("play_system", "workflow_model_free"))
     files = ("sandbox_frozen_files" if supplied else
              "sandbox_base_simulator_files" if base_simulator else "sandbox" +
              variant + "_files")
@@ -365,8 +502,9 @@ def build_play_system_prompt(
                "tools",
                tool_list=render_tool_list(tool_names,
                                           fit_available=fit_available,
-                                          base_simulator=base_simulator)),
-        render("play_system", "grammar"),
+                                          base_simulator=base_simulator,
+                                          advice=model)),
+        render_grammar(names),
         render("play_system",
                "sandbox",
                model_files=render("play_system", files)),
@@ -386,7 +524,7 @@ def build_play_system_prompt(
         # The direct agent under continual_provide_reward_model.
         sections.append(render("play_system", "reward_model_model_free"))
     sections += [
-        render("play_system", "journal" + variant),
+        render("play_system", "journal" if model else "journal_direct"),
         render("play_system", "context"),
     ]
     if not model and scene_package and base_sim_refs:

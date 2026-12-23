@@ -23,7 +23,10 @@ from predicators.agent_sdk import play_prompts
 from predicators.agent_sdk.prompt_templates import _PROMPTS_DIR, \
     load_sections, placeholders, render
 from predicators.agent_sdk.sandbox_prompts import build_claude_md
-from predicators.agent_sdk.tools.continual_tools import CONTINUAL_TOOL_NAMES
+from predicators.agent_sdk.scene_simulator_prompts import \
+    build_scene_simulator_system_prompt
+from predicators.agent_sdk.tools.continual_tools import CONTINUAL_TOOL_NAMES, \
+    play_tool_names
 from predicators.approaches.agent_continual_frozen_approach import \
     AgentContinualOracleDynamicsApproach
 
@@ -95,7 +98,7 @@ def test_rendered_prompts_have_no_leftover_placeholders() -> None:
     """No rendered prompt carries an unsubstituted ``__NAME__``."""
     marker = re.compile(r"__[A-Z][A-Z0-9_]*__")
     contract = play_prompts.build_model_contract(partially_observable=True)
-    tools = ["run_python"] + list(CONTINUAL_TOOL_NAMES)
+    tools = ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES)
     for text in (play_prompts.build_play_system_prompt(
             tools, model_contract=contract), build_claude_md()):
         assert not marker.search(text), marker.search(text)
@@ -122,7 +125,7 @@ def test_golden_continual_system(model_based, noise, repair):
         "continual_obs_noise_orientation": 0.02 if noise else 0.0,
         "agent_model_repair": repair,
     })
-    tools = list(CONTINUAL_TOOL_NAMES)
+    tools = play_tool_names(CONTINUAL_TOOL_NAMES)
     contract = ""
     if model_based:
         tools = ["run_python"] + tools
@@ -154,7 +157,7 @@ def test_golden_continual_system_joint_belief():
         "agent_model_repair": True,
         "belief_joint_draws": 16,
     })
-    tools = ["run_python"] + list(CONTINUAL_TOOL_NAMES)
+    tools = ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES)
     contract = play_prompts.build_model_contract(partially_observable=True)
     text = play_prompts.build_play_system_prompt(tools,
                                                  model_contract=contract)
@@ -200,7 +203,7 @@ def test_golden_continual_system_scene_package():
         "continual_obs_noise_orientation": 0.02,
         "agent_model_repair": True,
     })
-    tools = ["run_python"] + list(CONTINUAL_TOOL_NAMES)
+    tools = ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES)
     contract = play_prompts.build_model_contract(partially_observable=True)
     refs = [
         "./reference/base_sim/pybullet_fan_base.py",
@@ -271,17 +274,108 @@ def test_rehearsal_gate_section_follows_the_flag(gate):
         "belief_joint_draws": 16,
         "continual_uncertainty_decisions": True,
     })
-    text = play_prompts.build_play_system_prompt(["run_python"] +
-                                                 list(CONTINUAL_TOOL_NAMES))
+    text = play_prompts.build_play_system_prompt(
+        ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES))
     assert ("### Test-level steps wait for a joint rehearsal" in text) == gate
     utils.reset_config({
         "continual_rehearsal_gate": True,
         "belief_joint_draws": 0,
     })
-    text = play_prompts.build_play_system_prompt(["run_python"] +
-                                                 list(CONTINUAL_TOOL_NAMES))
+    text = play_prompts.build_play_system_prompt(
+        ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES))
     assert "### Test-level steps wait for a joint rehearsal" not in text
     utils.reset_config({})
+
+
+def test_model_check_sections_follow_their_flags():
+    """Each model check has a section in the system prompt exactly when its
+    setting is on; the plan line syntax shows conditions only then."""
+    base = {
+        "continual_rehearsal_gate": True,
+        "belief_joint_draws": 16,
+        "continual_uncertainty_decisions": True,
+        "continual_predictive_check": True,
+        "continual_obs_noise_position": 0.005,
+    }
+    heads = {
+        "continual_rehearsal_runnable_plan":
+        ("`THE MODEL CANNOT RUN THIS PLAN`",
+         "Take every margin, timing and clearance"),
+        "continual_plan_conditions_required":
+        ("### Conditions on a plan line",
+         "without conditions that its rehearsal kept in every draw"),
+        "continual_plan_conditions_strict":
+        ("### Conditions on a plan line", "holds in at least 90% of all draws",
+         "at least 75% go on to win the rehearsed plan"),
+        "continual_training_ready_gate":
+        ("### Leave a training level with a model that is ready",
+         "in fewer than 90% of them is refused",
+         "After 50% of the run's steps any plan passes."),
+        "continual_wait_check":
+        ("rehearses a `Wait` request of 10 steps or more", ),
+        "continual_model_doubt_gate": ("until `simulator.py` has changed", ),
+        "continual_memory_noise_redraws":
+        ("under other draws of the observation noise", ),
+        "pybullet_wrist_wrench": ("### Wrist force and torque", ),
+    }
+    tools = ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES)
+    utils.reset_config(base)
+    plain = play_prompts.build_play_system_prompt(tools)
+    for names in heads.values():
+        for name in names:
+            assert name not in plain
+    for flag, names in heads.items():
+        value = 8 if flag == "continual_memory_noise_redraws" else True
+        utils.reset_config({**base, flag: value})
+        text = play_prompts.build_play_system_prompt(tools)
+        for name in names:
+            assert text.count(name) == 1, name
+        assert not re.search(r"__[A-Z]+__", text)
+    utils.reset_config({})
+
+
+def test_strict_conditions_section_names_the_levels_it_covers() -> None:
+    """The strict rules name a reset training level only where they apply to
+    one; no other sentence of the prompt changes."""
+    base = {
+        "continual_rehearsal_gate": True,
+        "belief_joint_draws": 16,
+        "continual_uncertainty_decisions": True,
+        "continual_plan_conditions_strict": True,
+        "continual_practise_after_reset": True,
+    }
+    tools = ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES)
+    texts = []
+    for test_only in (False, True):
+        utils.reset_config({
+            **base, "continual_strict_conditions_test_only":
+            test_only
+        })
+        texts.append(play_prompts.build_play_system_prompt(tools))
+    both = ("On a test level, and on a training level after its first reset, "
+            "a motion request is refused")
+    assert texts[0].count(both) == 1
+    assert texts[1] == texts[0].replace(
+        both, "On a test level a motion request is refused")
+    assert "an experiment runs once you have rehearsed it" in texts[1]
+    utils.reset_config({})
+
+
+def test_direct_wrist_section_follows_its_flag() -> None:
+    """The direct agent's prompt explains the hand's sensor exactly when the
+    setting is on, and names no model and no predicate."""
+    utils.reset_config({})
+    plain = play_prompts.build_play_system_prompt(
+        play_tool_names(CONTINUAL_TOOL_NAMES))
+    assert "wrist" not in plain.lower()
+    utils.reset_config({"pybullet_wrist_wrench": True})
+    text = play_prompts.build_play_system_prompt(
+        play_tool_names(CONTINUAL_TOOL_NAMES))
+    utils.reset_config({})
+    section = text.split("## Wrist force and torque")[1].split("\n## ")[0]
+    assert "`wrist_wrench`" in section and "trajectories.pkl" in section
+    for absent in ("simulat", "model", "predicate"):
+        assert absent not in section, absent
 
 
 def test_game_over_gate_section_follows_the_flag():
@@ -293,12 +387,12 @@ def test_game_over_gate_section_follows_the_flag():
         "continual_uncertainty_decisions": True,
     }
     utils.reset_config(base)
-    text = play_prompts.build_play_system_prompt(["run_python"] +
-                                                 list(CONTINUAL_TOOL_NAMES))
+    text = play_prompts.build_play_system_prompt(
+        ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES))
     assert "end the episode in GAME_OVER during the request" not in text
     utils.reset_config({**base, "continual_rehearsal_game_over_gate": 0.25})
-    text = play_prompts.build_play_system_prompt(["run_python"] +
-                                                 list(CONTINUAL_TOOL_NAMES))
+    text = play_prompts.build_play_system_prompt(
+        ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES))
     assert ("when more than 25% of its rehearsal's scored draws end the "
             "episode in GAME_OVER during the request") in text
     assert "Those `Wait` lines must cover the request's own" in text
@@ -317,12 +411,12 @@ def test_win_first_section_follows_the_flag():
             "current observation has the highest P-hat, and use cost only "
             "to break ties.")
     utils.reset_config(base)
-    text = play_prompts.build_play_system_prompt(["run_python"] +
-                                                 list(CONTINUAL_TOOL_NAMES))
+    text = play_prompts.build_play_system_prompt(
+        ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES))
     assert rule not in text
     utils.reset_config({**base, "continual_rehearsal_win_first": True})
-    text = play_prompts.build_play_system_prompt(["run_python"] +
-                                                 list(CONTINUAL_TOOL_NAMES))
+    text = play_prompts.build_play_system_prompt(
+        ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES))
     assert rule in text
     assert text.index("### Test-level steps wait for a joint rehearsal") < \
         text.index(rule)
@@ -338,16 +432,16 @@ def test_predictive_check_section_follows_the_flag(check):
         "belief_joint_draws": 16,
         "continual_uncertainty_decisions": True,
     })
-    text = play_prompts.build_play_system_prompt(["run_python"] +
-                                                 list(CONTINUAL_TOOL_NAMES))
+    text = play_prompts.build_play_system_prompt(
+        ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES))
     heading = "### Each rehearsed step is checked against its rehearsal"
     assert (heading in text) == check
     utils.reset_config({
         "continual_predictive_check": True,
         "belief_joint_draws": 0,
     })
-    text = play_prompts.build_play_system_prompt(["run_python"] +
-                                                 list(CONTINUAL_TOOL_NAMES))
+    text = play_prompts.build_play_system_prompt(
+        ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES))
     assert heading not in text
     utils.reset_config({})
 
@@ -377,7 +471,7 @@ def test_golden_continual_system_ablation(arm):
     # approaches.yaml).
     flags["belief_joint_draws"] = 0 if arm == "no_uncertainty" else 16
     utils.reset_config(flags)
-    tools = ["run_python"] + list(CONTINUAL_TOOL_NAMES)
+    tools = ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES)
     frozen = arm in ("oracle_dynamics", "zero_shot")
     contract = play_prompts.build_model_contract(
         partially_observable=True,
@@ -440,3 +534,72 @@ def test_golden_continual_system_ablation(arm):
         assert "margin across models" not in text
         assert "what uncertainty could change" not in text
     utils.reset_config({})
+
+
+@pytest.mark.parametrize("arm", ["empiric", "direct", "scene"])
+@pytest.mark.parametrize("exact", [True, False])
+@pytest.mark.parametrize("scalar", [0.0, 0.07])
+def test_the_prompt_says_when_the_first_observation_is_exact(
+        arm: str, scalar: float, exact: bool) -> None:
+    """Every arm's prompt has the one line, once, and only under the flag; and
+    then no rehearsal advice asks for frames of a level's untouched start."""
+    utils.reset_config({
+        "continual_obs_noise_position": 0.01,
+        "continual_obs_noise_orientation": 0.02,
+        "continual_obs_noise_scalar": scalar,
+        "belief_joint_draws": 16,
+        "continual_rehearsal_gate": True,
+        "continual_rehearsal_safe_plan": True,
+        "continual_exact_first_observation": exact,
+    })
+    tools = play_tool_names(CONTINUAL_TOOL_NAMES)
+    if arm == "direct":
+        text = play_prompts.build_play_system_prompt(tools, model_contract="")
+    elif arm == "empiric":
+        tools = ["run_python"] + tools
+        text = play_prompts.build_play_system_prompt(
+            tools,
+            model_contract=play_prompts.build_model_contract(
+                partially_observable=True))
+    else:
+        text = build_scene_simulator_system_prompt(["run_python"] + tools, [])
+    readings = " and the exact value of every reading" if scalar else ""
+    line = ("The first observation of each level, and the first after each "
+            f"reset, gives the exact pose of every object{readings}; later "
+            "ones have noise")
+    assert text.count(line) == int(exact)
+    if arm == "empiric":
+        assert ("so a level's start needs no `Wait`" in text) == exact
+        assert ("Few frames of the scene spread the start poses" in text) == \
+            (not exact)
+        assert ("are exact in the first observation only" in text) == \
+            (exact and bool(scalar))
+    utils.reset_config({})
+
+
+def test_no_arm_reads_of_raw_control():
+    """With raw control disallowed, the default, no system prompt names the
+    tool, a raw action or the action space."""
+    paths = glob.glob(os.path.join(_GOLDEN_DIR, "continual_system*.md"))
+    assert len(paths) > 10
+    for path in paths:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        found = re.search(
+            r"env_step|[Rr]aw (control|action|joint)|"
+            r"action.space", text)
+        assert found is None, (path, found)
+
+
+@pytest.mark.parametrize("advice", [True, False])
+def test_the_run_rules_speak_of_time_only_under_a_limit(advice: bool) -> None:
+    """A run with no limit on its time does not mention it."""
+    utils.reset_config({"continual_wall_clock_hours": 48.0})
+    limited = play_prompts.render_protocol(advice)  # pylint: disable=protected-access
+    assert "but uses wall-clock time." in limited
+    assert "reset availability, wall-clock time, and any" in limited
+    utils.update_config({"continual_wall_clock_hours": 0.0})
+    free = play_prompts.render_protocol(advice)  # pylint: disable=protected-access
+    assert "time" not in free.split("`GAME_OVER`")[0]
+    assert "costs no environment steps or resets.\n" in free
+    assert "reset availability, and any episode horizon" in free

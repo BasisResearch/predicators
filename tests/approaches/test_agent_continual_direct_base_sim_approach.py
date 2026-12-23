@@ -17,7 +17,7 @@ from predicators.agent_sdk.probe_results import ProbeResult
 from predicators.agent_sdk.rollout_probe import _RolloutCore
 from predicators.agent_sdk.tools.context import ToolContext
 from predicators.agent_sdk.tools.continual_tools import CONTINUAL_TOOL_NAMES, \
-    REWARD_MODEL_TOOL_NAMES
+    REWARD_MODEL_TOOL_NAMES, play_tool_names
 from predicators.approaches import create_approach
 from predicators.approaches.agent_continual_direct_base_sim_approach import \
     AgentContinualDirectBaseSimApproach
@@ -189,13 +189,13 @@ def test_prompt_is_the_direct_prompt_with_the_simulator_tool(
     fit or a rehearsal."""
     _, approach = _make(tmp_path)
     names = approach._continual_tool_names()
-    assert names == ["run_python"] + CONTINUAL_TOOL_NAMES
+    assert names == ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES)
     assert approach._get_solve_tool_names() == names
     assert approach._option_model is None
     prompt = approach._get_agent_system_prompt()
     mine = _sections(prompt)
     direct = _sections(
-        build_play_system_prompt(CONTINUAL_TOOL_NAMES +
+        build_play_system_prompt(play_tool_names(CONTINUAL_TOOL_NAMES) +
                                  REWARD_MODEL_TOOL_NAMES,
                                  base_sim_refs=approach._scene_asset_paths(),
                                  scene_package=True))
@@ -205,7 +205,7 @@ def test_prompt_is_the_direct_prompt_with_the_simulator_tool(
     # The sections that only ask it to solve the levels are the direct
     # agent's, word for word.
     for same in ("", "Run rules", "Reading observations", "Observation noise",
-                 "Decision workflow", "Run memory", "Scene files"):
+                 "Run memory", "Scene files"):
         assert mine[same] == direct[same], same
     tools = [
         line for line in mine["Tools"].splitlines()

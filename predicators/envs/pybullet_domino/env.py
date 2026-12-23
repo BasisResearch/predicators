@@ -14,6 +14,7 @@ predicates, task generation, the task evaluator and the cascade
 certificate's counterfactual probe.
 """
 
+import dataclasses
 import logging
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -38,12 +39,35 @@ from predicators.envs.pybullet_domino.components.ramp_component import \
 from predicators.envs.pybullet_domino.components.stairs_component import \
     StairsComponent
 from predicators.envs.pybullet_domino.sim_core import PyBulletDominoBaseEnv
+from predicators.envs.pybullet_domino.task_generators import goal_text
 # pylint: disable-next=line-too-long
 from predicators.envs.pybullet_domino.task_generators.domino_task_generator import \
     DominoTaskGenerator
 from predicators.settings import CFG
 from predicators.structs import Action, EnvironmentTask, GroundAtom, Object, \
     Observation, ParameterizedOption, Predicate, State, TaskEvaluator
+
+
+def clean_push_in_states(states: Sequence[State], first_action: int,
+                         greens: Sequence[Object]) -> bool:
+    """Whether the contacts that ``states`` carry show a clean push.
+
+    The rule of ``PyBulletDominoComposedEnv.clean_push_contacts`` for a
+    rollout in an agent's model, whose states each say what the robot
+    touched in the action that led to them. A state without that record
+    (one of the real episode, or a hand-made one) proves nothing.
+    """
+    dominoes = {obj.name for obj in states[0] if obj.type.name == "domino"}
+    allowed = {green.name for green in greens}
+    reached = states[first_action + 1:]
+    for state in reached:
+        carried = getattr(state, "simulator_state", None)
+        if not isinstance(carried, dict) or "robot_touches" not in carried:
+            return False
+        for name, by_fingertip in carried["robot_touches"]:
+            if name in dominoes and not (by_fingertip and name in allowed):
+                return False
+    return bool(reached)
 
 
 class DominoEvaluator(TaskEvaluator):
@@ -155,10 +179,15 @@ class DominoEvaluator(TaskEvaluator):
             return ok, detail
 
         def clean_push(first_action: int, greens: Sequence[Object]) -> bool:
-            return bool(
-                CFG.domino_contact_verdict and sim_env is not None
-                and hasattr(sim_env, "clean_push_contacts")
-                and sim_env.clean_push_contacts(states, first_action, greens))
+            if not CFG.domino_contact_verdict or sim_env is None:
+                return False
+            if hasattr(sim_env, "clean_push_contacts") and \
+                    sim_env.clean_push_contacts(states, first_action, greens):
+                return True
+            # An agent's model is not the world of the episode: the states
+            # of its rollouts carry what the robot touched.
+            return CFG.rehearsal_contact_verdict and \
+                clean_push_in_states(states, first_action, greens)
 
         verdict = check_cascade_legitimacy(
             states,
@@ -636,7 +665,7 @@ class PyBulletDominoComposedEnv(PyBulletDominoBaseEnv):
 
     def _generate_train_tasks(self) -> List[EnvironmentTask]:
         """Generate training tasks."""
-        return self._make_tasks(
+        tasks = self._make_tasks(
             num_tasks=CFG.num_train_tasks,
             possible_num_dominos=CFG.domino_train_num_dominos,
             possible_num_targets=CFG.domino_train_num_targets,
@@ -644,10 +673,12 @@ class PyBulletDominoComposedEnv(PyBulletDominoBaseEnv):
             turn_ratio=CFG.domino_train_turn_ratio,
             rng=self._train_rng,
             cache_tag="train")
+        return self._say_what_a_rejection_does(
+            tasks, goal_text.REJECTED_IN_TRAINING_NL)
 
     def _generate_test_tasks(self) -> List[EnvironmentTask]:
         """Generate test tasks."""
-        return self._make_tasks(
+        tasks = self._make_tasks(
             num_tasks=CFG.num_test_tasks,
             possible_num_dominos=CFG.domino_test_num_dominos,
             possible_num_targets=CFG.domino_test_num_targets,
@@ -655,6 +686,23 @@ class PyBulletDominoComposedEnv(PyBulletDominoBaseEnv):
             turn_ratio=CFG.domino_test_turn_ratio,
             rng=self._test_rng,
             cache_tag="test")
+        return self._say_what_a_rejection_does(tasks,
+                                               goal_text.REJECTED_IN_TEST_NL)
+
+    @staticmethod
+    def _say_what_a_rejection_does(tasks: List[EnvironmentTask],
+                                   text: str) -> List[EnvironmentTask]:
+        """``tasks`` with ``text`` at the end of the goal of each that has the
+        cascade rules.
+
+        Said here and not where a goal is written, because a cached task
+        keeps its goal.
+        """
+        return [
+            dataclasses.replace(task, goal_nl=(task.goal_nl or "") + text)
+            if isinstance(task.evaluator, DominoEvaluator) else task
+            for task in tasks
+        ]
 
     def _make_tasks(self,
                     num_tasks: int,

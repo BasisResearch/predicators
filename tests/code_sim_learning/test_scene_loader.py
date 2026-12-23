@@ -375,3 +375,51 @@ def test_layouts_are_read_per_level_else_from_the_single_manifest(
             encoding="utf-8")
     assert [layout.label for layout in read_layouts(str(scene))
             ] == ["level_01", "level_02"]
+
+
+@pytest.mark.parametrize("key", _BENCHMARK)
+def test_scene_creates_its_bodies_in_the_deployment_s_order(
+        key: str, tmp_path: Path) -> None:
+    """The engine's answer depends on the order the bodies were created in: a
+    boil scene that built the named ones first, by name, held the arm a
+    centimetre off beside a jug and refused a grasp the level allows."""
+    env = _benchmark_env(key)
+    client = env._physics_client_id
+    rebuilt = p.connect(p.DIRECT)
+
+    def stand(pose: Any) -> Tuple[float, ...]:
+        return tuple(round(float(v), 5) for v in pose[0])
+
+    try:
+        manifest, assets = build_scene_manifest(env, env.reset("test", 0))
+        _write_assets(tmp_path, assets)
+        names = {
+            obj.id: obj.name
+            for obj in env._objects if getattr(obj, "id", None) is not None
+        }
+        listed = [
+            body["object"] or stand([body["base_pose"]["position"]])
+            for body in manifest["bodies"]
+        ]
+        created = [
+            names.get(body)
+            or stand(p.getBasePositionAndOrientation(body, client))
+            for body in sorted(
+                p.getBodyUniqueId(index, physicsClientId=client)
+                for index in range(p.getNumBodies(physicsClientId=client)))
+        ]
+        # The ground, the robot, the backdrop and spares are not listed.
+        assert listed == [body for body in created if body in listed]
+        loaded = load_scene(rebuilt, SceneLayout("test", manifest),
+                            _asset(tmp_path))
+        by_id: Dict[int, Any] = {
+            body: name
+            for name, body in loaded.bodies.items() if body is not None
+        }
+        by_id.update(
+            {body: stand(pose)
+             for body, pose in loaded.stands.items()})
+        assert [by_id[body] for body in sorted(by_id)] == listed
+    finally:
+        p.disconnect(rebuilt)
+        p.disconnect(client)

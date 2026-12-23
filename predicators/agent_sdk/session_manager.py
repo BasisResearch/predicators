@@ -7,6 +7,7 @@ import os
 from typing import Any, Dict, List, Optional, Protocol, runtime_checkable
 
 from predicators.agent_sdk.config import SessionConfig
+from predicators.agent_sdk.sandbox_setup import session_credentials
 from predicators.agent_sdk.session_base import BaseAgentSessionManager, \
     build_agent_options
 from predicators.settings import CFG
@@ -106,6 +107,7 @@ class AgentSessionManager(BaseAgentSessionManager):
             max_buffer_size=self._config.max_buffer_size,
             reasoning_effort=self._config.reasoning_effort,
             hooks=extra_hooks,
+            env=session_credentials(),
             resume=self.resume_session_id,
         )
 

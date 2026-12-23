@@ -37,6 +37,9 @@ def public_skill_failure(error: Exception) -> str:
     the same public outcome to every agent.
     """
     logging.debug("[private skill failure] %s", error)
+    public = getattr(error, "info", {}).get(utils.PUBLIC_REASON)
+    if public is not None:
+        return str(public)
     message = str(error).lower()
     if "timeout" in message or "max_option_steps" in message:
         return "The skill exceeded its execution limit."
@@ -74,6 +77,10 @@ class InvocationOutcome:
     # "succeeded": the controller terminated on its own.
     # "failed": the controller raised (non-initiable, timed out, ...).
     # "interrupted": the episode ended (WIN or GAME_OVER) mid-skill.
+    # "unstarted": a start condition of the plan line did not hold, so the
+    # skill took no step.
+    # "stopped": a during-condition of the plan line failed, so the skill
+    # stopped where it was.
     status: str
     steps: int
     start_step: int
@@ -236,11 +243,31 @@ class EpisodeRunner:
             listener(action, outcome)
         return outcome
 
-    def run_option(self, option: _Option) -> InvocationOutcome:
+    def unstarted_option(self, option: _Option,
+                         reason: str) -> InvocationOutcome:
+        """The outcome of a skill that took no step because a start condition
+        of its plan line did not hold (``reason``)."""
+        if self._episode_state is not EpisodeState.NOT_FINISHED:
+            raise EpisodeOver(f"episode is {self._episode_state.value} "
+                              f"({self._reason}); only reset is valid")
+        logging.info("[Episode] %s unstarted (%s)", option.simple_str(),
+                     reason)
+        return InvocationOutcome(option, "unstarted", 0, self.num_steps,
+                                 self.num_steps, self._episode_state, reason,
+                                 self.observation())
+
+    def run_option(
+        self,
+        option: _Option,
+        monitor: Optional[Callable[[], Optional[str]]] = None
+    ) -> InvocationOutcome:
         """One skill invocation: run ``option`` to termination or failure.
 
         The episode may end mid-skill; the outcome then reports
         ``interrupted`` with the episode state that ended it.
+        ``monitor`` is called after each step that leaves the episode
+        open; a reason it returns stops the skill there, with status
+        ``stopped``.
         """
         start = self.num_steps
         if self._episode_state is not EpisodeState.NOT_FINISHED:
@@ -269,6 +296,10 @@ class EpisodeRunner:
                 # otherwise the episode cut it short.
                 if not option.terminal(outcome.observation):
                     status, reason = "interrupted", outcome.reason
+                break
+            why = monitor() if monitor is not None else None
+            if why:
+                status, reason = "stopped", why
                 break
         end = self.num_steps
         logging.info("[Episode] %s %s after %d steps%s", option.simple_str(),

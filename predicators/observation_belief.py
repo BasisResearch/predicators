@@ -29,16 +29,22 @@ Two ways of judging how long an object has rested:
   a window of frames when the means of the window's two halves differ by
   less than a few standard errors of that difference on every noisy
   feature.
+
+Both read an object's frames through :func:`_readings`: a grasp or a
+release starts a new run, and the hand carries a held object's readings
+with it.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, \
+    Tuple
 
 import numpy as np
 # SciPy exports ndtr and ndtri through compiled ufuncs.
 # pylint: disable=no-name-in-module
+from scipy.spatial.transform import Rotation
 from scipy.special import ndtr, ndtri
 from scipy.stats import chi2
 
@@ -47,6 +53,15 @@ from predicators import utils
 from predicators.observation_noise import EXACT_TYPES, ObservationNoise
 from predicators.structs import GroundAtom, Object, Predicate, State
 
+# The features that give a body's pose.
+POSE_FEATURES = ("x", "y", "z", "rot", "roll", "pitch", "yaw")
+# A belief shows a fixed object as moved when a pose feature of it is off the
+# scene's own value by more than _MOVED_SIGMAS of the declared observation
+# noise (and _MOVED_ATOL), the rule by which the scene places its bodies.
+_MOVED_SIGMAS = 4.0
+_MOVED_ATOL = 1e-4
+
+_POSITION = ("x", "y", "z")
 # A feature's recorded (lo, hi) range.
 Range = Tuple[float, float]
 
@@ -77,10 +92,24 @@ class BeliefFrame:
     # (:func:`with_motion`); a body absent here is at rest.
     velocities: Dict[str, Tuple[np.ndarray,
                                 np.ndarray]] = field(default_factory=dict)
+    # The objects the scene's file has fixed in place, at the pose it gives
+    # (:func:`stand_fixed`): no spread, and no draw moves them.
+    fixed: Set[str] = field(default_factory=set)
+    # The objects nothing has moved since the episode's exact first
+    # observation, at the pose it gave (:func:`stand_unmoved`).
+    unmoved: Set[str] = field(default_factory=set)
+    # The (object name, feature) readings that are no poses and that the
+    # exact first observation gives, at that observation alone.
+    exact_readings: Set[Tuple[str, str]] = field(default_factory=set)
 
     def max_spread(self) -> float:
         """The largest standard error in the frame, 0 when exact."""
         return max(self.spread.values(), default=0.0)
+
+    def shows(self, obj: Object) -> bool:
+        """Whether the belief says more of ``obj`` than the latest frame."""
+        return (obj.name in self.frames_used or obj.name in self.fixed
+                or obj.name in self.unmoved)
 
     def object_line(self, obj: Object) -> str:
         """One object's belief in words: each noisy feature as ``value +-
@@ -91,6 +120,21 @@ class BeliefFrame:
             if key in self.spread:
                 parts.append(f"{feat} {self.frame.get(obj, feat):.4f}+-"
                              f"{self.spread[key]:.4f}")
+        if obj.name in self.fixed or obj.name in self.unmoved:
+            why = ("fixed in the scene" if obj.name in self.fixed else
+                   "not moved since the first observation")
+            pose = ", ".join(f"{feat} {self.frame.get(obj, feat):.4f}"
+                             for feat in POSE_FEATURES
+                             if feat in obj.type.feature_names and (
+                                 obj.name, feat) not in self.spread)
+            parts.insert(0, f"{pose} ({why}, exact)")
+            readings = ", ".join(f"{feat} {self.frame.get(obj, feat):.4f}"
+                                 for feat in obj.type.feature_names
+                                 if (obj.name, feat) in self.exact_readings)
+            if readings:
+                parts.insert(1, f"{readings} (first observation, exact)")
+            if obj.name not in self.frames_used:
+                return f"{obj.name}: " + ", ".join(parts)
         n = self.frames_used.get(obj.name, 1)
         return (f"{obj.name}: " + ", ".join(parts) +
                 f" ({n} frame{'s' if n != 1 else ''})")
@@ -98,6 +142,13 @@ class BeliefFrame:
 
 def _wrap(delta: np.ndarray) -> np.ndarray:
     return (delta + np.pi) % (2.0 * np.pi) - np.pi
+
+
+def _feature_gap(a: float, b: float) -> float:
+    """How far two readings of a feature are apart; a full turn apart is the
+    same angle."""
+    gap = abs(a - b)
+    return min(gap, abs(gap - 2.0 * np.pi))
 
 
 def _mean(values: np.ndarray, angular: bool) -> float:
@@ -153,6 +204,87 @@ def _rest_window(series: Dict[str, np.ndarray], sigmas_by_feat: Dict[str,
     return best
 
 
+# The hand turned about the vertical alone when its own axes lean apart by
+# at most this many radians: then a held object's yaw turns with it.
+_LEAN_TOL = 0.02
+_YAWS = frozenset({"rot", "yaw"})
+
+
+def _hand_pose(state: State) -> Optional[Tuple[np.ndarray, Rotation]]:
+    """The hand's position and orientation in ``state``, or None without a
+    robot whose features give its position."""
+    for obj in state:
+        names = obj.type.feature_names
+        if obj.type.name in EXACT_TYPES and set(_POSITION) <= set(names):
+            angles = [
+                float(state.get(obj, f)) if f in names else 0.0
+                for f in ("roll", "tilt", "wrist")
+            ]
+            return (np.array([float(state.get(obj, f)) for f in _POSITION]),
+                    Rotation.from_euler("xyz", angles))
+    return None
+
+
+def _readings(frames: Sequence[State], name: str,
+              noisy: Dict[str, float]) -> Dict[str, np.ndarray]:
+    """The readings of object ``name``'s ``noisy`` features that say where it
+    is at the last of ``frames``, oldest first.
+
+    Who holds an object is observed exactly, and a grasp or a release
+    moves it, so the readings before the latest of either are left out:
+    a lift of a few noise sigmas is otherwise taken for noise about the
+    place the object was picked from. The hand's pose is exact too, so
+    each reading of an object in the hand is carried to where the hand
+    has moved it since; it is left out, with those before it, when the
+    hand has tipped the object, whose own angles do not follow then.
+    """
+    own = []
+    for state in frames:
+        match = [o for o in state if o.name == name]
+        if match:
+            own.append((state, match[0]))
+    state, obj = own[-1]
+    if "is_held" in obj.type.feature_names:
+        gripped = [s.get(o, "is_held") > 0.5 for s, o in own]
+        start = len(own) - 1
+        while start > 0 and gripped[start - 1] == gripped[-1]:
+            start -= 1
+        own = own[start:]
+        hand = _hand_pose(state)
+        if gripped[-1] and hand is not None and set(_POSITION) <= set(noisy):
+            return _carried_readings(own, noisy, hand)
+    return {
+        feat: np.array([float(s.get(o, feat)) for s, o in own])
+        for feat in noisy
+    }
+
+
+def _carried_readings(own: Sequence[Tuple[State, Object]],
+                      noisy: Dict[str, float],
+                      hand: Tuple[np.ndarray, Rotation]) \
+        -> Dict[str, np.ndarray]:
+    """The readings ``own`` of an object the hand has held throughout, each
+    carried by the hand's motion since then to its latest pose ``hand``."""
+    rows: List[Dict[str, float]] = []
+    for state, obj in reversed(own):
+        then = _hand_pose(state)
+        if then is None:
+            break
+        turn = hand[1] * then[1].inv()
+        matrix = turn.as_matrix()
+        if np.linalg.norm(matrix[:2, 2]) > _LEAN_TOL or matrix[2, 2] < 0.0:
+            break
+        row = {feat: float(state.get(obj, feat)) for feat in noisy}
+        carried = hand[0] + turn.apply([row[f] for f in _POSITION] - then[0])
+        row.update(zip(_POSITION, map(float, carried)))
+        yaw = float(np.arctan2(matrix[1, 0], matrix[0, 0]))
+        for feat in _YAWS & set(noisy):
+            row[feat] = float(_wrap(np.asarray(row[feat] + yaw)))
+        rows.append(row)
+    rows.reverse()
+    return {feat: np.array([row[feat] for row in rows]) for feat in noisy}
+
+
 def smooth_frames(frames: Sequence[State], noise: ObservationNoise,
                   window: int, sigmas: float) -> BeliefFrame:
     """The belief over the latest of ``frames`` (the observed views of one
@@ -170,7 +302,6 @@ def smooth_frames(frames: Sequence[State], noise: ObservationNoise,
     spread: Dict[Tuple[str, str], float] = {}
     frames_used: Dict[str, int] = {}
     recent = list(frames[-max(int(window), 1):])
-    by_name = [{o.name: o for o in s} for s in recent]
     for obj in latest:
         if obj.type.name in EXACT_TYPES:
             continue
@@ -181,18 +312,7 @@ def smooth_frames(frames: Sequence[State], noise: ObservationNoise,
         }
         if not noisy:
             continue
-        # Only the frames that carry this object, contiguous at the end.
-        present = [m for m in by_name if obj.name in m]
-        held = [s for s, m in zip(recent, by_name)
-                if obj.name in m][-len(present):]
-        series = {
-            feat: np.array([
-                s.get(m[obj.name], feat)
-                for s, m in zip(held, [{o.name: o
-                                        for o in s} for s in held])
-            ])
-            for feat in noisy
-        }
+        series = _readings(recent, obj.name, noisy)
         angular = set(getattr(obj.type, "angular_features", ()))
         n = _rest_window(series, noisy, angular, window, sigmas)
         frames_used[obj.name] = n
@@ -315,7 +435,6 @@ def change_point_belief(
     belief = latest.copy()
     out = BeliefFrame(frame=belief)
     recent = list(frames[-max(int(window), 1):])
-    by_name = [{o.name: o for o in s} for s in recent]
     for obj in latest:
         if obj.type.name in EXACT_TYPES:
             continue
@@ -326,13 +445,7 @@ def change_point_belief(
         }
         if not noisy:
             continue
-        held = [(s, m[obj.name]) for s, m in zip(recent, by_name)
-                if obj.name in m]
-        # Only the frames that carry this object, contiguous at the end.
-        series = {
-            feat: np.array([float(s.get(o, feat)) for s, o in held])
-            for feat in noisy
-        }
+        series = _readings(recent, obj.name, noisy)
         angular = set(getattr(obj.type, "angular_features", ())) | {
             f
             for f in noisy if ranges.get(f, (0.0, 0.0)) == (-np.pi, np.pi)
@@ -426,6 +539,108 @@ def initial_frame_belief(episodes: Sequence[Sequence[State]],
     return out
 
 
+def stand_fixed(belief: BeliefFrame, poses: Mapping[str, Mapping[str, float]],
+                noise: ObservationNoise) -> BeliefFrame:
+    """``belief`` with each object the scene's file has fixed in place at the
+    exact pose the file gives (``poses``: object name -> pose features).
+
+    Such an object stands there for the whole level, so its pose has no
+    spread and no draw moves it, however few frames the belief has. An
+    object whose observations put it elsewhere, by more than the noise
+    explains, keeps the belief those observations give. That is judged
+    on the belief, never on a draw: a draw adds its own noise to the
+    frame's, and would show fixed objects as moved that nothing moved.
+    """
+    placed: Dict[str, Dict[str, float]] = {}
+    for obj in belief.frame:
+        stands = {
+            feat: value
+            for feat, value in poses.get(obj.name, {}).items()
+            if feat in POSE_FEATURES and feat in obj.type.feature_names
+        }
+        if not stands or any(
+                _feature_gap(float(belief.frame.get(obj, feat)), value) > max(
+                    _MOVED_ATOL,
+                    _MOVED_SIGMAS * noise.feature_sigma(obj.type, feat))
+                for feat, value in stands.items()):
+            continue
+        placed[obj.name] = stands
+    if not placed:
+        return belief
+    return replace(_pin(belief, placed), fixed=set(placed))
+
+
+def stand_unmoved(belief: BeliefFrame,
+                  poses: Mapping[str, Mapping[str, float]]) -> BeliefFrame:
+    """``belief`` with each object of ``poses`` (object name -> features) at
+    the exact values the episode's first observation gave it, without spread.
+
+    ``poses`` holds the pose of the objects nothing has moved since, and
+    at the first observation itself the other noisy readings too
+    (:class:`start_poses.StartPoses`, which judges that). An object the
+    scene's file has fixed keeps that label, and what the file gives.
+    """
+    placed: Dict[str, Dict[str, float]] = {}
+    for name, values in poses.items():
+        known = {
+            feat: value
+            for feat, value in values.items()
+            if name not in belief.fixed or (name, feat) in belief.spread
+        }
+        if known:
+            placed[name] = known
+    if not placed:
+        return belief
+    readings = {
+        (name, feat)
+        for name, values in placed.items() for feat in values
+        if feat not in POSE_FEATURES and (name, feat) not in belief.angular
+    }
+    return replace(_pin(belief, placed),
+                   unmoved=set(placed) - belief.fixed,
+                   exact_readings=readings)
+
+
+def _pin(belief: BeliefFrame,
+         placed: Mapping[str, Mapping[str, float]]) -> BeliefFrame:
+    """``belief`` with each named feature of each named object at the given
+    value, known exactly: no spread, and no draw moves it."""
+    frame = belief.frame.copy()
+    pinned: Set[Tuple[str, str]] = set()
+    for obj in frame:
+        for feat, value in placed.get(obj.name, {}).items():
+            frame.set(obj, feat, value)
+            pinned.add((obj.name, feat))
+    spread = {k: v for k, v in belief.spread.items() if k not in pinned}
+    # An object left without a noisy feature needs no frames.
+    exact = set(placed) - {name for name, _ in spread}
+
+    def _noisy(names: Iterable[str]) -> List[str]:
+        return [name for name in names if name not in exact]
+
+    return replace(
+        belief,
+        frame=frame,
+        spread=spread,
+        frames_used={
+            n: belief.frames_used[n]
+            for n in _noisy(belief.frames_used)
+        },
+        run_weights={
+            n: belief.run_weights[n]
+            for n in _noisy(belief.run_weights)
+        },
+        run_means={
+            k: v
+            for k, v in belief.run_means.items() if k not in pinned
+        },
+        sigmas={k: v
+                for k, v in belief.sigmas.items() if k not in pinned},
+        ranges={k: v
+                for k, v in belief.ranges.items() if k not in pinned},
+        angular=belief.angular - pinned)
+
+
 # A body moves at the frame when a line through its recent readings has a
 # slope that a body at rest would show by chance in at most _MOTION_P of
 # its frames, over the _SPANS spans with_motion tries, and its readings
@@ -436,7 +651,6 @@ def initial_frame_belief(episodes: Sequence[Sequence[State]],
 _MOTION_P = 1e-4
 _SPANS = 2
 _LINE_FIT_P = 0.01
-_POSITION = ("x", "y", "z")
 
 
 def _line_velocity(
@@ -484,13 +698,19 @@ def with_motion(belief: BeliefFrame, frames: Sequence[State],
     velocity, since no reading shows it, so a rolling body starts
     sliding), and :func:`belief_draw` draws around it. Every other body
     stays at rest, including one that bobs or has just stopped, whose
-    velocity at the frame no line through its readings gives.
+    velocity at the frame no line through its readings gives. So does
+    the body in the hand: it moves only with the hand, which a skill
+    leaves at rest, so the line through its readings is the motion of
+    the skill before.
     """
     if not frames or seconds_per_step <= 0.0 or not isinstance(
             getattr(belief.frame, "simulator_state", None), dict):
         return belief
     velocities: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
+    held = utils.held_object(belief.frame)
     for obj in belief.frame:
+        if obj == held:
+            continue
         keys = [(obj.name, f) for f in _POSITION]
         if not all(k in belief.sigmas for k in keys):
             continue

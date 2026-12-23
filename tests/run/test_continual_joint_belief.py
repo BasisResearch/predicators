@@ -12,7 +12,7 @@ import numpy as np
 import pybullet as p
 import pytest
 
-from predicators import observation_noise, utils
+from predicators import observation_belief, observation_noise, utils
 from predicators.approaches import create_approach
 from predicators.code_sim_learning.latent_tracker import \
     make_subclass_latent_tracker
@@ -92,6 +92,74 @@ def test_joint_draws_carry_each_draws_memory(tmp_path, monkeypatch):
             fractions = session.joint_atom_fractions(3)
             assert fractions and all(0.0 < f <= 1.0
                                      for f in fractions.values())
+            raise _Preempted()
+
+    with pytest.raises(_Preempted):
+        ContinualRun(env, approach, Controller()).run()
+
+
+def test_a_branch_reads_what_the_agent_would_observe(tmp_path, monkeypatch):
+    """A plan function decides on the frame the agent would have: the same
+    noise, belief and memory as a real step gives, never the draw's own state,
+    and the episode itself stays as it was."""
+    monkeypatch.setattr(observation_noise, "POSITION_FEATURES",
+                        frozenset({"pose"}))
+    _config(tmp_path,
+            "oracle",
+            continual_obs_noise_position=.01,
+            continual_belief_frame=True,
+            belief_joint_draws=3,
+            num_test_tasks=1)
+    env, approach = _make("oracle")
+    _install(monkeypatch, approach, {"rate": 0.5})
+
+    def poses(state):
+        return np.array([
+            state.get(obj, "pose") for obj in sorted(state)
+            if "pose" in obj.type.feature_names
+        ])
+
+    class Controller:
+        """Step a branch's view beside the real episode."""
+
+        def play_level(self, session):
+            """One real step, then two steps of a draw."""
+            action = Action(np.zeros(env.action_space.shape, dtype=np.float32))
+            session.step(action)
+            before = session._run.belief().frame
+            # The last draw's own rate is 1.0; the agent has 0.5.
+            theta, start = session.joint_draws(3)[2]
+            assert theta["rate"] == 1.0 and start.latent["charge"] == 1.0
+            view = session.branch_observer(start, True, 2)
+            assert np.array_equal(poses(view.frame()), poses(before))
+            assert view.frame().latent["charge"] == 0.5
+            # The draw goes on, by bodies that all move by 0.1.
+            moved = start.copy()
+            for obj in moved:
+                if "pose" in obj.type.feature_names:
+                    moved.set(obj, "pose", moved.get(obj, "pose") + 0.1)
+            moved.latent = {"charge": 2.0}
+            twin = session.branch_observer(start, True, 2)
+            other = session.branch_observer(start, True, 1)
+            for observer in (view, twin, other):
+                for _ in range(2):
+                    observer.step(moved, action)
+            seen = view.frame()
+            # Two more steps at the agent's rate, not the draw's memory.
+            assert seen.latent["charge"] == 1.5
+            gap = np.abs(poses(seen) - poses(moved))
+            assert np.all(gap > 0) and np.all(gap < 0.1)
+            assert np.array_equal(poses(seen), poses(twin.frame()))
+            assert not np.array_equal(poses(seen), poses(other.frame()))
+            # The episode did not notice.
+            after = session._run.belief().frame
+            assert np.array_equal(poses(after), poses(before))
+            assert after.latent["charge"] == 0.5
+            # From another state the first frame is a view of that state.
+            fresh = session.branch_observer(moved, False, 0)
+            gap = np.abs(poses(fresh.frame()) - poses(moved))
+            assert np.all(gap > 0) and np.all(gap < 0.05)
+            assert fresh.frame().latent["charge"] == 2.0
             raise _Preempted()
 
     with pytest.raises(_Preempted):
@@ -213,3 +281,121 @@ def test_a_rolling_body_keeps_its_estimated_velocity(tmp_path):
             ContinualRun(env, approach, Controller()).run()
     finally:
         p.disconnect(env._physics_client_id)
+
+
+class _TieModel(_MemoryModel):
+    """Remembers on which side of a value a noisy reading fell, and the reading
+    itself."""
+
+    MODEL_STATE_INIT = {"side": None, "reading": 0.0, "steps": 0}
+    TRUE_POSE = 0.0
+
+    @classmethod
+    def update_model_state(cls, observation, model_state, params, action):
+        target = min((o for o in observation if o.type.name == "target"),
+                     key=lambda o: o.name)
+        reading = float(observation.get(target, "pose"))
+        model_state["side"] = "above" if reading > cls.TRUE_POSE else "below"
+        model_state["reading"] = reading
+        model_state["steps"] += 1
+
+
+def test_memory_noise_note_names_the_entry_the_noise_decides(
+        tmp_path, monkeypatch):
+    """A memory entry that turns on the noise is named with how many re-draws
+    changed it; entries that hold a noisy number or a count are not."""
+    monkeypatch.setattr(observation_noise, "POSITION_FEATURES",
+                        frozenset({"pose"}))
+    _config(tmp_path,
+            "oracle",
+            continual_obs_noise_position=.01,
+            continual_belief_frame=True,
+            belief_joint_draws=3,
+            num_test_tasks=1)
+    env, approach = _make("oracle")
+    monkeypatch.setattr(approach,
+                        "model_state_revision",
+                        lambda: "tie",
+                        raising=False)
+    monkeypatch.setattr(
+        approach,
+        "make_latent_tracker",
+        lambda params=None: make_subclass_latent_tracker(_TieModel, dict))
+
+    class Controller:
+        """Read the note through the protocol session."""
+
+        def play_level(self, session):
+            """One step, then the note."""
+            truth = session.observe_truth().frame
+            target = min((o for o in truth if o.type.name == "target"),
+                         key=lambda o: o.name)
+            _TieModel.TRUE_POSE = float(truth.get(target, "pose"))
+            assert session.memory_noise_note(8) is None
+            action = Action(np.zeros(env.action_space.shape, dtype=np.float32))
+            session.step(action)
+            assert session.memory_noise_note(0) is None
+            note = session.memory_noise_note(8)
+            assert note is not None and note.startswith("Memory under noise")
+            assert "side in " in note and " of 8 (now " in note
+            assert "reading in" not in note and "steps in" not in note
+            # The same decision point gives the same note.
+            assert session.memory_noise_note(8) == note
+            raise _Preempted()
+
+    with pytest.raises(_Preempted):
+        ContinualRun(env, approach, Controller()).run()
+
+
+def test_no_draw_moves_an_object_the_scene_has_fixed(tmp_path, monkeypatch):
+    """The session's belief, its joint draws and its draws of the level's start
+    all keep the objects fixed in the level's scene at their exact poses, from
+    the first frame on; the movable ones keep their noise."""
+    monkeypatch.setattr(observation_noise, "POSITION_FEATURES",
+                        frozenset({"pose"}))
+    monkeypatch.setattr(observation_belief, "POSE_FEATURES", ("pose", ))
+    _config(tmp_path,
+            "oracle",
+            continual_obs_noise_position=.01,
+            continual_belief_frame=True,
+            continual_pooled_level_init=True,
+            belief_joint_draws=8,
+            num_test_tasks=1)
+    env, approach = _make("oracle")
+    seen = []
+
+    class Controller:
+        """Read every kind of draw at the first frame of each level."""
+
+        def play_level(self, session):
+            """The first block is fixed; the others are not."""
+            truth = session.observe_truth().frame
+            blocks = [o for o in truth if o.type.name == "block"]
+            fixed, free = blocks[0], blocks[1]
+            pose = truth.get(fixed, "pose")
+
+            def spread(states, obj):
+                return np.ptp([s.get(obj, "pose") for s in states])
+
+            def states():
+                return [s for _, s in session.joint_draws(8)]
+
+            assert spread(states(), fixed) > 0.0
+            monkeypatch.setattr(approach, "fixed_object_poses",
+                                lambda level: {fixed.name: {
+                                    "pose": pose
+                                }})
+            for draws in (states(), session.start_draws(8)):
+                assert len(draws) == 8
+                assert all(s.get(fixed, "pose") == pose for s in draws)
+                assert spread(draws, free) > 0.0
+            belief = session.observe().belief
+            assert belief.fixed == {fixed.name}
+            assert belief.frame.get(fixed, "pose") == pose
+            assert fixed.name not in belief.frames_used
+            seen.append(session.level_index)
+            raise _Preempted()
+
+    with pytest.raises(_Preempted):
+        ContinualRun(env, approach, Controller()).run()
+    assert seen == [0]

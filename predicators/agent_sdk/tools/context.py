@@ -1,4 +1,5 @@
 """Shared mutable state between the approach and the MCP tools."""
+import math
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -9,6 +10,7 @@ from predicators import utils
 from predicators.agent_sdk.speed_support import RecordedSpeeds, SwitchFeatures
 from predicators.agent_sdk.tools.claim_check import ClaimCheck
 from predicators.option_model import _OptionModelBase
+from predicators.run.branch_view import BranchObserver
 from predicators.settings import CFG
 from predicators.structs import CausalProcess, LowLevelTrajectory, \
     ParameterizedOption, Predicate, State, Task, Type
@@ -46,6 +48,53 @@ class LiveRehearsal:
     moving_lines: List[List[int]] = field(default_factory=list)
     # The notes its report ended with, without their "NOTE: " lead.
     notes: List[str] = field(default_factory=list)
+    # Per draw, the plan line at which a skill failed and stopped the draw
+    # before the task's evaluator counted it solved, or None; and why.
+    failed_lines: List[Optional[int]] = field(default_factory=list)
+    failures: List[Optional[str]] = field(default_factory=list)
+    # Per condition of the plan's lines, (line, kind, text) -> in how many
+    # draws it held and in how many it was read. A real request enforces a
+    # start or during condition unless a draw broke it here.
+    conditions: Dict[Tuple[int, str, str],
+                     Tuple[int, int]] = field(default_factory=dict)
+    # Per draw: whether each condition it read held, whether it won the
+    # plan (what P-hat counts), and its parameter values (None at the
+    # reference point). The strict condition rules read these.
+    draw_conditions: List[Dict[Tuple[int, str, str],
+                               bool]] = field(default_factory=list)
+    wins: List[bool] = field(default_factory=list)
+    draw_params: List[Optional[Dict[str, float]]] = field(default_factory=list)
+    # The added draws (ToolContext.added_draws_provider), which count in no
+    # share above: the change each made and where it ended in GAME_OVER.
+    added_changes: List[Dict[str, float]] = field(default_factory=list)
+    added_lost_lines: List[Optional[int]] = field(default_factory=list)
+    # Whether a draw ran lines beyond ``plan_text``: a plan function's draws
+    # do, each its own, after the lines they share.
+    open_ended: bool = False
+
+
+@dataclass
+class StartRehearsal:
+    """A whole plan rehearsed on the joint draws from the start of the level in
+    progress: what it rested on (``ToolContext.knowledge_provider``), which
+    draws won, and how many ended in GAME_OVER."""
+    knowledge: Any
+    plan_text: str
+    wins: List[bool]
+    lost: int = 0
+
+
+def unrunnable_share(stopped: int, draws: int) -> bool:
+    """Whether ``stopped`` draws out of ``draws`` are enough to say the model
+    could not run the plan: more than half."""
+    return 0 < draws < 2 * stopped
+
+
+def kept_draws_needed(draws: int) -> int:
+    """In how many of ``draws`` draws a condition must hold to count as kept
+    under ``continual_plan_conditions_strict``: the share
+    ``continual_condition_kept_share``, rounded up (15 of 16 at 0.9)."""
+    return math.ceil(float(CFG.continual_condition_kept_share) * draws - 1e-9)
 
 
 def mark_notes_shown(rehearsals: List[LiveRehearsal], shown: Set[str],
@@ -125,6 +174,25 @@ class ToolContext:
     # skill requests must first be rehearsed on the joint belief from the
     # current observation (a test level), or None when they never must.
     rehearsal_gate: Optional[Callable[[], bool]] = None
+    # Installed by the model arm under continual_training_ready_gate:
+    # whether skill requests on the training level in progress must first
+    # be rehearsed in the same way (the model is ready to rehearse and the
+    # run has steps left to learn with), or None when they never must.
+    training_rehearsal_gate: Optional[Callable[[], bool]] = None
+    # Installed under ``continual_training_whole_plan_check`` on a training
+    # level: draws of the state the level starts from; the plans rehearsed
+    # from there, newest last; what the model rests on now (the level, the
+    # digest of its simulator.py and how many recorded steps its last fit
+    # read); and whether the level is won and held.
+    start_draws_provider: Optional[Callable[[int], List[State]]] = None
+    start_rehearsals: List[StartRehearsal] = field(default_factory=list)
+    knowledge_provider: Optional[Callable[[], Any]] = None
+    level_held: Optional[Callable[[], bool]] = None
+    # Why the model could not act on a test level now, with the repair.
+    model_problem_provider: Optional[Callable[[], Optional[str]]] = None
+    # Under ``continual_training_experiment_hint``: the declared range of
+    # each parameter a rollout's world applies.
+    param_ranges_provider: Optional[Callable[[], Dict[str, Any]]] = None
     # Installed by the model arm under continual_practise_after_reset:
     # whether the level in progress is a training level with a reset and
     # no win, where skill requests wait as they do on a test level.
@@ -140,6 +208,14 @@ class ToolContext:
     # The rehearsal notes an output given to the agent has shown in full
     # this session (see continual_rehearsal_notes_gate).
     shown_notes: Set[str] = field(default_factory=set)
+    # Under continual_model_doubt_gate: the fitted program a real step
+    # showed to be wrong in form, with what the step showed, or None. A
+    # test-level motion waits while the model is still that program.
+    model_doubt: Optional[Tuple[str, str]] = None
+    # Whether a rehearsal of this session showed a draw that ends the
+    # episode in GAME_OVER: the level can be lost, so a test-level motion
+    # carries a during-condition (continual_plan_conditions_required).
+    loss_seen: bool = False
     # Installed by the model arm under continual_predictive_check: the
     # features the current model scores (type name -> feature names), or
     # None when no model is loaded; the predictive check compares those.
@@ -171,6 +247,10 @@ class ToolContext:
     # or None when the fit found none or ran on another version of the
     # model.
     bound_note_provider: Optional[Callable[[], Optional[str]]] = None
+    # Under continual_memory_noise_redraws: the note on the entries of the
+    # model's memory that another draw of the observation noise over the
+    # current episode would have changed, or None when none would.
+    memory_noise_note_provider: Optional[Callable[[], Optional[str]]] = None
     # Installed with it: the fitted program the joint draws come from
     # (the digest of its simulator.py) and the temperature they are drawn
     # at, or None while they come from the prior.
@@ -226,6 +306,16 @@ class ToolContext:
     joint_draws_provider: Optional[Callable[..., List[Tuple[Dict[str, float],
                                                             State]]]] = None
     joint_fractions_provider: Optional[Callable[[], Dict[Any, float]]] = None
+    # What the agent would observe during one draw of a rehearsal, from the
+    # draw's start, whether it starts at the current observation, and its
+    # number: a plan function chooses its lines from that.
+    branch_observer_provider: Optional[Callable[[State, bool, int],
+                                                BranchObserver]] = None
+    # Under belief_keep_cut_ranges, up to ``num`` changes of one parameter
+    # each, to a value its declared range no longer holds and the
+    # recordings allow: a rehearsal's added draws.
+    added_draws_provider: Optional[Callable[[int], List[Dict[str,
+                                                             float]]]] = None
     # Which parameter names the env applies (the rest are rule parameters,
     # read through joint_draw_scope), the scope itself, and the current
     # episode's recorded frames and step labels for scoring a rehearsal

@@ -27,7 +27,7 @@ from predicators.code_sim_learning.utils import read_residual_env, \
 from predicators.envs import create_new_env
 from predicators.ground_truth_models.balloons.gt_simulator_env import \
     BalloonsResidualEnv
-from predicators.structs import State
+from predicators.structs import Dataset, State
 
 # A candidate simulator.py that re-exports the balloons subclass as its
 # RESIDUAL_ENV - the minimal well-formed subclass-form artifact. The
@@ -178,6 +178,8 @@ def _bare_approach(monkeypatch):
     monkeypatch.setattr(AgentSimLearningApproach,
                         "_make_probe_process_model_factory", lambda self: None)
     approach = AgentSimLearningApproach.__new__(AgentSimLearningApproach)
+    approach._offline_dataset = Dataset([])
+    approach._online_trajectories = []
     approach._base_env = create_new_env("pybullet_balloons",
                                         do_cache=False,
                                         use_gui=False,

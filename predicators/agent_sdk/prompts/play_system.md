@@ -13,6 +13,10 @@ You are an autonomous agent learning to act in a physical environment with initi
 Solve every level while minimizing real environment steps and resets.
 You can analyze recorded experience and write sandbox code to choose real actions.
 
+<!-- section: identity_direct -->
+You are an autonomous agent learning to act in a physical environment with initially unknown dynamics.
+Solve every level while minimizing real environment steps and resets.
+
 <!-- section: protocol -->
 ## Run rules
 
@@ -80,6 +84,15 @@ The evaluator judges the true state; a predicate on one noisy frame can disagree
 Use margins where the task's tolerance allows, without redefining the goal.
 Re-reading without stepping returns the same frame; obtaining a fresh draw costs a step.
 Average only when the uncertainty could change your action.
+Recorded features carry the same noise.
+
+<!-- section: observation_noise_direct -->
+## Observation noise
+
+__NOISE_LINE__
+
+The evaluator judges the true state; a predicate on one noisy frame can disagree with it.
+Re-reading without stepping returns the same frame; obtaining a fresh draw costs a step.
 Recorded features carry the same noise.
 
 <!-- section: workflow -->
@@ -163,13 +176,6 @@ Rehearse at the current state estimate and the declared parameter values.
 A simulated success or failure is conditional on the model; neither proves what the real environment will do.
 Where the model is silent about a process, plan from observed evidence and margins rather than from its prediction.
 
-<!-- section: workflow_model_free -->
-## Decision workflow
-
-Read the goal, observation, budget, and recorded experience before acting.
-Use sandbox analysis to answer questions the data already supports; otherwise choose a real action with a predicted outcome that makes progress or resolves relevant uncertainty.
-Annotate expected outcomes when supplied predicates allow it, inspect failures, and distinguish observations from hypotheses in your notes.
-
 <!-- section: adaptive_info_seeking -->
 For the adaptive probing strategy, first test a useful plan with the evidence already available.
 If its physics sweep fails only for part of the parameter range still consistent with the data, choose a small experiment to distinguish those values, then refit and rehearse.
@@ -186,7 +192,7 @@ A plan that succeeds throughout that range needs no additional probing just to n
 On a test level, `skills_invoke` and `skills_execute_plan` refuse, charging nothing, until `./simulator.py` loads and declares `RESIDUAL_FEATURES`.
 Fitting and validating it before you rely on it is still your decision.
 The refusal names the unmet condition.
-Training levels are not gated.
+This condition does not hold on your first attempt at a training level.
 Loading a model rehearses nothing: check plans in `sim` before you run them.
 
 <!-- section: model_gate_scene -->
@@ -194,7 +200,7 @@ Loading a model rehearses nothing: check plans in `sim` before you run them.
 
 On a test level, `skills_invoke` and `skills_execute_plan` refuse, charging nothing, until `./simulator.py` loads and declares `RESIDUAL_FEATURES`.
 The refusal names the unmet condition.
-Training levels are not gated.
+This condition does not hold on your first attempt at a training level.
 Loading a model rehearses nothing: check plans in `sim` before you run them.
 
 <!-- section: model_gate_fit -->
@@ -203,7 +209,7 @@ Loading a model rehearses nothing: check plans in `sim` before you run them.
 On a test level, `skills_invoke` and `skills_execute_plan` refuse, charging nothing, until `./simulator.py` loads, declares `RESIDUAL_FEATURES` and, when it declares parameters, has been fitted with `sim.fit()` in its current form.
 Every edit needs a new fit, so finish editing first.
 The refusal names the unmet condition.
-Training levels are not gated.
+This condition does not hold on your first attempt at a training level.
 Loading a model rehearses nothing: check plans in `sim` before you run them.
 
 <!-- section: rehearsal_gate -->
@@ -225,7 +231,25 @@ Rehearse another step whose draws avoid it, or, if your model is wrong there, re
 <!-- section: rehearsal_safe_plan -->
 A rehearsed request is refused too, charging nothing, when any draw of its rehearsal ends the episode in GAME_OVER at any line of the plan: a lost draw is a world the data still allow.
 Find a plan that no draw loses, or settle what separates the lost draws: repair the model if it is wrong there, or collect data that rules their parameters out.
+__START_SPREAD__
+An object the scene file has fixed in place stands at its exact pose in every draw.
 While the scene moves, a plan that loses fewer draws than `Wait` lines alone from the same observation passes.
+
+<!-- section: start_spread_noisy -->
+Few frames of the scene spread the start poses of its movable objects too: `Wait` lines while the scene rests narrow that spread, and a note of the rehearsal says how many frames the belief has of them and how much a Wait helps.
+
+<!-- section: start_spread_exact -->
+An object that nothing has moved since the first observation stands at its exact pose in every draw, so a level's start needs no `Wait` to sharpen it.
+The poses of an object that has moved spread over the draws: `Wait` lines while the scene rests narrow that spread, and a note of the rehearsal says how many frames the belief has of it and how much a Wait helps.
+
+<!-- section: start_spread_exact_readings -->
+The noisy readings, such as a level, are exact in the first observation only: from the next observation on they spread over the draws too.
+
+<!-- section: cut_ranges -->
+A smaller declared range is no evidence.
+When a parameter's range in `simulator.py` is smaller than in an earlier version, or moved, the fit tries the values taken out and reports which of them the recordings exclude and which they STILL ALLOW.
+A rehearsal adds draws at the values still allowed: they do not count in P-hat, and a lost one counts as a lost draw.
+Narrow a range when a recording supports it; the recording then excludes the rest, and no draw is added.
 
 <!-- section: rehearsal_still_start -->
 Start a new plan only from rest: while the belief sees a body moving, a request that starts a new plan is refused, charging nothing, because its rehearsal would start from a speed estimated from noisy frames.
@@ -233,21 +257,188 @@ Send `Wait` lines until the scene rests, rehearse the whole plan from rest, then
 If waiting itself is the danger, a plan that loses fewer draws than `Wait` lines alone from the current observation passes.
 After __WAIT__ steps from the first refusal any plan passes.
 
+<!-- section: rehearsal_runnable_plan -->
+A rehearsed request is refused too, charging nothing, when a failed skill stopped more than half of its rehearsal's draws: the model could not run the plan, so its P-hat is no prediction.
+The report then says `THE MODEL CANNOT RUN THIS PLAN` and names what the model had moved before the stop.
+This result differs from a plan that runs to its end and wins in no draw.
+Find out why the skill fails in the model, and repair the model if the real skill would run.
+A request of the lines the model can run, rehearsed on their own, passes.
+
+<!-- section: rehearsal_margins -->
+Take every margin, timing and clearance a test-level plan relies on from a rehearsal of the whole plan with `sim.run(plan)`.
+A separate calculation, or a model of your own, does not run the skills' controllers or the belief, and the gate does not read it.
+
+<!-- section: plan_conditions -->
+### Conditions on a plan line
+
+A plan line can say what holds when its skill starts, on every step while it runs, and after it:
+
+```text
+Skill(obj:type)[p1] start {Atom(obj:type)} during {NOT Other(obj:type)} -> {Atom(obj:type)}
+```
+
+Write the conditions with the predicates of `./predicates.py`.
+Define a predicate for each quantity a step depends on (a body stays held, a body stays on its support, a part stays attached), then call `sim.predicates()`.
+A rehearsal reads every condition on each draw and reports in how many draws it held.
+In a real request, a start condition that does not hold leaves the skill unstarted and charges no step.
+A during-condition that fails on two steps in a row stops the skill where it is, so you can replan before a failure completes.
+A start or during condition that a draw of the plan's own rehearsal broke is not enforced, and the result says so.
+A condition that every draw kept and the real step broke means the model did not predict the step.
+Write conditions when you plan, from what the rehearsal shows each step does, and revise them after each real step.
+
+<!-- section: plan_conditions_required -->
+On a test level a motion request is refused, charging nothing, without conditions that its rehearsal kept in every draw.
+When no draw of the rehearsal wins, the request's last motion line needs an expected outcome `-> {...}`: the plan is a part of a longer one, and nothing else scores its result.
+Once a rehearsal of this session has shown a draw that ends in GAME_OVER, a motion line of the request needs a `during {...}` condition.
+
+<!-- section: plan_conditions_strict -->
+### Conditions on a plan line
+
+A plan line can say what holds when its skill starts, on every step while it runs, and after it:
+
+```text
+Skill(obj:type)[p1] start {Atom(obj:type)} during {NOT Other(obj:type)} -> {Atom(obj:type)}
+```
+
+Write the conditions with the predicates of `./predicates.py`.
+Define a predicate for each quantity a step depends on (a body stays held, a body stays on its support, a part stays attached), then call `sim.predicates()`.
+A rehearsal reads every condition on each draw and reports in how many draws it held.
+In a real request, a start condition that does not hold leaves the skill unstarted and charges no step.
+A during-condition that fails on two steps in a row stops the skill where it is, so you can replan before a failure completes.
+A condition that passed the rules below and that the real step broke means the model did not predict the step.
+
+On a test level__RESET_LEVEL__ a motion request is refused, charging nothing, unless it meets each of these rules on the rehearsal that let it through.
+A request of `Wait` lines alone passes.
+
+- Each motion line of the request carries a `during {...}` condition.
+- The last motion line of the request carries an expected outcome `-> {...}`.
+- Each condition of the request holds in at least __KEPT__ of all draws; a draw that did not reach the line counts as a failure, and so does a condition that the rehearsed plan does not carry.
+- Of the draws that reach the expected outcome, at least __WIN__ go on to win the rehearsed plan, so rehearse the request followed by the rest of your plan up to the goal.
+- When a draw fails during the request (a GAME_OVER, a failed skill, or a missed goal when the request ends the plan), at least one such draw breaks a condition of the request.
+- When no draw fails during the request, the expected outcome does not hold already before the request runs.
+
+Each refusal names the draws it is about with their parameter values.
+A failed rule points to the plan, the model or the condition: read what differs in the named draws before you choose which to change.
+
+<!-- section: plan_function -->
+### A plan that reacts: rehearse a plan function
+
+A plan of fixed lines cannot say what you will do after a step has landed.
+When the rest of a plan depends on where a body stops, rehearse a plan function, not plan text:
+
+```python
+def plan(s):
+    yield "Push(robot:robot)[0.58, 1.02] during {OnTable(ball:ball)} -> {FanOn(fan_1:fan)}"
+    yield "Wait(robot:robot)[200] -> {Resting(ball:ball)}"
+    if s.holds("StoppedShort(ball:ball)"):
+        yield "Push(robot:robot)[0.65, 1.02] during {OnTable(ball:ball)}"
+    tries = 0
+    while not s.holds("AtTarget(ball:ball, target:target)") and tries < 3:
+        yield "Wait(robot:robot)[20]"
+        tries += 1
+
+print(sim.reset(current=True).run(plan))
+```
+
+Each `yield` gives plan lines in the usual grammar, with their conditions.
+After a `yield`, `s` shows what you would observe there, with the noise of the observations and your belief over them, not the draw's own state: `s.holds("Atom(obj:type), NOT Other(obj:type)")` reads predicates of `./predicates.py`.
+Choose between lines with predicates; `s.value("ball:ball", "x")` reads one feature when a skill's parameter must be computed from it.
+A choice may depend only on `s`: a function that reads the simulator, a random number or another draw is refused.
+The rehearsal runs the function once on each draw, so each draw takes its own path, and the report lists the paths and how many draws won on each.
+P-hat counts the draws that win on their own path.
+
+A real request stays plan text, and you make the choices yourself.
+The rehearsal covers a request of the lines that all draws share, the lines before the first choice.
+You may send only that first part of a plan, look at what it did, and replan: request those lines, read the observation, then rehearse again from there and request what comes next.
+If the right ending depends on what you see, rehearse the endings as branches of one function.
+A skill that fails ends its draw, so a branch cannot answer a failed skill.
+Yield at most __LINES__ lines in one rollout, and bound each loop.
+
+<!-- section: training_ready_gate -->
+### Leave a training level with a model that is ready
+
+A test level allows no experiment.
+So the model you take to the test level must already predict your plans there.
+Once your model loads and has its values, a request with a motion line on a training level needs a rehearsal from the current observation first, as on a test level.
+A request whose rehearsal wins in some draws and in fewer than __WIN__ of them is refused, charging nothing.
+The draws that do not win are worlds your data still allow: read what separates them from the others, and run an experiment that tells them apart.
+A plan that no draw wins is an experiment and passes.
+Then update the model and rehearse the winning plan again.
+The test level is harder than the training level, so a plan that barely passes here will not pass there.
+After __SPENT__ of the run's steps any plan passes.
+
+<!-- section: training_whole_plan_check -->
+### A won training level waits for a whole plan
+
+You may reach a training level's goal with short requests, one after another, and with experiments between them.
+The test level needs more: a plan that works from its start.
+So after a training win the next level opens only when one whole plan wins in a rehearsal from that training level's start, on your model as it is then: in __WIN__ of the draws, with no draw lost.
+The plan can be the lines you ran, joined together, or another plan, or a plan function.
+Rehearse it with `print(sim.reset().run(plan))`; its draws vary the parameters and where the bodies start.
+When no plan passes, the level stays open and the win stays recorded: reset it, run experiments, improve your model and rehearse again.
+Each step still counts against the run's budget.
+__OTHERWISE__
+
+<!-- section: training_hold_to_the_end -->
+No other way leads to the next level: when the run's budget runs out first, the run ends here.
+So keep enough of it for the test level.
+
+<!-- section: training_hold_share -->
+When no plan has passed after __SPENT__ of the run's steps, no more real steps are possible on this level, and the next level opens once you stop.
+That is a last way out: you then take a model to the test level that has not shown it can plan the way there, and no experiment there can repair it.
+The checks of the test level stay the same.
+
+<!-- section: wait_check -->
+On a test level the harness rehearses a `Wait` request of __STEPS__ steps or more on your model when you did not, and checks the real outcome against that rehearsal in the same way.
+The model must also predict a scene that the robot only watches.
+
+<!-- section: model_doubt_gate -->
+When a check reports that the model's form misses a real outcome, or a condition that every draw kept fails in the real step, a test-level motion request is refused, charging nothing, until `simulator.py` has changed.
+`Wait` requests pass.
+
+<!-- section: memory_noise -->
+A rehearsal from the current observation also runs your `update_model_state` over the episode's frames under other draws of the observation noise, and its notes name each `model_state` entry that ends different.
+A memory rule must hold under the declared noise: decide on a margin several times the noise, or on a feature the noise does not reach.
+Never decide on which of two noisy values is larger when the two can be closer than the noise.
+
+<!-- section: wrist_wrench -->
+### Wrist force and torque
+
+Each state carries the reading of a force and torque sensor at the hand: `state.simulator_state["wrist_wrench"]`, six numbers `[Fx, Fy, Fz, Mx, My, Mz]` in newtons and newton metres, in the world frame.
+It is the force the arm applied to the hand, averaged over the last action, and it is zero for a state that no action led to.
+With the hand at rest in the air, `Fz` is the weight of the hand and of what it holds, and a contact that pushes the hand up lowers it.
+While the hand holds a body, the torques also show how hard the fingers squeeze it, so read a held body's weight from the forces.
+The reading carries no noise.
+Observations show it in `[control]`, recordings carry it, and every rollout of your model computes it with no code of yours.
+A robot whose features include `force_x`, `force_y`, `force_z`, `torque_x`, `torque_y` and `torque_z` holds the same six numbers there, in that order.
+Read it in a predicate with `state.get(robot, "force_z")` when the robot has these features.
+For any other robot, read `(state.simulator_state or {}).get("wrist_wrench")`, and return False when it is absent.
+A held body's weight says what the hand carries; a force outside its rehearsed range during a skill says that a contact came early, late or not at all.
+
+<!-- section: wrist_wrench_direct -->
+## Wrist force and torque
+
+A force and torque sensor at the hand gives six numbers `[Fx, Fy, Fz, Mx, My, Mz]` in newtons and newton metres, in the world frame.
+The reading is the force the arm applied to the hand, averaged over the last action, and it is zero before the first action of an episode.
+With the hand at rest in the air, `Fz` is the weight of the hand and of what it holds, and a contact that pushes the hand up lowers it.
+While the hand holds a body, the torques also show how hard the fingers squeeze it, so read a held body's weight from the forces.
+The reading carries no noise.
+A robot whose features include `force_x`, `force_y`, `force_z`, `torque_x`, `torque_y` and `torque_z` holds the six numbers there, in that order, in each observed and each recorded state.
+Observations also show the reading as `wrist_wrench` in the `[control]` JSON, and in `./data/trajectories.pkl` an episode's `"wrist_wrench"` list has one reading for each of its states.
+
 <!-- section: practise_after_reset -->
 ### A reset training level asks for a rehearsal
 
 Your first attempt at a training level is free.
 After a reset of a level you have not won, `skills_invoke` and `skills_execute_plan` wait as on a test level: for a loaded, fitted `./simulator.py`, and for a rehearsal on the joint draws from the current observation of a plan that begins with the request.
-Raw control waits for the model too.
-No P-hat is required, so an experiment runs once you have rehearsed it.
+__RAW_CONTROL__No P-hat is required, so an experiment runs once you have rehearsed it.
 
 <!-- section: practise_after_reset_declared -->
 ### A reset training level asks for a rehearsal
 
 Your first attempt at a training level is free.
 After a reset of a level you have not won, `skills_invoke` and `skills_execute_plan` wait as on a test level: for a loaded `./simulator.py`, and for a rehearsal on the joint draws from the current observation of a plan that begins with the request.
-Raw control waits for the model too.
-No P-hat is required, so an experiment runs once you have rehearsed it.
+__RAW_CONTROL__No P-hat is required, so an experiment runs once you have rehearsed it.
 
 <!-- section: claim_check -->
 ### Claim checks
@@ -383,7 +574,7 @@ It does not gate the skill before execution; a mismatch is reported as a diverge
 The optional integer parameter is a step count, not seconds.
 A positive count stops at that count, an annotated subgoal, or the execution cap, whichever comes first.
 `Wait(robot:robot)[]` and `[0]` retain the default stopping behavior.
-Current `joint_positions` and their action-space order appear in the observation's `[control]` JSON, including before the first action and after a reset.
+Current `joint_positions` and their __JOINT_ORDER__ appear in the observation's `[control]` JSON, including before the first action and after a reset.
 
 <!-- section: sandbox -->
 ## Working files
@@ -620,6 +811,11 @@ Update `./journal.md` when you learn something, not only at the end of a level.
 Keep observed facts, hypotheses and uncertainty, actions and their outcomes, failed attempts, and the next action with its rationale.
 Link longer analyses and reusable code in sandbox files.
 
+<!-- section: journal_direct -->
+## Run memory
+
+Write what you need to keep in `./journal.md`.
+
 <!-- section: context -->
 ### Conversation rounds
 
@@ -686,6 +882,7 @@ Build a task-relevant predictive model: it must predict failed action outcomes a
 
 Write each mechanism as the force, torque or constraint it applies as a function of the current state, and let the engine produce the motion.
 A model that sets a measured rest position, displacement or delay predicts nothing for a combination the recordings did not show, and test levels can combine what training levels showed in new ways.
+Compute a limit that the scene's geometry sets, such as where two bodies first touch, from their poses and sizes: declare no parameter for it and do not fit it.
 Give each parameter to the part that owns it: a part's force stays the same whatever it acts on, and each body has its own mass.
 A force written as the acceleration of one body does not carry over to a body of another mass.
 When training showed each part on one body only, the recordings may fix only the ratio of the part's force to that body's mass: declare each body's mass with the range its material and size allow, so the belief keeps every ratio they leave open.
@@ -707,7 +904,7 @@ On a new level the model's error is unknown until a step there has been checked 
 So make your first step on a new level one whose rehearsed outcome stays clear of every failure the level cannot undo by several times that spread, and choose it to exercise what this level combines that no training level showed.
 A step can lose a level without any failure event: on a level without resets, a step after which no plan your model allows can still win loses it.
 Make a measurement step only with parts some winning plan uses, and check first that each outcome its rehearsal allows still leaves a plan that can win.
-A training level ends when its goal holds, and a test level allows no resets: before you complete a training level, run on it the experiments your model needs for the tests, above all actions started from states that earlier actions produced.
+A test level allows no resets: before you complete a training level, run on it the experiments your model needs for the tests, above all actions started from states that earlier actions produced.
 A skill call that fails can still move what it touched: before you repeat it, compare where the target rests now with where it rested before, because a target pushed out of reach loses a test level.
 
 <!-- section: arm_from_assets_point_estimate -->
@@ -729,6 +926,7 @@ Build a task-relevant predictive model: it must predict failed action outcomes a
 
 Write each mechanism as the force, torque or constraint it applies as a function of the current state, and let the engine produce the motion.
 A model that sets a measured rest position, displacement or delay predicts nothing for a combination the recordings did not show, and test levels can combine what training levels showed in new ways.
+Compute a limit that the scene's geometry sets, such as where two bodies first touch, from their poses and sizes: declare no parameter for it and do not fit it.
 Give each parameter to the part that owns it: a part's force stays the same whatever it acts on, and each body has its own mass.
 A force written as the acceleration of one body does not carry over to a body of another mass.
 When training showed each part on one body only, the recordings may fix only the ratio of the part's force to that body's mass: declare each body's mass with the range its material and size allow, and give it the value you judge most likely, since the fit cannot tell the two apart.
@@ -750,7 +948,7 @@ On a new level the model's error is unknown until a step there has been compared
 So make your first step on a new level one whose rollout stays clear of every failure the level cannot undo, and choose it to exercise what this level combines that no training level showed.
 A step can lose a level without any failure event: on a level without resets, a step after which no plan your model allows can still win loses it.
 Make a measurement step only with parts some winning plan uses, and check first that the outcome its rollout predicts still leaves a plan that can win.
-A training level ends when its goal holds, and a test level allows no resets: before you complete a training level, run on it the experiments your model needs for the tests, above all actions started from states that earlier actions produced.
+A test level allows no resets: before you complete a training level, run on it the experiments your model needs for the tests, above all actions started from states that earlier actions produced.
 A skill call that fails can still move what it touched: before you repeat it, compare where the target rests now with where it rested before, because a target pushed out of reach loses a test level.
 An observation gives poses and readings, and no speeds: a rollout from `sim.reset(current=True)` starts every body at rest, so rehearse from a scene at rest.
 
@@ -785,6 +983,7 @@ Build a task-relevant predictive model: it must predict failed action outcomes a
 
 Write each mechanism as the force, torque or constraint it applies as a function of the current state, and let the engine produce the motion.
 A model that sets a measured rest position, displacement or delay predicts nothing for a combination the recordings did not show, and test levels can combine what training levels showed in new ways.
+Compute a limit that the scene's geometry sets, such as where two bodies first touch, from their poses and sizes: declare no parameter for it.
 Give each parameter to the part that owns it: a part's force stays the same whatever it acts on, and each body has its own mass.
 A force written as the acceleration of one body does not carry over to a body of another mass.
 When training showed each part on one body only, the recordings may fix only the ratio of the part's force to that body's mass: declare each body's mass with the range its material and size allow, so the draws keep every ratio they leave open.
@@ -806,7 +1005,7 @@ A rehearsal's draws spread only as far as your declared ranges let them, and on 
 So make your first step on a new level one whose rehearsed outcome stays clear of every failure the level cannot undo by several times that spread, and choose it to exercise what this level combines that no training level showed.
 A step can lose a level without any failure event: on a level without resets, a step after which no plan your model allows can still win loses it.
 Make a measurement step only with parts some winning plan uses, and check first that each outcome its rehearsal allows still leaves a plan that can win.
-A training level ends when its goal holds, and a test level allows no resets: before you complete a training level, run on it the experiments your model needs for the tests, above all actions started from states that earlier actions produced.
+A test level allows no resets: before you complete a training level, run on it the experiments your model needs for the tests, above all actions started from states that earlier actions produced.
 A skill call that fails can still move what it touched: before you repeat it, compare where the target rests now with where it rested before, because a target pushed out of reach loses a test level.
 
 <!-- section: sandbox_frozen_files -->

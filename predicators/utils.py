@@ -220,6 +220,25 @@ def entropy(p: float) -> float:
     return -(p * np.log2(p) + (1 - p) * np.log2(1 - p))
 
 
+def held_object(state: State) -> Optional[Object]:
+    """The object the state marks as held (``is_held`` above one half), or None
+    when the hand is empty."""
+    for obj in state:
+        if "is_held" in obj.type.feature_names and \
+                state.get(obj, "is_held") > 0.5:
+            return obj
+    return None
+
+
+# Robot features that hold the reading of the hand's force and torque
+# sensor over the last action, in newtons and newton metres, in the world
+# frame (see PyBulletEnv._read_wrist_wrench). A robot type that lists them
+# shows the reading in its state; the reading is zero when
+# CFG.pybullet_wrist_wrench is off.
+WRIST_WRENCH_FEATURES = ("force_x", "force_y", "force_z", "torque_x",
+                         "torque_y", "torque_z")
+
+
 def create_state_from_dict(data: Dict[Object, Dict[str, float]],
                            simulator_state: Optional[Any] = None) -> State:
     """Small utility to generate a state from a dictionary `data` of individual
@@ -232,6 +251,12 @@ def create_state_from_dict(data: Dict[Object, Dict[str, float]],
     for obj, obj_data in data.items():
         obj_vec = []
         for feat in obj.type.feature_names:
+            if feat in WRIST_WRENCH_FEATURES and feat not in obj_data:
+                # A state built without a reading of the hand's force and
+                # torque sensor carries none: it reads zero, as the first
+                # state of an episode does.
+                obj_vec.append(0.0)
+                continue
             obj_vec.append(obj_data[feat])
         state_dict[obj] = np.array(obj_vec)
     return State(state_dict, simulator_state)
@@ -1583,6 +1608,12 @@ class ExceptionWithInfo(Exception):
             info = {}
         assert isinstance(info, dict)
         self.info = info
+
+
+# The key of an option failure's ``info`` for the reason an agent may read. It
+# says what kind of thing went wrong and gives no contact or distance the
+# agent could not see.
+PUBLIC_REASON = "public_reason"
 
 
 class OptionExecutionFailure(ExceptionWithInfo):

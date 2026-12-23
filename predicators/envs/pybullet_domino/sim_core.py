@@ -39,6 +39,7 @@ from typing import Any, ClassVar, Dict, FrozenSet, List, Optional, Sequence, \
 import numpy as np
 import pybullet as p
 
+from predicators import utils
 from predicators.envs.pybullet_domino.components.base_component import \
     DominoEnvComponent
 from predicators.envs.pybullet_domino.components.domino_bodies import \
@@ -127,8 +128,10 @@ class PyBulletDominoBaseEnv(PyBulletEnv):
     pos_gap: ClassVar[float] = 0.098  # domino_width * 1.4, computed value
 
     # Type definitions
-    _robot_type = Type("robot",
-                       ["x", "y", "z", "fingers", "roll", "tilt", "wrist"],
+    _robot_type = Type("robot", [
+        "x", "y", "z", "fingers", "roll", "tilt", "wrist",
+        *utils.WRIST_WRENCH_FEATURES
+    ],
                        angular_features=["roll", "tilt", "wrist"])
     _out_of_view_xy: ClassVar[Sequence[float]] = [10.0, 10.0]
 

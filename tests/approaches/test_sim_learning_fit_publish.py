@@ -19,11 +19,14 @@ from predicators.approaches.agent_sim_learning_approach import \
 from predicators.code_sim_learning.fit_space import FitResult, ParamSpec
 from predicators.code_sim_learning.parameter_belief import BeliefConfig, \
     ParameterBelief, prior_belief
+from predicators.structs import Dataset
 
 
 def _approach() -> AgentSimLearningApproach:
     """Exercise the real publication/cache methods without launching an SDK."""
     approach = object.__new__(AgentSimLearningApproach)
+    approach._offline_dataset = Dataset([])
+    approach._online_trajectories = []
     approach._fitted_params = {}
     approach._tool_context = ToolContext()
     return approach

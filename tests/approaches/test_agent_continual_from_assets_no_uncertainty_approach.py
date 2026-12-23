@@ -228,6 +228,9 @@ REFUSED_SWITCHES = (
     "continual_rehearsal_gate",
     "continual_rehearsal_notes_gate",
     "continual_rehearsal_safe_plan",
+    "belief_keep_cut_ranges",
+    "continual_training_whole_plan_check",
+    "continual_training_experiment_hint",
     "continual_rehearsal_still_start",
     "continual_rehearsal_win_first",
     "continual_rehearsal_game_over_gate",
@@ -811,8 +814,6 @@ def test_what_the_agent_is_sent_names_nothing_the_arm_leaves_out(
             if path.suffix in (".py", ".json", ".urdf", ".md", ".txt"):
                 leaks = _withheld(path.read_text(), _KEPT + _REFERENCE_CODE)
                 assert not leaks, (path.name, leaks)
-        hold = [0.0] * env.action_space.shape[0]
-        read["env_step"] = _call(approach, "env_step", action=hold)
         read["env_observe"] = _call(approach, "env_observe")
         read["skills_list"] = _call(approach, "skills_list")
         return _result()
@@ -959,7 +960,11 @@ def test_agent_fits_and_acts_on_a_test_level_with_no_rehearsal_gate(
     The calls built on a belief are absent, and nothing the agent reads
     back names what the arm leaves out.
     """
-    env, approach = _make(tmp_path, continual_levels="test_only")
+    # The recording the fit reads is one raw step: this test's subject is the
+    # gate on skills, which has to hold before any skill has run.
+    env, approach = _make(tmp_path,
+                          continual_levels="test_only",
+                          continual_raw_control_disallowed="off")
     seen: List[str] = []
     read: Dict[str, str] = {}
     pick = "PickJug(robot:robot, jug0:jug)[0.05]"

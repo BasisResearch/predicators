@@ -43,6 +43,7 @@ def test_listings_hide_excluded_types() -> None:
         "fan_1": 3,
         "switch_1": 3
     },
+                             shows=lambda obj: True,
                              object_line=lambda obj: f"{obj.name}: smoothed")
     assert belief_object_lines(state, belief) == ["  fan_1: smoothed"]
     # So does the observation a raw-control policy reads.

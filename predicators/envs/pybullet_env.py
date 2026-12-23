@@ -404,6 +404,14 @@ class PyBulletEnv(BaseEnv):
         self._cmd_weld_constraints: Dict[FrozenSet[str], int] = {}
         # Persistent candidate-owned links, unlike one-action rule commands.
         self._model_attachment_pairs: Set[FrozenSet[str]] = set()
+        # Whether the last restore was with_restored_attachments's, so the
+        # simulate call that follows keeps what it found.
+        self._restored_for_attachments = False
+        # Under pybullet_wrist_wrench: the hand joint's reading over the
+        # last action (see _read_wrist_wrench), and the robot body and
+        # joint whose sensor is on.
+        self._wrist_wrench: Tuple[float, ...] = (0.0, ) * 6
+        self._wrist_sensor: Optional[Tuple[int, int]] = None
 
         # Set up all the static PyBullet content. With CFG.sim_gap the
         # live world (never a planning twin) is built with hidden
@@ -486,6 +494,9 @@ class PyBulletEnv(BaseEnv):
         # parameter sweeps for data nobody reads.
         self._contact_log: Optional[List[Tuple[int, int, int, int, int]]] = \
             None
+        # What the robot touched in the last action, as (body, link); None
+        # before the first action and in a world that does not note it.
+        self._action_touches: Optional[Set[Tuple[int, int]]] = None
         self._contact_step_count = 0
         self._contact_relevant_ids: Optional[Set[int]] = None
 
@@ -776,6 +787,34 @@ class PyBulletEnv(BaseEnv):
         """Hook run after each physics substep of a step; contacts live only
         until the next substep, so a brief one needs reading here."""
 
+    def _notes_robot_touches(self) -> bool:
+        """Whether this world's states carry what the robot touched: only those
+        of an agent's model do, which names the skills it is for."""
+        return CFG.rehearsal_contact_verdict and \
+            getattr(self, "_skill_env_name", None) is not None
+
+    def _note_robot_touches(self) -> None:
+        """Add this physics substep's robot contacts to the action's."""
+        assert self._action_touches is not None
+        for contact in p.getContactPoints(
+                bodyA=self._pybullet_robot.robot_id,
+                physicsClientId=self._physics_client_id):
+            self._action_touches.add((contact[2], contact[3]))
+
+    def _robot_touch_records(self) -> Tuple[Tuple[str, bool], ...]:
+        """The objects the robot touched in the last action, each with whether
+        a fingertip did (True) or another link (False)."""
+        robot = self._pybullet_robot
+        fingertips = {robot.left_finger_id, robot.right_finger_id}
+        names = {
+            obj.id: obj.name
+            for obj in self._objects if obj.id is not None
+        }
+        return tuple(
+            sorted({(names[body], link in fingertips)
+                    for body, link in self._action_touches or ()
+                    if body in names and body != robot.robot_id}))
+
     def _record_step_contacts(self) -> None:
         """Append this step's deduplicated contact pairs to the log."""
         assert self._contact_log is not None
@@ -832,6 +871,14 @@ class PyBulletEnv(BaseEnv):
           before any reset() (_current_observation is None).
         """
         state = self._keyed_by_own_objects(state)
+        self._restore_for_simulation(state)
+        # _step_once, NOT step: planning must never reach an attached executor.
+        return self._step_once(action)
+
+    def _restore_for_simulation(self, state: State) -> None:
+        """Hold ``state``, keyed by this env's objects, with the memory it
+        carries, before an action is simulated from it (see
+        :meth:`simulate`)."""
         # Observable equality deliberately ignores latent. Restore memory
         # independently, including a sibling node with identical body poses.
         if has_model_state(type(self)):
@@ -861,10 +908,41 @@ class PyBulletEnv(BaseEnv):
             self._pending_residual_commands = queued_commands
         else:
             # Sequential rollout: PyBullet already holds this state, so no
-            # reset happens and no feature is lost to reconstruction.
-            self._last_unreconstructible_features = []
-        # _step_once, NOT step: planning must never reach an attached executor.
-        return self._step_once(action)
+            # reset happens and no feature is lost to reconstruction. A
+            # state this env was restored to just before, to read its
+            # attachments (with_restored_attachments), keeps what that
+            # restore found.
+            if not self._restored_for_attachments:
+                self._last_unreconstructible_features = []
+        self._restored_for_attachments = False
+
+    def with_restored_attachments(self, state: State) -> State:
+        """``state``, or a copy that also carries the rigid attachments this
+        env holds once it is restored to it.
+
+        A model that infers welds in its memory realizes them when it is
+        restored (``restore_model_attachments``), so the states its
+        steps emit carry them. The state a rollout starts from is an
+        observation and carries none. A skill plans in its own simulator
+        from the state it is given, and without the records it took the
+        welded partners of a held body for loose obstacles in the first
+        plan after every reset. The option model therefore passes a
+        skill's start state through here.
+        """
+        sim_state = getattr(state, "simulator_state", None)
+        if not isinstance(sim_state, dict) or sim_state.get("command_welds"):
+            return state
+        self._restore_for_simulation(self._keyed_by_own_objects(state))
+        self._restored_for_attachments = True
+        welds = self._command_weld_records()
+        if not welds:
+            return state
+        carried = state.copy()
+        carried.simulator_state = dict(sim_state)
+        carried.simulator_state["command_welds"] = welds
+        carried.simulator_state["command_weld_frames"] = \
+            self._command_weld_frame_records()
+        return carried
 
     def step(self, action: Action, render_obs: bool = False) -> Observation:
         """Execute one environment step with the given action.
@@ -1011,6 +1089,17 @@ class PyBulletEnv(BaseEnv):
                 self._calibration.apply(self._physics_client_id,
                                         [self._pybullet_robot.robot_id],
                                         self._body_types())
+            wrenches: List[np.ndarray] = []
+            if CFG.pybullet_wrist_wrench:
+                # Before the first physics step: the engine fills a
+                # sensor only in the steps after it is on.
+                self._enable_wrist_sensor()
+            loads: List[np.ndarray] = []
+            weigh_held = (CFG.pybullet_wrist_wrench
+                          and self._held_constraint_id is not None)
+            momentum = self._hand_momentum()[1] if weigh_held else None
+            note_touches = self._notes_robot_touches()
+            self._action_touches = set() if note_touches else None
             for _ in range(CFG.pybullet_sim_steps_per_action):
                 # Residual physics commands act during this one action
                 # (applyExternalForce is cleared by each stepSimulation,
@@ -1020,7 +1109,20 @@ class PyBulletEnv(BaseEnv):
                 # Here, not in the overridable hook below: a subclass (an
                 # agent's scene model too) must not lose the hard stops.
                 hold_hard_stop_joints(self._physics_client_id)
+                if note_touches:
+                    self._note_robot_touches()
                 self._after_physics_substep()
+                if CFG.pybullet_wrist_wrench:
+                    wrenches.append(self._read_wrist_wrench())
+                if weigh_held:
+                    loads.append(self._load_on_hand())
+            if wrenches:
+                # The mean over the action's physics steps: a contact's
+                # first steps ring, and one physics step is no reading.
+                wrench = np.mean(wrenches, axis=0)
+                if momentum is not None:
+                    wrench[:3] = self._held_wrist_force(momentum, loads)
+                self._wrist_wrench = tuple(float(v) for v in wrench)
         # Consumed: commands act for exactly one action and expire
         # unless the residual simulator re-queues them post-step.
         self._pending_residual_commands = []
@@ -2006,6 +2108,23 @@ class PyBulletEnv(BaseEnv):
         # poses (see _restore_commanded_attachments); the ones cleared
         # above belonged to whatever state this env held before.
         self._restore_commanded_attachments(state)
+        # The wrist reading is of the action that led to the state: a
+        # state that carries none (an episode's first) reads zero.
+        # A robot whose features hold the reading carries it there; any
+        # other robot carries it beside the features.
+        reading: Optional[Sequence[float]]
+        if set(utils.WRIST_WRENCH_FEATURES) <= set(
+                self._robot.type.feature_names):
+            reading = [
+                state.get(self._robot, name)
+                for name in utils.WRIST_WRENCH_FEATURES
+            ]
+        else:
+            carried = getattr(state, "simulator_state", None)
+            reading = (carried.get("wrist_wrench") if isinstance(
+                carried, dict) else None)
+        self._wrist_wrench = (tuple(
+            float(v) for v in reading) if reading is not None else (0.0, ) * 6)
         # 5) Subclass-specific state always runs (idempotent and cheap).
         self._set_domain_specific_state(state)
         self.restore_model_state()
@@ -2658,11 +2777,141 @@ class PyBulletEnv(BaseEnv):
         # round-trips and a rollout resumed from it continues the motion
         # instead of dropping the body from rest.
         sim_state_dict["body_velocities"] = self._body_velocity_records()
+        if CFG.pybullet_wrist_wrench:
+            # The hand joint's reading over the last action rides along,
+            # so a restored state reads back what it carried.
+            sim_state_dict["wrist_wrench"] = self._wrist_wrench
+        if self._action_touches is not None:
+            sim_state_dict["robot_touches"] = self._robot_touch_records()
         pyb_state = PyBulletState(state.data,
                                   simulator_state=sim_state_dict,
                                   latent=copy.deepcopy(self._model_state)
                                   if has_model_state(type(self)) else None)
         return pyb_state
+
+    def _hand_joint(self) -> int:
+        """The joint that carries the hand: the parent of the left finger's
+        joint, so its reaction holds the hand, the fingers and whatever they
+        hold or touch."""
+        robot = self._pybullet_robot
+        return int(
+            p.getJointInfo(robot.robot_id,
+                           robot.left_finger_id,
+                           physicsClientId=self._physics_client_id)[16])
+
+    def _hand_links(self) -> List[int]:
+        """The links the hand joint carries: the hand, the fingers and whatever
+        else hangs from them."""
+        robot_id = self._pybullet_robot.robot_id
+        links = [self._hand_joint()]
+        # A child link has a higher index than its parent.
+        for link in range(
+                links[0] + 1,
+                p.getNumJoints(robot_id,
+                               physicsClientId=self._physics_client_id)):
+            parent = p.getJointInfo(
+                robot_id, link, physicsClientId=self._physics_client_id)[16]
+            if parent in links:
+                links.append(link)
+        return links
+
+    def _hand_momentum(self) -> Tuple[float, np.ndarray]:
+        """The mass (kg) and the linear momentum (kg m/s, world frame) of the
+        links the hand joint carries."""
+        robot_id = self._pybullet_robot.robot_id
+        total, momentum = 0.0, np.zeros(3)
+        for link in self._hand_links():
+            mass = p.getDynamicsInfo(
+                robot_id, link, physicsClientId=self._physics_client_id)[0]
+            velocity = p.getLinkState(
+                robot_id,
+                link,
+                computeLinkVelocity=1,
+                physicsClientId=self._physics_client_id)[6]
+            total += mass
+            momentum += mass * np.array(velocity)
+        return total, momentum
+
+    def _load_on_hand(self) -> np.ndarray:
+        """The force (N, world frame) that contacts and the grasp constraint
+        put on the hand in the last physics step."""
+        robot_id = self._pybullet_robot.robot_id
+        force = np.array(
+            p.getConstraintState(self._held_constraint_id,
+                                 physicsClientId=self._physics_client_id)[:3])
+        links = set(self._hand_links())
+        for contact in p.getContactPoints(
+                bodyA=robot_id, physicsClientId=self._physics_client_id):
+            if contact[2] == robot_id or contact[3] not in links:
+                continue
+            # Normal force along the normal towards the hand, then the two
+            # friction forces along their directions.
+            force += (np.array(contact[7]) * contact[9] +
+                      np.array(contact[11]) * contact[10] +
+                      np.array(contact[13]) * contact[12])
+        return force
+
+    def _enable_wrist_sensor(self) -> int:
+        """Turn the hand joint's force and torque sensor on, once per robot
+        body, and return the joint."""
+        robot = self._pybullet_robot
+        if self._wrist_sensor is None or \
+                self._wrist_sensor[0] != robot.robot_id:
+            joint = self._hand_joint()
+            p.enableJointForceTorqueSensor(
+                robot.robot_id,
+                joint,
+                True,
+                physicsClientId=self._physics_client_id)
+            self._wrist_sensor = (robot.robot_id, joint)
+        return self._wrist_sensor[1]
+
+    def _read_wrist_wrench(self) -> np.ndarray:
+        """The force (N) and torque (N m) the arm applies to the hand at the
+        hand joint after the last physics step, in the world frame: ``[Fx, Fy,
+        Fz, Mx, My, Mz]``.
+
+        With the hand at rest in the air, Fz is the weight of the hand
+        and of what it holds; a contact that pushes the hand up lowers
+        it. While a grasp constraint holds a body, ``step`` takes the
+        force from the hand's own balance instead (see
+        :meth:`_held_wrist_force`). The engine reports the joint's
+        reaction in the frame of the hand link, so it is rotated here.
+        The same function reads the real environment and a model of it.
+        """
+        robot = self._pybullet_robot
+        joint = self._enable_wrist_sensor()
+        reaction = np.array(p.getJointState(
+            robot.robot_id, joint, physicsClientId=self._physics_client_id)[2],
+                            dtype=float)
+        frame = p.getLinkState(robot.robot_id,
+                               joint,
+                               physicsClientId=self._physics_client_id)[5]
+        rotation = np.array(p.getMatrixFromQuaternion(frame)).reshape(3, 3)
+        return np.concatenate(
+            [rotation @ reaction[:3], rotation @ reaction[3:]])
+
+    def _held_wrist_force(self, before: np.ndarray,
+                          loads: Sequence[np.ndarray]) -> np.ndarray:
+        """The mean force (N, world frame) the arm applied to the hand over an
+        action, by the hand's balance: its change of momentum from ``before``,
+        its weight, and the mean of ``loads`` (:meth:`_load_on_hand` after each
+        physics step).
+
+        The engine's joint reaction leaves part of the grasp
+        constraint's force out. The fingers squeeze the body against
+        that constraint, so the reaction showed the squeeze: the same
+        block read between 0.6 and 5 times its weight. The torques stay
+        the engine's, squeeze included.
+        """
+        params = p.getPhysicsEngineParameters(
+            physicsClientId=self._physics_client_id)
+        gravity = np.array(
+            [params[f"gravityAcceleration{axis}"] for axis in ("X", "Y", "Z")])
+        mass, after = self._hand_momentum()
+        seconds = len(loads) * params["fixedTimeStep"]
+        return ((after - before) / seconds - mass * gravity -
+                np.mean(loads, axis=0))
 
     def _robot_base_pose_tuple(
         self
@@ -2699,6 +2948,12 @@ class PyBulletEnv(BaseEnv):
             r_dict["tilt"] = tilt
         if "wrist" in r_features:
             r_dict["wrist"] = wrist
+        # The hand's force and torque reading over the last action, for a
+        # robot type that lists it (zero with the sensor off).
+        for name, value in zip(utils.WRIST_WRENCH_FEATURES,
+                               self._wrist_wrench):
+            if name in r_features:
+                r_dict[name] = value
         return r_dict
 
     def _get_object_state_dict(self, obj: Object) -> Dict[str, float]:

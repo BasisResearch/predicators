@@ -90,13 +90,16 @@ class GlobalSettings:
     # per-episode GAME_OVER (tests of that path, ablations); the phased
     # loop's `horizon` is not read here.
     continual_episode_horizon: Optional[int] = None
-    # Whether the continual agents also get raw joint control: the
-    # env_step tool (one action vector of the env's action space). True
-    # keeps that side door open; False makes the comparison skills
-    # against skills, so a broken or missing skill cannot be worked
-    # around by one arm driving the joints by hand (the Sept 16, 2026
-    # Boil pilots).
-    continual_raw_control = True
+    # Where the continual agents are NOT allowed raw joint control, the
+    # env_step tool (one action vector of the env's action space):
+    # "all" (every level; no arm has the tool or reads of it, so skills
+    # and Wait lines are the only ways to act), "test" (the tool is
+    # refused on a test level, charging nothing), or "off" (allowed
+    # everywhere). "all" since 2026-12-22: no rehearsal covers a raw
+    # action, and in round es1 an agent drove by hand the test-level push
+    # that the rehearsal gate had refused (Balloons seed 0). The run's
+    # scorecard records the value.
+    continual_raw_control_disallowed = "all"
     # Whether the model arm (agent_continual) must have a deployable
     # ./simulator.py before it may invoke a skill on a TEST level. On,
     # skills_invoke and skills_execute_plan refuse on a test level,
@@ -104,7 +107,7 @@ class GlobalSettings:
     # declares RESIDUAL_FEATURES (what the round's end needs to deploy
     # it; fitting stays the agent's call). Train levels stay free for
     # evidence collection, and env_step is not gated
-    # (continual_raw_control governs that). Off keeps modelling
+    # (continual_raw_control_disallowed governs that). Off keeps modelling
     # advisory. The model-free arm has no model and is never gated.
     continual_require_model_on_test = False
     # Whether a model arm's skill requests on a TEST level wait for a
@@ -159,6 +162,120 @@ class GlobalSettings:
     # refusal, for a scene that never rests.
     continual_rehearsal_still_start = False
     continual_rehearsal_still_wait = 120
+    # Whether the rehearsal gate on a test level also refuses, charging
+    # nothing, a request whose rehearsal stopped at a failed skill in more
+    # than half of its draws: the model could not run the plan, so its
+    # P-hat says nothing about what the plan does. Round bal2's Balance
+    # seed 1 placed a beam after rehearsals in which every draw stopped at
+    # the Place line, and the real beam fell. A rehearsal's report then
+    # also says that the model cannot run the plan, apart from a plan that
+    # runs and no draw wins.
+    continual_rehearsal_runnable_plan = False
+    # Whether, while the rehearsal gate applies, the harness rehearses a
+    # request of Wait lines alone on the joint belief itself when the
+    # agent did not, so the predictive check also scores what the model
+    # says a waiting scene does. Needs continual_predictive_check. Round
+    # bal2's Balance seed 1 waited 115 steps with a glued beam in the
+    # gripper while its model held two loose blocks, and nothing compared
+    # the two. Waits shorter than continual_wait_check_min_steps are not
+    # rehearsed.
+    continual_wait_check = False
+    continual_wait_check_min_steps = 10
+    # Whether, while the rehearsal gate applies, a motion request waits,
+    # charging nothing, for a change of simulator.py after a real step
+    # showed that the model's form is wrong: a predictive check whose
+    # outcome no parameter value the belief allows comes near, or a
+    # condition of the plan that held in every draw and failed in the real
+    # step.
+    continual_model_doubt_gate = False
+    # Whether, while the rehearsal gate applies, a motion request waits,
+    # charging nothing, for conditions on its own plan lines that its
+    # rehearsal keeps: an expected outcome on its last motion line when no
+    # draw of the rehearsal wins (the plan is a part of a longer one, so
+    # nothing else scores its result), and a during-condition on a motion
+    # line once a rehearsal of the session has shown a draw that ends the
+    # episode in GAME_OVER. Round fc1's Fan seed 2 ran 13 switch calls on
+    # rehearsals at P-hat 0, and nothing compared a call's result with
+    # its rehearsal.
+    continual_plan_conditions_required = False
+    # The stricter form of continual_plan_conditions_required, which it
+    # replaces while both are on. A motion request then waits, charging
+    # nothing, on a test level and on a reset training level, until: its
+    # last motion line carries an expected outcome and each of its motion
+    # lines a during-condition; each condition it carries holds in at least
+    # continual_condition_kept_share of all draws of its rehearsal (a draw
+    # that does not reach the line counts as a failure); at least
+    # continual_rehearsal_win_share of the draws that reach its expected
+    # outcome go on to win the rehearsed plan; and a draw that fails during
+    # the request breaks one of its conditions. A condition that passes is
+    # enforced on the real step even when one draw broke it. Round mc1
+    # accepted 35 of 77 test-level plan requests at P-hat 0, and 28% of the
+    # accepted motion lines had no expected outcome.
+    continual_plan_conditions_strict = False
+    # Whether those stricter rules apply on test levels only. A reset
+    # training level then asks for what continual_practise_after_reset says:
+    # a model and a rehearsal, so an experiment passes once rehearsed, also
+    # one the model expects to lose. With the rules on, a model that wrongly
+    # rules out the winning plan refuses the experiment that would correct
+    # it: round es2's Balloons seed 0 could not free one balloon to measure
+    # its lift, because no draw went on to win. The rehearsal gate, the claim
+    # check, continual_training_ready_gate and
+    # continual_training_whole_plan_check do not change.
+    continual_strict_conditions_test_only = False
+    continual_condition_kept_share = 0.9
+    continual_rehearsal_win_share = 0.75
+    # Whether a motion request on a training level waits, charging
+    # nothing, when the plan of its rehearsal from the current observation
+    # wins in some draws and in fewer than continual_training_win_share of
+    # them. A training win ends the level, and a test level allows no
+    # experiment, so the model must be ready before the win. A plan no
+    # draw wins is an experiment and passes, as does a request without a
+    # rehearsal, and any plan once the run has used
+    # continual_training_ready_step_share of its steps. Round es1's Domino
+    # seed 2 won training in 296 steps at P-hat 0.81 and could not pass
+    # the test gate; seeds 0 and 1 left training at 0.94 and 1.0 and won.
+    continual_training_ready_gate = False
+    continual_training_win_share = 0.9
+    continual_training_ready_step_share = 0.5
+    # Whether a won training level is held until one whole plan, the one that
+    # won joined together or another, wins in a rehearsal from that level's
+    # start state (training_check.py): in continual_training_win_share of the
+    # draws, losing none. While it is held the agent can reset it, experiment
+    # and fit again. The win and its step count stay as recorded; later steps
+    # count against the run's budget.
+    continual_training_whole_plan_check = False
+    # The share of the run's steps after which such a hold ends without a
+    # passing plan: real requests are then refused, and the next level opens
+    # once the agent stops. It opens too when the agent's idle rounds run out.
+    # The agent is told that no plan passed and the scorecard keeps it
+    # (LevelCard.opened_unproven); no check of a test level changes. At 1.0
+    # nothing but a passing plan ends the hold: a run whose steps, time or
+    # idle rounds run out ends there, with the level won.
+    continual_training_hold_step_share = 1.0
+    # Whether such a rehearsal also names the parameters that the recordings
+    # have hardly narrowed and that change what the plan does, so that the
+    # agent knows what to measure next.
+    continual_training_experiment_hint = False
+    # Whether sim.run rehearses a plan function (agent_sdk/plan_function.py):
+    # a Python generator that yields plan lines and reads predicates between
+    # them, run once per draw, so a rehearsal can score a plan whose rest
+    # depends on where a step lands. A real request stays plan text; the
+    # rehearsal covers a request of the lines all draws share. Round es1's
+    # Fan seed 2 could not pass the test gate: its first stage left the ball
+    # within its window in 10 of 16 draws, and no fixed rest won in 12.
+    continual_plan_function = False
+    # The most lines a plan function may yield
+    # in one rollout of a rehearsal, so a loop cannot run away.
+    continual_plan_function_max_lines = 80
+    # How many other draws of the observation noise a rehearsal from the
+    # current observation replays the model's memory update on, over the
+    # current episode's frames; 0 for none. A rehearsal's notes then name
+    # each memory entry that ends different, in its discrete part, in a
+    # re-draw: the rule that writes it turns on the noise. In round bal2's
+    # Balance seed 1 the model took the nearest block as a weld's partner,
+    # two blocks were 1.3 mm apart in distance under 5 mm of noise, and
+    # the memory held half of the beam.
+    continual_memory_noise_redraws = 0
     # Whether a joint rehearsal's report also scores its rollout from the
     # belief mean, at the fit's point estimate (the values the planning
     # model runs at), with the task's evaluator as it scores a draw, and
@@ -260,6 +377,18 @@ class GlobalSettings:
     # of a rehearsal, so the rehearsal could not see the ball run off the
     # table).
     belief_keep_undeclared_materials = False
+    # Whether the values cut from a parameter's declared range since an
+    # earlier version of simulator.py stay in the rehearsal while the
+    # recordings allow them. Each fit tries the cut values and reports
+    # them; a rehearsal adds up to half as many draws again at the ones
+    # the recordings do not exclude. The added draws do not count in
+    # P-hat, and a lost one counts as a lost draw for
+    # continual_rehearsal_safe_plan. Off, a range the agent narrows takes
+    # the worlds outside it out of the rehearsal, whatever the reason:
+    # round es1's Balloons seed 1 moved a burst height's range from
+    # [0.95, 1.30] to [1.25, 1.45] with no burst recorded, its lost draws
+    # went to 0, and the real balloon burst below it.
+    belief_keep_cut_ranges = False
     # Whether a from-assets scene model gives each body it built as one box
     # or sphere the size its object's observation gives (x_len, y_len and
     # z_len, half_x, half_y and half_z, or radius), rebuilding the body when
@@ -300,8 +429,10 @@ class GlobalSettings:
     # measures error on the recordings it was fitted on; this measures it
     # on steps it had not seen.
     continual_predictive_check = False
-    # Active wall-clock cap per env run, in hours (6.5).
-    continual_wall_clock_hours = 48.0
+    # Active wall-clock cap per env run, in hours (6.5). 0 or None sets no
+    # limit, and then nothing an agent reads speaks of time; the run's
+    # active time is still recorded.
+    continual_wall_clock_hours: Optional[float] = 0.0
     # One directory per run (predicators/run/paths.py):
     # <continual_runs_dir>/<approach>/<experiment_id>/seed<k>/run_<stamp>/
     # holds the scorecard, the level recordings, the agent's files and
@@ -357,6 +488,14 @@ class GlobalSettings:
     # where the agent has to find the noise itself and the harness's
     # model tools know nothing about it either.
     continual_obs_noise_declared = True
+    # The first observation of every episode (a level's start, and again
+    # after each reset) is exact in every feature it shows; the later ones
+    # carry the noise, and what no observation shows stays hidden. The
+    # state belief keeps an object at that exact pose until something may
+    # have moved it, and a noisy reading that is no pose, such as a level,
+    # until the next observation (predicators/start_poses.py). For the
+    # state-based setting: a camera's first image is no exact pose.
+    continual_exact_first_observation = False
     # The execution-time belief (docs/uncertainty/design.md, sections
     # 3.3 and 3.6; predicators/observation_belief.py). Under a declared
     # channel the observation carries, beside the raw frame, the
@@ -636,6 +775,15 @@ class GlobalSettings:
     pybullet_camera_width = 335  # for high quality, use 1674
     pybullet_camera_height = 180  # for high quality, use 900
     pybullet_sim_steps_per_action = 20
+    # Whether each state of a PyBullet env carries the reading of a force
+    # and torque sensor at the robot's hand joint, as
+    # simulator_state["wrist_wrench"]: the force (N) and torque (N m) the
+    # arm applied to the hand, in the world frame, averaged over the
+    # physics steps of the action that led to the state, and zero for a
+    # state no action led to. The reading carries no observation noise.
+    # A model of the scene computes it with the same function, so a
+    # predicate that reads it holds a meaning in a rehearsal too.
+    pybullet_wrist_wrench = False
     pybullet_max_ik_iters = 100
     pybullet_ik_tol = 1e-3
     pybullet_robot = "fetch"
@@ -643,6 +791,11 @@ class GlobalSettings:
     # each robot's built-in default (Panda: 0.03). Lower it to clamp a thin
     # object the default gap is wider than (e.g. the real 0.029 m domino).
     pybullet_closed_fingers = None
+    # How many more planner seeds a skill tries when motion planning finds no
+    # path though neither the start nor the goal is in contact. In a model
+    # and in the real run alike; a request that failed on its path would
+    # otherwise need a new rehearsal before it could try again.
+    skill_motion_plan_extra_seeds = 0
     pybullet_birrt_num_attempts = 10
     pybullet_birrt_num_iters = 100
     pybullet_birrt_smooth_amt = 50
@@ -930,7 +1083,11 @@ class GlobalSettings:
     # MoveTo, MoveLinear, MoveUntilContact, Gripper, Wait - identical in
     # every env that implements GroundTruthOptionFactory.
     # get_primitive_skill_context, with the grasp points, push strokes
-    # and release moments left to the agent.
+    # and release moments left to the agent. "general" is the level
+    # between the two (skill_factories/general.py): the factories' own
+    # MoveTo, Pick, Place, Push and Wait, with the same motion in every
+    # env that supports the primitive library, and with the grasp,
+    # release and push poses given as parameters.
     skill_library = "composite"
     # EE yaw relative to the pushed object's yaw during Push. None (the
     # default) takes it from the robot.
@@ -1273,14 +1430,21 @@ class GlobalSettings:
     # = planning sim uses domino_true_friction (no mismatch).
     domino_planning_friction: Optional[float] = None
     # Whether the real env's cascade verdict reads the engine's contacts:
-    # when, from the first push on, the only robot contact with a domino
+    # when, from the winning push on, the only robot contact with a domino
     # is a fingertip on the pushed green, the real cascade stands with no
     # counterfactual replay, since a replay has no arm contact to remove.
     # Any other contact leaves the verdict to the replay. A knife-edge
     # link flips on the solver noise the replay's collision masks add:
     # round 31's seed 4 was rejected as "owed to the robot's body" though
-    # only a fingertip touched the green. Rehearsals always replay.
+    # only a fingertip touched the green. Rehearsals always replay, unless
+    # rehearsal_contact_verdict is on.
     domino_contact_verdict = False
+    # Whether a rollout in the agent's scene-built model gets the same rule
+    # under domino_contact_verdict: the model notes what its robot touched
+    # in each action, and a clean push needs no replay there either. Off:
+    # a rehearsal always replays, and with the general skill library it
+    # replays the canonical push, not the agent's.
+    rehearsal_contact_verdict = False
     # Whether the Domino goal text under domino_contact_verdict adds that
     # a rehearsal always makes the replay. An arm with no rehearsal of the
     # harness turns it off, and its goal text states the rule alone.
@@ -1388,6 +1552,27 @@ class GlobalSettings:
     fan_ramp_rise = 0.003
     # Extra exposed landing length, without moving the target or adding walls.
     fan_ramp_landing_extension = 0.10
+    # Additions to the last leg of the test course, both off by default.
+    # A slot of this width, in metres, in front of the target deck.
+    fan_test_slot_width = 0.0
+    # A second downhill ramp of this length, in metres, in front of the
+    # target deck (and of the slot, when there is one).
+    fan_test_second_ramp_length = 0.0
+    # The length of the target deck, in metres, the same on every test level.
+    # The deck then moves with the start row and the target stands 7 cm from
+    # its near end. At 0 the deck ends at a fixed far edge, so its length
+    # varies with the start row.
+    fan_test_deck_length = 0.0
+    # Mirror the test course left to right: its first ramp then descends
+    # toward -x, the opposite of the training level's ramp.
+    fan_test_mirror_x = False
+    # Give the target pad the rolling friction of the decks, so the pad
+    # does not brake a rolling ball harder than the deck around it.
+    fan_target_pad_rolls_as_deck = False
+    # Stand the far fan row this many metres farther back on the ramp
+    # course. At 0 a fan housing of that row stops a ball that overshoots
+    # the last deck; from about 0.06 the ball rolls off the deck and falls.
+    fan_far_row_setback = 0.0
     fan_train_num_pos_x = 3
     fan_train_num_pos_y = 3
     # The historical arena's test split was 6 x 6. The loc bounds in
@@ -1463,11 +1648,45 @@ class GlobalSettings:
     boil_num_burner_train = [1]
     boil_num_burner_test = [1]
     boil_water_fill_speed = 0.002
+    # A jug is full when its water reaches the rim, so the overflow count
+    # starts there. When False, a jug holds water to a fixed level that is
+    # 3 cm above its rim.
+    boil_jug_capacity_at_rim = False
+    # Each jug's wall height is drawn uniformly from a range, per jug and
+    # per task, and every jug carries it as its "height" feature. A jug is
+    # then full at its own rim, and counts as filled at the same fraction
+    # of its own capacity as the standard jug. Ranges are [low, high] in
+    # metres; the standard jug is 0.12.
+    boil_vary_jug_height = False
+    boil_jug_height_range_train = [0.10, 0.12]
+    boil_jug_height_range_test = [0.08, 0.12]
+    # Start every jug on a shelf, a board held above the table, and not on
+    # the table. boil_shelf_height is the height of the board's top face
+    # above the table, in metres.
+    boil_jugs_on_shelf = False
+    boil_shelf_height = 0.15
+    # A jug that is not held and drops by more than
+    # boil_jug_break_drop metres breaks, which loses the level. Each jug
+    # shows a "broken" feature.
+    boil_jug_breaks_on_fall = False
+    boil_jug_break_drop = 0.05
     # JugAtFaucet: max distance (m) between the jug centre and the faucet
     # outlet for water to enter the jug. The burner uses 0.05. At 0.1 a
     # jug visibly beside the spout still filled, and an agent that found
     # such a rim point in training carried it to the test and spilled.
     boil_faucet_align_threshold = 0.05
+    # Heat a jug loses per step while nothing heats it (off the burner,
+    # burner off, held, or below the fill line). 0 keeps the heat for good,
+    # so jugs can be boiled one after the other with no timing. Above 0, a
+    # boiled jug that waits for a second one falls off the boil unless it
+    # was heated past the boil point first.
+    boil_heat_decay = 0.0
+    # Hidden heat at which a jug boils over and spills, which loses the
+    # level. None stops the heat at the boil point (1.0), so a jug can sit
+    # on a lit burner for ever. With a value above 1.0 the heat keeps
+    # rising past the boil point, where bubbling_level shows nothing new
+    # (it is already 1), so the time to boil over has to be predicted.
+    boil_boil_over_heat: Optional[float] = None
     # For the mobile_fetch robot: park the base (x-aligned to each reach
     # target, a stand-off in front in y) before reaching, so the arm reaches
     # straight forward at a comfortable distance instead of sideways over the
@@ -1805,6 +2024,18 @@ class GlobalSettings:
 
     # option model parameters
     option_model_terminate_on_repeat = True
+    # Whether that stuck check also asks that the robot's joints did not
+    # move, for states that carry them. The observed features compare to
+    # three decimals, and an arm that carries a load moved its hand by
+    # less than a millimetre a step at the end of a Move phase while its
+    # joints still turned by 2 to 3 milliradians (round bal2, Balance
+    # seed 1: MoveTo "got stuck" after 9 actions and finishes in 16).
+    option_model_stuck_check_joints = True
+    # Whether the option model gives a skill a start state that carries
+    # the rigid attachments its simulator holds there. Without them the
+    # first plan after every reset took the welded partners of a held
+    # body for loose obstacles.
+    option_model_carry_attachments = True
     option_model_use_gui = False
 
     # parameters for abstract GNN approach
@@ -2203,6 +2434,35 @@ class GlobalSettings:
     # second. A finished bridge keeps creeping in idle play, so the
     # settle is a fixed time and never a wait for rest.
     bridge_goal_settle_substeps = 60
+
+    # Balance2 (the bridge scene with one narrow fixed leg): span counts
+    # for the train/test task distributions; the body pool is their max.
+    balance2_train_span_blocks = 2
+    balance2_test_span_blocks = 4
+    # Density of material 1 over the density of material 0. A block's
+    # mass is its density times its length.
+    balance2_density_ratio = 3.0
+    # Width of the fixed leg along the beam, in metres.
+    balance2_leg_width = 0.02
+    # Each span block's length is drawn from this range, in metres.
+    balance2_span_length_range = (0.06, 0.14)
+    # Certify a candidate balance only once every robot link is at least
+    # this far from every block, and after this many physics substeps of
+    # free settling (480 is two seconds).
+    balance2_goal_robot_clearance = 0.01
+    balance2_goal_settle_substeps = 480
+    # A balance counts once it has held for this many steps in a row with
+    # the robot clear. A beam that tips within the dwell falls while the
+    # episode still runs, so the level's fall rule applies to it.
+    balance2_goal_dwell_steps = 24
+    # Rolling friction of the gripper's finger pads. The span blocks have
+    # none, so that a beam on the leg is free to tip; the pads carry it so
+    # that a block does not roll in the grasp.
+    balance2_finger_rolling_friction = 0.01
+    # Whether the test goal fixes the order of the span blocks along the
+    # beam, with the block of the single material at one end of the row.
+    # Off: any order wins.
+    balance2_test_fixed_order = False
 
     # bridge policy parameters
     bridge_policy = "learned_ldl"  # default bridge policy
@@ -2771,6 +3031,14 @@ class GlobalSettings:
     # parameters, so under noise a rule that only fits the noise lowers
     # it while the SSE falls. Off: no evidence is computed or reported.
     code_sim_learning_fit_evidence = False
+    # Whether a fit reuses its replays between parameter points
+    # (replay_reuse.py). A point that differs only in declared parameters a
+    # replay did not read takes that replay's residuals, and a replay that
+    # still has to run takes the engine's answers from an earlier one for as
+    # long as it makes the same engine calls (physics_reuse.py). The
+    # residuals are the ones a plain replay would give, to the bit, so the
+    # fit is the same in less time.
+    code_sim_learning_reuse_replays = False
 
     # Ablations A6+A7 combined ("no uncertainty"): when False, nothing
     # consumes a posterior over the model parameters. The physics-margin sigma
@@ -2942,6 +3210,7 @@ class GlobalSettings:
                     # Bridge plans are long (up to ~27 options in the
                     # full variant), each option ~60-100 low-level steps.
                     "pybullet_bridge": 3000,
+                    "pybullet_balance2": 3000,
                     "pybullet_switch": 2000,
                     "pybullet_barrier": 2000,
                     # Busyboard plans are short in options (a few presses

@@ -86,12 +86,30 @@ class BaseApproach(abc.ABC):
         the approach has no learned parameters."""
         return None
 
+    def fixed_object_poses(self, level: int) -> Dict[str, Dict[str, float]]:
+        """The pose features of each object that the scene the agent was given
+        for ``level`` has fixed in place, by object name; empty without such a
+        scene."""
+        del level
+        return {}
+
     def joint_draw_scope(self, params: Dict[str,
                                             float]) -> ContextManager[None]:
         """A scope in which learned predicates and rules read ``params`` over
         the deployed values (one joint draw's parameters)."""
         del params
         return contextlib.nullcontext()
+
+    def rule_parameter_values(self) -> Dict[str, float]:
+        """The values that learned predicates and rules read outside any
+        ``joint_draw_scope``."""
+        return {}
+
+    def holds_won_training_levels(self) -> bool:
+        """Whether a training level this approach has won stays open until one
+        whole plan wins in rehearsal
+        (``continual_training_whole_plan_check``)."""
+        return False
 
     def model_state_revision(self) -> Optional[Any]:
         """Identity of a model whose memory continual execution must track.

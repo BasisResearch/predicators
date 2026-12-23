@@ -381,8 +381,16 @@ def build_scene_manifest(
     bodies: List[Dict[str, Any]] = []
     # The scene base builds the backdrop walls as the deployment does.
     backdrop = [center for center, _ in studio_visuals.wall_specs(type(env))]
-    for index in range(p.getNumBodies(physicsClientId=client)):
-        body_id = p.getBodyUniqueId(index, physicsClientId=client)
+    # In the order the deployment created them, which the scene loader
+    # repeats. The engine solves contacts and motors body by body in that
+    # order and stops short of the exact solution, so an arm next to an
+    # object settles up to a centimetre elsewhere in a world built in
+    # another order: enough to refuse a grasp that works (boil,
+    # 2026-12-22). The engine lists its bodies in no fixed order; the ids
+    # count up as they are created.
+    for body_id in sorted(
+            p.getBodyUniqueId(index, physicsClientId=client)
+            for index in range(p.getNumBodies(physicsClientId=client))):
         if body_id == robot_id:
             continue
         object_name = names_by_body.get(body_id)
@@ -403,8 +411,6 @@ def build_scene_manifest(
                 continue
             entry["visual_only"] = True
         bodies.append(entry)
-    bodies.sort(
-        key=lambda b: (b["object"] is None, b["object"] or "", b["body_name"]))
     robot_cls = type(env._pybullet_robot)
     robot_urdf = robot_cls.urdf_path()
     files.add(robot_urdf)

@@ -52,6 +52,9 @@ class FanTransferEvaluator(TaskEvaluator):
         ball = next(o for o in state if o.type.name == "ball")
         return state.get(ball, "z") < 0.30
 
+    def lost(self, state: State) -> bool:
+        return self._fallen(state)
+
     def terminated(self, state: State) -> bool:
         return self._fallen(state) or super().terminated(state)
 
@@ -1060,19 +1063,55 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
             if not 0.0 <= landing_extension <= 0.10:
                 raise ValueError(
                     "Fan ramp landing extension must be in [0, 0.10]")
+            # The test course can add a second ramp and a slot to its last
+            # leg. Each ramp drops by the same rise, so the decks before the
+            # second ramp stand one rise higher and the target deck stays at
+            # table height.
+            slot = CFG.fan_test_slot_width if transfer else 0.0
+            ramp2 = CFG.fan_test_second_ramp_length if transfer else 0.0
+            if not 0.0 <= slot <= 0.04:
+                raise ValueError("Fan test slot width must be in [0, 0.04]")
+            if not 0.0 <= ramp2 <= 0.20:
+                raise ValueError(
+                    "Fan test second ramp length must be in [0, 0.20]")
+            mid = self.table_height + (rise if ramp2 > 0 else 0.0)
+            top = mid + rise
             if transfer:
-                initial[self._platforms[0]] = slab(
-                    0.51, start_y, 0.32, 0.36, self.table_height + rise,
-                    (self.table_height + rise) / 2)
+                leg_y = start_y + 0.14
+                deck_y = leg_y + ramp2 + slot
+                length = CFG.fan_test_deck_length
+                if length and not 0.14 <= length <= 0.25:
+                    raise ValueError(
+                        "Fan test deck length must be 0 or in [0.14, 0.25]")
+                deck_end = deck_y + length if length else 2.02
+                initial[self._platforms[0]] = slab(0.51, start_y, 0.32, 0.36,
+                                                   top, top / 2)
                 initial[self._platforms[1]] = slab(
                     (1.07 + turn_x + 0.16 + landing_extension) / 2, start_y,
-                    turn_x + 0.16 + landing_extension - 1.07, 0.28,
-                    self.table_height, self.table_height / 2)
+                    turn_x + 0.16 + landing_extension - 1.07, 0.28, mid,
+                    mid / 2)
                 initial[self._platforms[2]] = slab(turn_x,
-                                                   (start_y + 0.14 + 2.02) / 2,
-                                                   0.28, 2.02 - start_y - 0.14,
+                                                   (deck_y + deck_end) / 2,
+                                                   0.28, deck_end - deck_y,
                                                    self.table_height,
                                                    self.table_height / 2)
+                if ramp2 > 0:
+                    # Descends along +y, from the landing to the target deck.
+                    initial[self._platforms[4]] = dict(slab(
+                        turn_x, leg_y + ramp2 / 2, 0.28, ramp2, mid, mid / 2),
+                                                       rot=np.pi / 2,
+                                                       rise=rise)
+                if length:
+                    initial[self._target]["y"] = deck_y + 0.07
+                elif ramp2 > 0 or slot > 0:
+                    # Keep the target on the shortened deck, clear of both
+                    # of its ends.
+                    lo, hi = deck_y + 0.07, 2.02 - 0.07
+                    if lo > hi:
+                        raise ValueError("The test course leaves no room "
+                                         "for the target deck")
+                    initial[self._target]["y"] = float(
+                        np.clip(target_xy[1], lo, hi))
                 ramp_width = 0.28
             else:
                 initial[self._platforms[0]] = slab(
@@ -1089,12 +1128,30 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
                         0.90, y, 1.10, 0.002, self.boundary_wall_height,
                         self.table_height + self.boundary_wall_height / 2)
                 ramp_width = 0.70
-            initial[self._platforms[-1]] = dict(slab(
-                0.87, start_y if transfer else 1.65, 0.40, ramp_width,
-                self.table_height + rise, (self.table_height + rise) / 2),
-                                                rise=rise)
-            initial[self._ball]["z"] += rise
+            initial[self._platforms[3]] = dict(slab(
+                0.87, start_y if transfer else 1.65, 0.40, ramp_width, top,
+                top / 2),
+                                               rise=rise)
+            initial[self._ball]["z"] += rise * (2 if ramp2 > 0 else 1)
             initial[self._target]["x"] = turn_x
+            if transfer and CFG.fan_test_mirror_x:
+                # Mirror the course about the midline of the left and right
+                # fan banks, so each bank stands as far from the mirrored
+                # decks as the other bank stood from the decks before. A
+                # ramp along x then descends the other way; a ramp along y
+                # keeps its direction.
+                axis = (self.left_fan_x + self.right_fan_x +
+                        self.ramp_right_fan_offset) / 2
+                course = (self._platform_type, self._ramp_type,
+                          self._boundary_type, self._ball_type,
+                          self._target_type)
+                for obj, features in initial.items():
+                    if obj.type not in course:
+                        continue
+                    features["x"] = 2 * axis - features["x"]
+                    if obj.type == self._ramp_type:
+                        features["rot"] = float(
+                            (np.pi - features["rot"]) % (2 * np.pi))
             # Keep the wider ramp scene centered on the robot. Fans are
             # translated by _fan_bank_poses(), so translate every other
             # non-robot scene object here exactly once.

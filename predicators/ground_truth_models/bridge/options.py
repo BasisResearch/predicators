@@ -78,6 +78,11 @@ class PyBulletBridgeGroundTruthOptionFactory(GroundTruthOptionFactory):
     """Ground-truth options for the bridge environment."""
 
     env_cls: ClassVar[TypingType[PyBulletBridgeEnv]] = PyBulletBridgeEnv
+    # Whether Place lifts the open gripper straight up from the release
+    # point (see ``create_place_skill``). Off for the bridge; a subclass
+    # for a scene where a sideways slip of the lift would knock the
+    # placed object over turns it on.
+    place_retreat_from_release_point: ClassVar[bool] = False
 
     @classmethod
     def get_env_names(cls) -> Set[str]:
@@ -218,6 +223,7 @@ class PyBulletBridgeGroundTruthOptionFactory(GroundTruthOptionFactory):
             # forever).
             compensate_held_offset=True,
             compensate_held_z=True,
+            retreat_from_release_point=cls.place_retreat_from_release_point,
             # Guarded release: after the (collision-checked) descent to
             # release_z, settle straight down to FIRST contact of the
             # held assembly before opening. Drop-settle scatter is what

@@ -3,9 +3,8 @@
 Split out of ``bilevel_sketch`` (see that module's docstring for the
 full layout); holds the shared forward-execution core
 (``execute_plan_forward`` with its ``StepOutcome`` / ``ForwardResult``
-records) and the continuous re-execution check
-(``validate_plan_forward``) that ``sketch_refinement`` runs after a
-successful refinement.
+records) and the continuous replay check (``validate_plan_forward``)
+that ``sketch_refinement`` runs after a successful refinement.
 """
 import dataclasses
 import logging
@@ -123,6 +122,8 @@ def execute_plan_forward(
     sketch: Optional[List[SketchStep]] = None,
     on_step: Optional[Callable[[int, StepOutcome], None]] = None,
     stop_on_failure: bool = False,
+    more: Optional[Callable[[State], Sequence[Tuple[_Option,
+                                                    SketchStep]]]] = None,
 ) -> ForwardResult:
     """Execute a fully-grounded plan step by step through the option model.
 
@@ -144,7 +145,16 @@ def execute_plan_forward(
     pressing on. When False (the default), a 0-action step is recorded as
     a failure but execution continues from the model's returned state
     (kept for ``validate_plan_forward``'s per-step diagnostics).
+
+    ``more`` extends the plan while it runs: once every line has run, it
+    is called with the state reached and returns the next lines, each an
+    option with its sketch step, or none to end. A plan function is run
+    this way (``plan_function``): what it does next can depend on what
+    the lines before left.
     """
+    plan = list(plan)
+    if more is not None:
+        sketch = list(sketch or [])
     state = task.init
     stopped: Optional[State] = None
     steps: List[StepOutcome] = []
@@ -154,7 +164,18 @@ def execute_plan_forward(
     goal_step_idx: Optional[int] = None
     actions_to_goal: Optional[int] = None
 
-    for i, option in enumerate(plan):
+    i = -1
+    while True:
+        i += 1
+        if i == len(plan) and more is not None:
+            assert sketch is not None
+            for added, added_step in more(state):
+                plan.append(added)
+                # The sketch stays parallel to the plan.
+                sketch.append(added_step)
+        if i >= len(plan):
+            break
+        option = plan[i]
         pre = state
         initiable = option.initiable(pre)
         post: Optional[State] = None

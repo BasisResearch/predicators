@@ -21,6 +21,8 @@ import time
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, \
     Sequence, Tuple, TypeVar, Union
 
+import numpy as np
+
 from predicators import utils
 from predicators.agent_sdk.config import ToolSurfaceConfig
 from predicators.agent_sdk.probe_results import ProbeGatherResult, \
@@ -156,9 +158,6 @@ def _attach_step_contacts(events: List[Dict[str, Any]],
 def _grounded_steps(sketch_steps: Any) -> List[Any]:
     """Each step of a parsed sketch grounded at its own parameters."""
     # pylint: disable-next=import-outside-toplevel
-    import numpy as np
-
-    # pylint: disable-next=import-outside-toplevel
     from predicators.agent_sdk import bilevel_sketch
     grounded: List[Any] = []
     for st in sketch_steps:
@@ -229,6 +228,43 @@ def _flag_changes(pre: State, post: State) -> List[str]:
 # A skill phase's controller failure names its skill and phase first.
 _PHASE_FAILURE = re.compile(r"\[([A-Za-z_]\w*)/[^\]]+\]")
 
+# A body the model moved farther than this (metres) before a skill failed is
+# named in the failure.
+_MOVED_BEFORE_FAILURE = 0.01
+
+
+def moved_before(start: State, end: State, limit: int = 3) -> str:
+    """The bodies other than the robot that lie farther than
+    ``_MOVED_BEFORE_FAILURE`` from where they started, farthest first, at most
+    ``limit`` of them, as text; "" when none moved.
+
+    A skill that fails in the model often fails because the model put a
+    body somewhere else before the skill reached it (a part it did not
+    hold attached fell), so a failure says what had moved.
+    """
+    names = {obj.name: obj for obj in start}
+    moved: List[Tuple[float, str]] = []
+    for obj in end:
+        first = names.get(obj.name)
+        if first is None or obj.type.name == "robot":
+            continue
+        axes = [f for f in ("x", "y", "z") if f in obj.type.feature_names]
+        if not axes:
+            continue
+        deltas = {
+            f: float(end.get(obj, f)) - float(start.get(first, f))
+            for f in axes
+        }
+        distance = float(np.sqrt(sum(d * d for d in deltas.values())))
+        if distance <= _MOVED_BEFORE_FAILURE:
+            continue
+        axis = max((abs(delta), f) for f, delta in deltas.items())[1]
+        moved.append((distance, f"{obj.name} by {distance:.3f} m ({axis} "
+                      f"{float(start.get(first, axis)):.3f} -> "
+                      f"{float(end.get(obj, axis)):.3f})"))
+    moved.sort(key=lambda item: -item[0])
+    return ", ".join(text for _, text in moved[:limit])
+
 
 def _motion_failures(failures: Sequence[Optional[str]]) -> int:
     """How many of ``failures`` are a skill controller's own (an IK stall, no
@@ -260,7 +296,8 @@ def _motion_failure_note(
     :func:`_belief_frames_note`) says how a Wait would sharpen the start, and
     ``spread`` (see :func:`_belief_spread`) how near the state belief puts the
     plan's bodies, which is far nearer than one frame's noise once they have
-    rested a while.
+    rested a while. A spread of zero says that they start from exact poses, so
+    the note then blames no noise.
 
     None when the observations are exact. Under
     ``continual_point_values_only`` the note is ``lead`` with the real
@@ -282,6 +319,10 @@ def _motion_failure_note(
                ". " if real else "")
     if CFG.continual_point_values_only:
         return f"{lead} {history}".rstrip() if real else None
+    if spread == (0.0, 0.0):
+        return (f"{lead} These rollouts plan on the exact poses of the first "
+                "observation: nothing has moved the bodies since. "
+                f"{history}").rstrip()
     sharpen = f"{frames} " if frames else ""
     if spread is None:
         start = ("these rollouts planned on positions with the observation "
@@ -596,6 +637,28 @@ class _RolloutCore:
             print(f"Saved scene image (view with Read): {saved}")
         return saved
 
+    def _sketch_scope(self) -> Any:
+        """What plan text is parsed against at the current state:
+
+        ``(probe_task, options, predicates, types)``; the probe task
+        starts at the current state and carries no evaluator.
+        """
+        ctx = self._ctx
+        cur = self._require_state()
+        assert self._base_task is not None
+        probe_task = dataclasses.replace(self._base_task,
+                                         init=cur,
+                                         evaluator=None)
+        all_options = ctx.options
+        all_predicates = ctx.predicates
+        types = set(ctx.types)
+        for opt in all_options:
+            types.update(opt.types)
+        for pred in all_predicates:
+            types.update(pred.types)
+        types.update(o.type for o in cur)
+        return probe_task, all_options, all_predicates, types
+
     def _parse_sketch(self, plan_text: str) -> Any:
         """Parse ``plan_text`` against the current state.
 
@@ -611,20 +674,7 @@ class _RolloutCore:
 
         # pylint: enable=import-outside-toplevel
         ctx = self._ctx
-        cur = self._require_state()
-        assert self._base_task is not None
-        probe_task = dataclasses.replace(self._base_task,
-                                         init=cur,
-                                         evaluator=None)
-
-        all_options = ctx.options
-        all_predicates = ctx.predicates
-        types = set(ctx.types)
-        for opt in all_options:
-            types.update(opt.types)
-        for pred in all_predicates:
-            types.update(pred.types)
-        types.update(o.type for o in cur)
+        probe_task, all_options, all_predicates, types = self._sketch_scope()
 
         notices: List[str] = []
         sketch_steps = bilevel_sketch.parse_sketch_from_text(
@@ -686,6 +736,7 @@ class _RolloutCore:
         contacts: bool,
         seed: Optional[int],
         fresh: bool = False,
+        own_env: bool = False,
         motion_context: Optional[Callable[[], Tuple[
             Optional[str], Optional[Tuple[float, float]]]]] = None
     ) -> ProbeResult:
@@ -697,9 +748,14 @@ class _RolloutCore:
         notes so far, which the result takes over. The rollout runs on
         the warm session env and advances the current state; with
         ``fresh`` it runs on a freshly constructed env and leaves the
-        current state alone. ``motion_context`` gives what a caller with
-        a state belief adds to the note on a controller failure (see
-        :func:`_motion_failure_note`: its ``frames`` and ``spread``).
+        current state alone. With ``own_env`` it runs on one too, where
+        the session has them, and advances the current state: nothing an
+        earlier rollout left in the warm env (the engine's contact
+        solver, what the model wrote on itself) reaches it, so the same
+        plan from the same state ends the same way. ``motion_context``
+        gives what a caller with a state belief adds to the note on a
+        controller failure (see :func:`_motion_failure_note`: its
+        ``frames`` and ``spread``).
         """
         # pylint: disable-next=import-outside-toplevel
         from predicators.agent_sdk import bilevel_sketch
@@ -715,9 +771,11 @@ class _RolloutCore:
                         "of steps, so shorten or speed up the plan.")
             return None
 
-        run_fresh_scope = None
+        run_fresh_scope = self._fresh_scope() if fresh or own_env else None
+        # The renderer draws the shared session env, which a rollout on an
+        # env of its own does not touch: that one is drawn from its states.
+        apart = own_env and not fresh and run_fresh_scope is not None
         if fresh:
-            run_fresh_scope = self._fresh_scope()
             if run_fresh_scope is None:
                 raise ValueError(
                     "fresh=True needs the session's fresh-env scope "
@@ -761,14 +819,18 @@ class _RolloutCore:
                     partial = getattr(model, "last_partial_trajectory", None)
                     if partial is not None and partial.actions:
                         partial_actions = len(partial.actions)
-            if i == 0 and fresh:
+            if i == 0 and run_fresh_scope is not None:
                 env = getattr(model, "sim_env", None)
                 lossy = getattr(env, "_last_unreconstructible_features",
                                 None) or []
-                if lossy:
-                    feats = ", ".join(
-                        sorted({f"{obj.name}.{feat}"
-                                for obj, feat in lossy}))
+                # The robot's joints come back through inverse kinematics,
+                # which is lossy by design.
+                feats = ", ".join(
+                    sorted({
+                        f"{obj.name}.{feat}"
+                        for obj, feat in lossy if obj.type.name != "robot"
+                    }))
+                if feats:
                     notices.append(
                         "the fresh env could not reconstruct the start "
                         f"state exactly (features: {feats}) - a failure "
@@ -776,9 +838,12 @@ class _RolloutCore:
                         "reconstruction error, not plan margin.")
             # Per-step audit image; the env already sits at the
             # post-step state here.
-            img = render_scene_image(
-                ctx,
-                f"probe_step_{i}_{outcome.option.name}") if render else None
+            label = f"probe_step_{i}_{outcome.option.name}"
+            img = None
+            if render and not apart:
+                img = render_scene_image(ctx, label)
+            elif render and outcome.post_state is not None:
+                img = render_pybullet_image(ctx, label, outcome.post_state)
             if (outcome.option.name == "Wait" and failure is None
                     and outcome.num_actions >= utils.wait_rollout_step_cap()
                     and
@@ -818,23 +883,26 @@ class _RolloutCore:
         # use); a candidate-simulator model without one degrades to a
         # notice instead of an error.
         contact_env: Any = None
-        if contacts:
-            env = getattr(model, "sim_env", None)
-            if env is None or not hasattr(env, "start_contact_recording"):
-                notices.append(
-                    "contact recording unavailable: this session's option "
-                    "model exposes no physics env.")
-            else:
-                contact_env = env
-                contact_env.start_contact_recording()
+        contact_steps = 0
         contact_events: List[Dict[str, Any]] = []
         memory_written: Dict[str, str] = {}
         if seed is not None:
             notices.append(f"rollout ran at planner seed {seed} (base seed "
                            f"overridden for this call)")
-        try:
-            with (run_fresh_scope() if run_fresh_scope is not None else
-                  contextlib.nullcontext()), absolute_rollout_seed(seed):
+        with (run_fresh_scope() if run_fresh_scope is not None else
+              contextlib.nullcontext()), absolute_rollout_seed(seed):
+            if contacts:
+                # Read inside the scope, where the model has the env the
+                # rollout steps.
+                env = getattr(model, "sim_env", None)
+                if env is None or not hasattr(env, "start_contact_recording"):
+                    notices.append(
+                        "contact recording unavailable: this session's "
+                        "option model exposes no physics env.")
+                else:
+                    contact_env = env
+                    contact_env.start_contact_recording()
+            try:
                 result = bilevel_sketch.execute_plan_forward(
                     probe_task,
                     grounded,
@@ -845,18 +913,18 @@ class _RolloutCore:
                     stop_on_failure=True)
                 memory_written = _memory_written(
                     getattr(model, "sim_env", None))
-        finally:
-            if contact_env is not None:
-                contact_events = contact_env.stop_contact_recording()
+            finally:
+                if contact_env is not None:
+                    contact_events = contact_env.stop_contact_recording()
+                    contact_steps = contact_env.contact_steps_recorded
         if memory_written:
             notices.append(
                 memory_written_note(_RUN_MEMORY_LEAD, memory_written))
         if contact_env is not None:
             counted = sum(s["num_actions"] for s in step_dicts)
-            recorded = contact_env.contact_steps_recorded
-            if recorded != counted:
+            if contact_steps != counted:
                 notices.append(
-                    f"contact recording saw {recorded} env steps but the "
+                    f"contact recording saw {contact_steps} env steps but the "
                     f"step report counts {counted} actions - a partially "
                     "executed failing step reports 0 actions, so its "
                     "contacts are attached to the last step and spans "

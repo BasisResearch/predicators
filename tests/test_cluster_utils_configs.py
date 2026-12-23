@@ -56,7 +56,7 @@ def test_benchmark_is_nine_arms_on_five_settings() -> None:
         assert flags["agent_sdk_model_name"] == "claude-opus-5"
         assert flags["experiment_protocol"] == "continual"
         assert flags["partially_observable"]
-        assert flags["continual_wall_clock_hours"] == 48.0
+        assert flags["continual_wall_clock_hours"] == 0.0
         assert "auto_resume" in run.args
         # The rules of the world and the harness are shared: every arm
         # runs under the same ones.

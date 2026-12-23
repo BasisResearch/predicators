@@ -14,12 +14,14 @@ cascade - supplies the energy.
 The certificate decides legitimacy in two layers:
 
 1. **Staging integrity** (pure state/action rules): only the blue
-   movable dominoes are the robot's to rearrange. Until the first Push
-   on the green start block, the scene must stay as staged - nothing
-   topples, and every non-movable domino (the green, the targets,
-   heavy blocks) is never held, stays within ``_stage_tolerance()`` of
-   its staged xy, and stands upright (below the tilting band, so a
-   pre-tilted target cannot hand the probe a half-fallen scene). Only
+   movable dominoes are the robot's to rearrange. Until the winning
+   push (see ``_winning_push``: the last Push on the green start block
+   before the cascade that topples the target), the scene must stay as
+   staged - nothing topples, and every non-movable domino (the green,
+   the targets, heavy blocks) is never held, stays within
+   ``_stage_tolerance()`` of its staged xy, and stands upright (below
+   the tilting band, so a pre-tilted target cannot hand the probe a
+   half-fallen scene). Only
    the green may ever be the target of a Push, and once anything
    topples such a Push must exist.
 2. **The counterfactual push probe** (physics, via the injected
@@ -81,6 +83,13 @@ _TOPPLE_MIN_STEPS = 3
 # slide-relay episode measured 0.12 m).
 RELAY_MIN_SLIDE = 0.02
 
+# A scene is at rest when no domino moved further than this in any of the
+# last transitions (metres and radians per step). A rocking domino stands
+# still for one step where it turns back, so one transition is not enough.
+_REST_STEPS = 5
+_REST_MAX_SLIDE = 0.0005
+_REST_MAX_ROLL = math.radians(0.5)
+
 # Signature of the injected counterfactual probe: (pre-push state,
 # pushed greens in push order, goal atoms, the episode's Push continuous
 # parameters or None) -> (ok, human-readable detail). See
@@ -89,7 +98,7 @@ CascadeProbe = Callable[
     [State, Sequence[Object], Set[GroundAtom], Optional[Tuple[float, ...]]],
     Tuple[bool, str]]
 
-# Signature of the injected contact check: (the first push's action index,
+# Signature of the injected contact check: (the winning push's action index,
 # the pushed greens) -> whether the engine's contacts show a clean push.
 CleanPush = Callable[[int, Sequence[Object]], bool]
 
@@ -171,6 +180,48 @@ def _role_label(state: State, domino: Object) -> str:
     return "non-movable domino"
 
 
+def _fall_index(states: Sequence[State], domino: Object) -> Optional[int]:
+    """State index at which ``domino`` first lay at or past
+    ``fallen_threshold``, not held, for ``_TOPPLE_MIN_STEPS`` states or up to
+    the episode's end, or None."""
+    run_start: Optional[int] = None
+    for t, state in enumerate(states):
+        held = state.get(domino, "is_held") > 0.5
+        fallen = abs(state.get(domino,
+                               "roll")) >= DominoComponent.fallen_threshold
+        # A carry breaks the run.
+        if held or not fallen:
+            run_start = None
+            continue
+        if run_start is None:
+            run_start = t
+        if t - run_start + 1 >= _TOPPLE_MIN_STEPS:
+            break
+    # A run that was still going when the episode ended counts: a topple in
+    # the last states has no room to persist, and discarding it would empty
+    # ``onsets`` and pass the episode unexamined -- turning a false reject
+    # into a false accept, which is the worse failure.
+    return run_start
+
+
+def _last_fall_index(states: Sequence[State], domino: Object,
+                     until: int) -> Optional[int]:
+    """The last ``_fall_index`` of ``domino`` at or before ``until``, counting
+    a new fall each time it had stood upright again."""
+    last: Optional[int] = None
+    start = 0
+    while True:
+        fall = _fall_index(states[start:], domino)
+        if fall is None or start + fall > until:
+            return last
+        last = start + fall
+        start = next(
+            (t for t in range(last + 1, len(states))
+             if states[t].get(domino, "is_held") <= 0.5 and abs(states[t].get(
+                 domino, "roll")) < DominoComponent.domino_roll_threshold),
+            len(states))
+
+
 def _topple_onset(states: Sequence[State], domino: Object) -> Optional[int]:
     """State index where ``domino``'s final fall began, or None.
 
@@ -202,27 +253,7 @@ def _topple_onset(states: Sequence[State], domino: Object) -> Optional[int]:
     beginning of a topple; the robot dropping it over still is, because
     then the full topple lands at the release and is caught there.
     """
-    fall_idx: Optional[int] = None
-    run_start: Optional[int] = None
-    for t, state in enumerate(states):
-        held = state.get(domino, "is_held") > 0.5
-        fallen = abs(state.get(domino,
-                               "roll")) >= DominoComponent.fallen_threshold
-        # A carry breaks the run.
-        if held or not fallen:
-            run_start = None
-            continue
-        if run_start is None:
-            run_start = t
-        if t - run_start + 1 >= _TOPPLE_MIN_STEPS:
-            fall_idx = run_start
-            break
-    if fall_idx is None and run_start is not None:
-        # The run was still going when the episode ended. A topple in the
-        # last states has no room to persist, and discarding it would
-        # empty ``onsets`` and pass the episode unexamined -- turning a
-        # false reject into a false accept, which is the worse failure.
-        fall_idx = run_start
+    fall_idx = _fall_index(states, domino)
     if fall_idx is None:
         return None
     # Step after the last release before the fall; 0 if never carried.
@@ -286,6 +317,75 @@ def _push_on_green_spans(
     return spans, any_unknown
 
 
+def _separate_pushes(
+        step_options: Sequence[StepOption],
+        spans: Sequence[Tuple[int, int]]) -> List[Tuple[int, int]]:
+    """``spans`` with each split where the label changes.
+
+    Two Pushes in direct succession make one run of Push labels. Where
+    their parameters differ they are two pushes; with the same label
+    nothing tells them apart, and they stay one push that began at the
+    first.
+    """
+    pushes: List[Tuple[int, int]] = []
+    for lo, hi in spans:
+        start = lo
+        for i in range(lo + 1, hi + 1):
+            if step_options[i] != step_options[i - 1]:
+                pushes.append((start, i - 1))
+                start = i
+        pushes.append((start, hi))
+    return pushes
+
+
+def _winning_push(states: Sequence[State], pushes: Sequence[Tuple[int, int]],
+                  onsets: Dict[Object, int], greens: Sequence[Object],
+                  goal: Set[GroundAtom]) -> int:
+    """Index in ``pushes`` of the winning push: the last push on green that
+    began before the cascade that topples the target.
+
+    That cascade began when the green fell: the last time it did, if it
+    was stood up again, up to the target's fall. A green can also shove
+    its neighbor and stay standing; the target's own fall then dates it.
+
+    So a push after which the green still stands is no winning push once
+    another follows it: the layout that the next push meets is the one
+    to judge. A push that begins with the green down never is one, and
+    its layout, dominoes in mid-fall, is never taken for a built one.
+    What fell or leaned before the winning push breaks the staging
+    rules, which hold up to that push. With several greens, each needs
+    its own push, and the first counts.
+    """
+    if len(greens) != 1:
+        return 0
+    falls = [
+        _fall_index(states, o) for atom in goal for o in atom.objects
+        if o in onsets
+    ]
+    until = min((t for t in falls if t is not None), default=len(states) - 1)
+    began = _last_fall_index(states, greens[0], until)
+    if began is None:
+        began = until if falls else min(onsets.values())
+    # Action index i produces state index i + 1.
+    return max((k for k, (lo, _) in enumerate(pushes) if lo < began),
+               default=0)
+
+
+def _at_rest(states: Sequence[State], idx: int,
+             dominoes: Sequence[Object]) -> bool:
+    """Whether no domino moved over the ``_REST_STEPS`` transitions up to
+    ``states[idx]``."""
+    for t in range(max(idx - _REST_STEPS, 0), idx):
+        before, after = states[t], states[t + 1]
+        for d in dominoes:
+            if max(abs(after.get(d, f) - before.get(d, f))
+                   for f in ("x", "y", "z")) > _REST_MAX_SLIDE or \
+                    abs(after.get(d, "roll") -
+                        before.get(d, "roll")) > _REST_MAX_ROLL:
+                return False
+    return True
+
+
 def _pushed_greens_in_order(step_options: Sequence[StepOption],
                             greens: Sequence[Object],
                             spans: Sequence[Tuple[int, int]]) -> List[Object]:
@@ -334,7 +434,7 @@ def check_cascade_legitimacy(
       (a)  the Push option is only ever legal on the green start block -
            a Push that names any other domino fails outright - and once
            anything topples, a Push on the green must exist;
-      (b)  nothing topples before the robot's first Push on the green:
+      (b)  nothing topples before the winning push (``_winning_push``):
            the scene must stay standing until the push;
       (c)  every non-movable domino - the green start block, the
            targets, heavy blocks - is at its staged pose when the push
@@ -356,7 +456,14 @@ def check_cascade_legitimacy(
            reports that the engine's contacts already show a clean push
            (only fingertips on the pushed green from the push on), the
            replay has no arm contact to remove and does not run: on a
-           knife-edge link it would only re-roll solver noise.
+           knife-edge link it would only re-roll solver noise. The
+           replay always runs when an earlier push failed and a domino
+           was still moving as the winning one began: the replay starts
+           the layout from rest, so it owes nothing to that motion.
+
+    All of the episode up to the winning push is held to (b) and (c), not
+    only the part since an earlier push, and the layout judged by (c) and
+    (d) is the one that stood when the winning push began.
 
     ``step_options`` labels each transition ``states[t] -> states[t+1]``
     (action index ``t``) with the producing option; when it is None or
@@ -401,6 +508,7 @@ def check_cascade_legitimacy(
     pre_push_idx: Optional[int] = None
     pushed_greens: List[Object] = list(greens)
     push_params: Optional[Tuple[float, ...]] = None
+    after_failed_push = False
     if step_options is not None and any(label is not None
                                         for label in step_options):
         for i, step_option in enumerate(step_options):
@@ -426,9 +534,8 @@ def check_cascade_legitimacy(
             return False, ("dominoes toppled but the green start block was "
                            "never pushed (no Push on it in the episode)")
         first_push = spans[0][0]
-        pre_push_idx = first_push
+        pushes = _separate_pushes(step_options, spans)
         pushed_greens = _pushed_greens_in_order(step_options, greens, spans)
-        push_params = _push_params_of_span(step_options, first_push)
         for d, t in sorted(onsets.items(), key=lambda kv: kv[1]):
             # Action index first_push produces state index first_push+1.
             if t <= first_push:
@@ -437,6 +544,17 @@ def check_cascade_legitimacy(
                     "green start block was first pushed (step "
                     f"{first_push + 1}) - the scene must stay standing "
                     "until the push")
+        pre_push_idx = pushes[_winning_push(states, pushes, onsets, greens,
+                                            goal)][0]
+        after_failed_push = pre_push_idx != first_push
+        push_params = _push_params_of_span(step_options, pre_push_idx)
+        for d, t in sorted(onsets.items(), key=lambda kv: kv[1]):
+            if t <= pre_push_idx:
+                return False, (
+                    f"{d.name} started falling at step {t}, before the push "
+                    "on the green start block that began the cascade (step "
+                    f"{pre_push_idx + 1}) - the scene must stay standing "
+                    "until that push")
     if pre_push_idx is None:
         # Label-free fallback: anchor to the state just before the
         # first fall.
@@ -477,7 +595,10 @@ def check_cascade_legitimacy(
     # Rule (d): the counterfactual push probe, on goal-reaching episodes.
     if not all(atom.holds(states[-1]) for atom in goal):
         return True, ""
-    if clean_push is not None and clean_push(pre_push_idx, pushed_greens):
+    if clean_push is not None and \
+            (not after_failed_push or _at_rest(states, pre_push_idx,
+                                               dominoes)) and \
+            clean_push(pre_push_idx, pushed_greens):
         return True, ""
     if probe is None:
         return False, NO_PROBE_REASON

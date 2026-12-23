@@ -43,6 +43,9 @@ from predicators.code_sim_learning.parameter_belief import BeliefConfig, \
 from predicators.code_sim_learning.physical_sysid import \
     _ROLLOUT_PRIOR_SIGMA_SCALE, _explainability_cache_key, \
     fit_params_rollout_trimmed
+from predicators.code_sim_learning.range_history import CutRange, DropsFn, \
+    Range, judge_cut_values
+from predicators.code_sim_learning.replay_reuse import reuse_replays
 from predicators.code_sim_learning.rollout_env import RolloutTrajectory, \
     fork_template, num_rollouts_run
 from predicators.code_sim_learning.rollout_objective import \
@@ -99,6 +102,10 @@ class SysIdOutcome:
     # present, ``applied`` is the MAP itself; the legacy trust selection
     # and report adjuster do not run.
     belief: Optional[ParameterBelief] = None
+    # The parameters whose declared range is smaller than an earlier
+    # version's, with what the recordings say of the values taken out
+    # (run_rollout_sysid's cut_ranges).
+    cut_ranges: List[CutRange] = field(default_factory=list)
 
     @property
     def inference(self) -> LegacyInferenceResult:
@@ -128,6 +135,8 @@ class _FitComputation:
     sse_fn: Optional[SseFn] = None
     # See SysIdOutcome.belief.
     belief: Optional[ParameterBelief] = None
+    # See SysIdOutcome.cut_ranges.
+    cut_ranges: List[CutRange] = field(default_factory=list)
 
 
 # The free parameters' lines (run_rollout_sysid's belief_free_specs) are
@@ -143,25 +152,25 @@ _BELIEF_DEADLINE_MARGIN = 0.05
 
 
 def run_rollout_sysid(
-    fit_env: Any,
-    rollouts: List[RolloutTrajectory],
-    physical_specs: Sequence[ParamSpec],
-    residual_features: Dict[str, List[str]],
-    *,
-    rules: Sequence[Any] = (),
-    rule_specs: Sequence[ParamSpec] = (),
-    latent_init: Any = None,
-    anchors: Optional[Dict[str, float]] = None,
-    rms_cache: Optional[Dict[Tuple, Tuple[List[float],
-                                          List[Dict[str, float]]]]] = None,
-    fit_cache: Optional[Dict[Tuple, _FitComputation]] = None,
-    fit_cache_key: Optional[Any] = None,
-    report_adjuster: Optional[ReportAdjuster] = None,
-    held: Optional[Dict[str, float]] = None,
-    config: Optional[SysIdConfig] = None,
-    belief_config: Optional[BeliefConfig] = None,
-    belief_free_specs: Sequence[ParamSpec] = ()
-) -> SysIdOutcome:
+        fit_env: Any,
+        rollouts: List[RolloutTrajectory],
+        physical_specs: Sequence[ParamSpec],
+        residual_features: Dict[str, List[str]],
+        *,
+        rules: Sequence[Any] = (),
+        rule_specs: Sequence[ParamSpec] = (),
+        latent_init: Any = None,
+        anchors: Optional[Dict[str, float]] = None,
+        rms_cache: Optional[Dict[Tuple, Tuple[List[float],
+                                              List[Dict[str, float]]]]] = None,
+        fit_cache: Optional[Dict[Tuple, _FitComputation]] = None,
+        fit_cache_key: Optional[Any] = None,
+        report_adjuster: Optional[ReportAdjuster] = None,
+        held: Optional[Dict[str, float]] = None,
+        config: Optional[SysIdConfig] = None,
+        belief_config: Optional[BeliefConfig] = None,
+        belief_free_specs: Sequence[ParamSpec] = (),
+        cut_ranges: Optional[Dict[str, Range]] = None) -> SysIdOutcome:
     """Run the full rollout sysID flow on recorded trajectories.
 
     ``fit_cache``/``fit_cache_key`` memoize the fit core: the key is
@@ -191,7 +200,14 @@ def run_rollout_sysid(
     model does not declare) whose lines the belief traces as well, under
     the same Gaussian prior an unfitted parameter has, so its draws of
     them are conditioned on the recordings.
+
+    ``cut_ranges`` gives the widest range an earlier version declared
+    for each parameter whose range is smaller now. A fit with a belief
+    then also asks the recordings about the values taken out (see
+    :mod:`.range_history`).
     """
+    # pylint: disable-next=import-outside-toplevel
+    from predicators.settings import CFG
     config = config or SysIdConfig.from_cfg()
     belief_config = belief_config or BeliefConfig.from_cfg()
     anchors = anchors or {}
@@ -209,13 +225,18 @@ def run_rollout_sysid(
         scaling_for_key = compute_residual_scaling(rollouts,
                                                    residual_features,
                                                    config=config)
-        cache_key = (fit_cache_key,
+        # The settings are part of the key: the same program and data give
+        # another fit under another trimming limit or belief. The deadline
+        # is a clock time, not a setting.
+        cache_key = (fit_cache_key, repr(replace(config, deadline=None)),
+                     repr(belief_config),
                      _explainability_cache_key(physical_specs, rule_specs,
                                                rollouts, anchors,
                                                scaling_for_key,
                                                config.grid_seed_points),
                      tuple((f.name, f.init_value, f.lo, f.hi, f.scale)
-                           for f in belief_free_specs))
+                           for f in belief_free_specs),
+                     tuple(sorted((cut_ranges or {}).items())))
         core = fit_cache.get(cache_key)
         if core is not None:
             logger.info("Rollout sysID: reusing the cached fit for this "
@@ -224,12 +245,14 @@ def run_rollout_sysid(
     from_cache = core is not None
     if core is None:
         # One template world serves every fork wave of the fit.
-        with fork_template(fit_env):
+        with fork_template(fit_env), reuse_replays(bool(
+                CFG.code_sim_learning_reuse_replays),
+                                                   record_physics=True):
             core = _compute_fit(fit_env, rollouts, physical_specs,
                                 residual_features, rules, rule_specs,
                                 latent_init, anchors, rms_cache, config,
                                 belief_config, belief_free_specs,
-                                fit_cache_key)
+                                fit_cache_key, cut_ranges)
         if fit_cache is not None and cache_key is not None:
             fit_cache[cache_key] = core
 
@@ -269,7 +292,8 @@ def run_rollout_sysid(
         hull_candidates=list(core.hull_candidates),
         from_cache=from_cache,
         evidence=getattr(core, "evidence", None),
-        belief=belief)
+        belief=belief,
+        cut_ranges=list(getattr(core, "cut_ranges", [])))
 
 
 def _log_data_health(report: Dict[str, Dict[str, Any]],
@@ -321,6 +345,7 @@ def _compute_fit(
     belief_config: Optional[BeliefConfig] = None,
     belief_free_specs: Sequence[ParamSpec] = (),
     model_tag: Any = None,
+    cut_ranges: Optional[Dict[str, Range]] = None,
 ) -> _FitComputation:
     """The cacheable fit core: trim + fit + report on the survivors.
 
@@ -427,6 +452,7 @@ def _compute_fit(
         if len(vals) > 1 and name in report:
             report[name]["candidate_values"] = vals
     belief: Optional[ParameterBelief] = None
+    cut: List[CutRange] = []
     if belief_config is not None and belief_config.num_draws > 0:
         free_specs = list(belief_free_specs)
         now = time.monotonic()
@@ -484,6 +510,21 @@ def _compute_fit(
                                rollout_residuals_fn, belief_config,
                                len(survivors), rollout_residuals_batch_fn,
                                free_specs, belief_deadline, segments)
+        if cut_ranges:
+
+            def segment_sses(points: List[Dict[str, float]]) -> np.ndarray:
+                """Per point, each surviving segment's SSE."""
+                if segments is None:
+                    return np.array([[float(np.dot(
+                        r, r))] for r in rollout_residuals_batch_fn(points)])
+                return np.array(
+                    [[float(np.dot(t, t)) for t in terms]
+                     for terms in trajectory_terms_by_point(
+                         fit_env, survivors, points, residual_features,
+                         line_names, rules, latent_init, scaling)])
+
+            cut = _judge_cut_ranges(result, belief, all_specs, cut_ranges,
+                                    segment_sses)
     return _FitComputation(fit_result=result,
                            report=report,
                            num_survivors=len(survivors),
@@ -494,7 +535,8 @@ def _compute_fit(
                            pre_sse_survivors=pre_sse_survivors,
                            evidence=evidence,
                            sse_fn=rollout_sse_fn,
-                           belief=belief)
+                           belief=belief,
+                           cut_ranges=cut)
 
 
 def _prior_widths_for(all_specs: Sequence[ParamSpec],
@@ -642,6 +684,38 @@ def _build_belief(
         ]
     mixed = mix_beliefs(parts, weights)
     return replace(mixed, untraced_basins=untraced) if untraced else mixed
+
+
+def _judge_cut_ranges(
+    result: FitResult, belief: ParameterBelief, all_specs: Sequence[ParamSpec],
+    cut_ranges: Dict[str,
+                     Range], segment_sses: Callable[[List[Dict[str, float]]],
+                                                    np.ndarray]
+) -> List[CutRange]:
+    """What the recordings say of the values taken out of the declared ranges
+    (``cut_ranges``), around each basin the belief holds and at that basin's
+    temperatures."""
+    sigma2 = float(result.noise_sigma or DEFAULT_NOISE_SIGMA)**2
+
+    def drops_around(point: Dict[str, float],
+                     part: ParameterBelief) -> DropsFn:
+
+        def drops(points: List[Dict[str, float]]) -> np.ndarray:
+            sses = segment_sses([point] + points)
+            temperatures = np.asarray(part.segment_temperatures
+                                      or [part.noise_scale])
+            if temperatures.size != sses.shape[1]:
+                temperatures = np.array([part.noise_scale])
+            return np.sum((sses[1:] - sses[0]) / (2.0 * temperatures * sigma2),
+                          axis=1)
+
+        return drops
+
+    parts = belief.components or [belief]
+    return judge_cut_values(
+        all_specs, cut_ranges,
+        [(dict(part.map_estimate), drops_around(dict(part.map_estimate), part))
+         for part in parts])
 
 
 def _draw_shares(total: int, weights: Sequence[float]) -> List[int]:

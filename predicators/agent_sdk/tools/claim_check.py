@@ -27,7 +27,7 @@ _REASONS = {
     AFTER_RESET: ("this level has been reset {resets} times without a win, "
                   "so a belief behind these attempts may be wrong"),
     READY_TO_WIN: ("this request's rehearsal has P-hat {p_hat:.2f}, and a win "
-                   "ends this level and the experiments it allows"),
+                   "can end this level and the experiments it allows"),
     LOW_P_HAT: ("this request's rehearsal has P-hat {p_hat:.2f}, so acting on "
                 "it dismisses the failing draws"),
 }

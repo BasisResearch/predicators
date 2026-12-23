@@ -237,6 +237,9 @@ class AgentContinualFromAssetsApproach(AgentContinualApproach):
         task = self._tool_context.current_task
         return list(own(list(task.init) if task is not None else []))
 
+    def _world_param_specs(self) -> List[ParamSpec]:
+        return super()._world_param_specs() + self._sampled_material_specs()
+
     def _physical_param_names(self) -> Set[str]:
         return super()._physical_param_names() | self._undeclared_param_names()
 

@@ -40,6 +40,7 @@ from typing import Any, ClassVar, Dict, FrozenSet, List, Optional, Set, Tuple
 import numpy as np
 import pybullet as p
 
+from predicators import utils
 from predicators.envs.pybullet_env import PyBulletEnv
 from predicators.pybullet_helpers.geometry import Pose3D, Quaternion
 from predicators.pybullet_helpers.objects import cap_switch_joint_travel, \
@@ -254,8 +255,10 @@ class PyBulletBalloonsBaseEnv(PyBulletEnv):
     # =========================================================================
     # TYPES
     # =========================================================================
-    _robot_type = Type("robot",
-                       ["x", "y", "z", "fingers", "roll", "tilt", "wrist"])
+    _robot_type = Type("robot", [
+        "x", "y", "z", "fingers", "roll", "tilt", "wrist",
+        *utils.WRIST_WRENCH_FEATURES
+    ])
     _box_type = Type("box", ["x", "y", "z", "color", "speed"])
     _balloon_type = Type("balloon",
                          ["x", "y", "z", "color", "clip", "tied", "popped"])

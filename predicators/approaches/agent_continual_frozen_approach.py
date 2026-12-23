@@ -70,6 +70,12 @@ class AgentContinualZeroShotApproach(AgentContinualApproach):
                             alt_params=False,
                             uncertainty=CFG.continual_uncertainty_decisions)
 
+    def holds_won_training_levels(self) -> bool:
+        # A supplied model cannot be repaired, so a level it finds no plan
+        # for would never open the next one.
+        return super().holds_won_training_levels() and \
+            not self._frozen_model_supplied
+
     def _resolve_synthesis_paths(self) -> Any:
         # A supplied model never enters the sandbox: the agent queries it
         # through ``sim`` and cannot read its source or constants. Its

@@ -15,6 +15,7 @@ from predicators import utils
 from predicators.agent_sdk.arms import ARM_SETTINGS, JOINT_BELIEF
 from predicators.agent_sdk.belief_probe import BeliefProbe
 from predicators.agent_sdk.sandbox_setup import trajectories_path
+from predicators.agent_sdk.tools.context import StartRehearsal
 from predicators.approaches import create_approach
 from predicators.approaches.agent_continual_approach import \
     AgentContinualApproach
@@ -23,7 +24,7 @@ from predicators.code_sim_learning.latent_tracker import \
     make_subclass_latent_tracker
 from predicators.envs import create_new_env
 from predicators.ground_truth_models import get_gt_options
-from predicators.run.continual import ContinualRun
+from predicators.run.continual import HELD_NOTE, ContinualRun
 from predicators.run.level_players import create_level_player
 from predicators.settings import GlobalSettings
 from predicators.structs import Dataset, Predicate
@@ -33,6 +34,9 @@ from tests.code_sim_learning.test_subclass_model_state import _MemoryModel
 
 def _config(tmp_path: Any, **overrides: Any) -> None:
     utils.reset_config({
+        # The scripted agents act with cheap raw steps.
+        "continual_raw_control_disallowed":
+        "off",
         "env":
         "pybullet_boil",
         "approach":
@@ -388,6 +392,145 @@ RESIDUAL_ENV = Counter
     assert "ran past its 1200 s limit" in seen["output"]
     assert "nothing was fitted or applied" in seen["output"]
     assert seen["deadline"] is not None
+
+
+@pytest.mark.slow
+def test_a_model_fitted_on_the_same_data_is_not_fitted_again(
+        tmp_path: Any, monkeypatch: Any) -> None:
+    """sim.fit() answers from its last fit of the same code on the same
+    recordings, whatever version tag the file has: after an edited comment and
+    after an earlier version put back.
+
+    New code or a new recording is fitted.
+    """
+    # pylint: disable=import-outside-toplevel,protected-access
+    from predicators.code_sim_learning import orchestrator
+
+    fits: List[Any] = []
+    compute = orchestrator._compute_fit
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        fits.append(args[-1])
+        return compute(*args, **kwargs)
+
+    monkeypatch.setattr(orchestrator, "_compute_fit", counted)
+    _config(tmp_path)
+    env, approach = _make_approach()
+    source = '''
+class Counter(BaseSimulator):
+    AGENT_PARAM_SPECS = [ParamSpec("rate", .25, lo=0.0, hi=1.0)]
+    MODEL_STATE_INIT = {"charge": 0.0}
+    RESIDUAL_FEATURES = {"robot": ["x", "y", "z"]}
+
+    @classmethod
+    def update_model_state(cls, observation, model_state, params, action):
+        model_state["charge"] += params["rate"]
+
+RESIDUAL_ENV = Counter
+'''
+    counts: List[int] = []
+
+    def fake_query(*_args: Any, **_kwargs: Any) -> List[Dict[str, Any]]:
+        path = os.path.join(approach._tool_context.sandbox_dir, "simulator.py")
+
+        def step() -> None:
+            assert "step applied" in _call(approach,
+                                           "env_step",
+                                           action=[0.0] *
+                                           env.action_space.shape[0])
+
+        def fit(text: str) -> None:
+            with open(path, "w", encoding="utf-8") as file:
+                file.write(text)
+            output = _call(approach, "run_python", code="print(sim.fit())")
+            assert "SYSTEM-ID FIT" in output, output
+            assert approach._probe_fit_state().get("fit_result") is not None
+            counts.append(len(fits))
+
+        step()
+        fit(source)
+        fit(source + "\n# Only a comment.\n")
+        fit(source.replace("params[\"rate\"]", "2 * params[\"rate\"]"))
+        fit(source)
+        step()
+        fit(source)
+        assert "Give-up recorded" in _call(approach, "give_up", note="done")
+        return _result()
+
+    monkeypatch.setattr(approach, "_query_agent_sync", fake_query)
+    approach.prepare_for_continual(Dataset([]))
+    ContinualRun(env, approach, create_level_player(env, approach)).run()
+    assert counts == [1, 1, 2, 2, 3]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("keep", [False, True])
+def test_values_cut_from_a_range_stay_in_the_rehearsal(tmp_path: Any,
+                                                       monkeypatch: Any,
+                                                       keep: bool) -> None:
+    """A range moved with no evidence, then a fit and a rehearsal.
+
+    Without belief_keep_cut_ranges the values taken out are gone from
+    every draw and nothing says so. With it the fit reports them and the
+    rehearsal adds draws there, outside P-hat.
+    """
+    # pylint: disable=protected-access
+    _config(tmp_path,
+            belief_joint_draws=4,
+            continual_uncertainty_decisions=True,
+            belief_keep_cut_ranges=keep)
+    env, approach = _make_approach()
+    source = '''
+class Counter(BaseSimulator):
+    AGENT_PARAM_SPECS = [ParamSpec("rate", .25, lo=0.0, hi=0.5)]
+    MODEL_STATE_INIT = {"charge": 0.0}
+    RESIDUAL_FEATURES = {"robot": ["x", "y", "z"]}
+
+    @classmethod
+    def update_model_state(cls, observation, model_state, params, action):
+        model_state["charge"] += params["rate"]
+
+RESIDUAL_ENV = Counter
+'''
+    moved = source.replace(".25, lo=0.0, hi=0.5", ".9, lo=0.8, hi=1.0")
+    seen: Dict[str, Any] = {}
+
+    def fake_query(*_args: Any, **_kwargs: Any) -> List[Dict[str, Any]]:
+        path = os.path.join(approach._tool_context.sandbox_dir, "simulator.py")
+        assert "step applied" in _call(approach,
+                                       "env_step",
+                                       action=[0.0] *
+                                       env.action_space.shape[0])
+        for key, text in (("first", source), ("moved", moved)):
+            with open(path, "w", encoding="utf-8") as file:
+                file.write(text)
+            seen[key] = _call(approach, "run_python", code="print(sim.fit())")
+        seen["run"] = _call(
+            approach,
+            "run_python",
+            code="r = sim.reset(current=True).run('Wait(robot:robot)[2]')\n"
+            "rate = lambda ds: sorted(round(d['params']['rate'], 3) "
+            "for d in ds)\n"
+            "print('DRAWS', len(r.draws), min(rate(r.draws)) >= 0.8)\n"
+            "print('ADDED', rate(r.added))\nprint(r)")
+        seen["kept"] = approach._tool_context.live_rehearsals[-1]
+        assert "Give-up recorded" in _call(approach, "give_up", note="done")
+        return _result()
+
+    monkeypatch.setattr(approach, "_query_agent_sync", fake_query)
+    approach.prepare_for_continual(Dataset([]))
+    ContinualRun(env, approach, create_level_player(env, approach)).run()
+    assert "STILL ALLOWED" not in seen["first"]
+    assert "DRAWS 4 True" in seen["run"], seen["run"]
+    assert ("STILL ALLOWED" in seen["moved"]) is keep
+    assert ("2 added draws ran at values" in seen["run"]) is keep
+    if keep:
+        assert "was [0, 1]" in seen["moved"]
+        assert "ADDED [0.25, 0.65]" in seen["run"], seen["run"]
+    else:
+        assert "ADDED []" in seen["run"], seen["run"]
+    assert len(seen["kept"].wins) == 4
+    assert len(seen["kept"].added_changes) == (2 if keep else 0)
 
 
 @pytest.mark.slow
@@ -836,3 +979,306 @@ RESIDUAL_ENV = Counter
                                                            approach)).run()
     assert card.levels[0].steps == 1 and card.levels[0].split == "test"
     assert approach._tool_context.skill_gate is None
+
+
+_HOLD = {
+    "continual_training_whole_plan_check": True,
+    "belief_joint_draws": 16,
+    "continual_uncertainty_decisions": True,
+    # The run plays in the env the test sets up to be won.
+    "test_fresh_env_per_episode": False,
+}
+
+
+class _HeldRun:
+    """A run whose training level is won at the second step of any episode,
+    over an agent scripted round by round.
+
+    ``problem`` stands in for what keeps the model from acting.
+    """
+
+    def __init__(self, tmp_path: Any, rounds: List[Any],
+                 **overrides: Any) -> None:
+        _config(tmp_path, **{**_HOLD, **overrides})
+        self.env, self.approach = _make_approach()
+        self.messages: List[str] = []
+        self.problem: Any = None
+        self._rounds = list(rounds)
+        wins = self.env.episode_terminated
+        self.env.episode_terminated = lambda states: (len(states) == 3 or wins(
+            states))
+        self.env.check_episode_trajectory = lambda states, actions: (True, "")
+        # pylint: disable=protected-access
+        self.approach._model_readiness = lambda *args: self.problem
+        self.approach._query_agent_sync = self._query
+        self.approach.prepare_for_continual(Dataset([]))
+        self.run = ContinualRun(self.env, self.approach,
+                                create_level_player(self.env, self.approach))
+
+    def _query(self, message: str, **kwargs: Any) -> List[Dict[str, Any]]:
+        del kwargs
+        self.messages.append(message)
+        if not self._rounds:
+            self.call("give_up", note="script over")
+        else:
+            self._rounds.pop(0)(self)
+        return _result()
+
+    def call(self, name: str, **args: Any) -> str:
+        """Call one of the agent's tools."""
+        return _call(self.approach, name, **args)
+
+    def step(self) -> str:
+        """One zero action."""
+        return self.call("env_step",
+                         action=[0.0] * self.env.action_space.shape[0])
+
+    def win(self) -> str:
+        """The two steps that win an episode."""
+        self.step()
+        return self.step()
+
+    def rehearse(self, wins: int, lost: int = 0) -> None:
+        """File a rehearsal from the level's start on the current model."""
+        ctx = self.approach._tool_context  # pylint: disable=protected-access
+        ctx.start_rehearsals.append(
+            StartRehearsal(ctx.knowledge_provider(), "plan",
+                           [k < wins for k in range(16)], lost))
+
+
+def test_a_won_training_level_waits_for_a_whole_plan(tmp_path: Any) -> None:
+    """Under continual_training_whole_plan_check a level won in pieces stays
+    open: the agent is told what is missing and cannot quit, may reset and
+    experiment, and moves on only once a whole plan wins from the start in 90%
+    of the draws, losing none, on a model that can act.
+
+    The first win keeps its step count.
+    """
+
+    def wins_in_pieces(run: _HeldRun) -> None:
+        out = run.win()
+        assert "[check] You have won this level" in out
+        assert "No whole plan has been rehearsed from the start yet" in out
+        assert "env_reset" in run.step()
+        out = run.call("give_up", note="enough")
+        assert out.startswith("ERROR: Refused: you have won")
+        assert "No whole plan has been rehearsed" in out
+
+    def experiments(run: _HeldRun) -> None:
+        assert "No whole plan has been rehearsed" in run.messages[-1]
+        out = run.call("env_reset", note="collect more")
+        assert "NOT_FINISHED" in out and "[check] You have won" in out
+        assert "[check] You have won" in run.win()
+        run.rehearse(14)
+        run.rehearse(9)
+
+    def loses_a_draw(run: _HeldRun) -> None:
+        assert "The best of 2 rehearsed from the start on the current model " \
+            "won in 14 of 16 draws and lost 0" in run.messages[-1]
+        run.rehearse(15, lost=1)
+
+    def model_breaks(run: _HeldRun) -> None:
+        assert "won in 14 of 16 draws" in run.messages[-1]
+        run.rehearse(16)
+        run.problem = "`./simulator.py` does not load; fix it first."
+
+    def model_is_repaired(run: _HeldRun) -> None:
+        assert "does not load; fix it first" in run.messages[-1]
+        assert "does not load" in run.call("give_up", note="broken")
+        run.problem = None
+        assert "One passed: write your notes and stop" in run.call(
+            "env_observe")
+
+    def next_level(run: _HeldRun) -> None:
+        assert "[level] 2/2" in run.messages[-1]
+        assert "[check]" not in run.messages[-1]
+        run.call("give_up", note="done")
+
+    run = _HeldRun(tmp_path, [
+        wins_in_pieces, experiments, loses_a_draw, model_breaks,
+        model_is_repaired, next_level
+    ],
+                   continual_max_idle_rounds=5)
+    card = run.run.run()
+    assert len(run.messages) == 6
+    level = card.levels[0]
+    assert level.won and not level.held
+    assert level.won_at_step == level.steps_before_first_win == 2
+    assert level.resets_before_first_win == 0
+    # The reset and the two steps after it.
+    assert (level.steps, level.held_steps, level.held_resets) == (5, 3, 1)
+    assert 0 < level.held_wall_clock < level.wall_clock
+    assert card.end_note == "done"
+
+
+@pytest.mark.parametrize("limit", ["steps", "idle", "time"])
+def test_a_held_level_ends_the_run_with_the_budget(tmp_path: Any,
+                                                   limit: str) -> None:
+    """Nothing but a passing plan opens the next level: a run that uses up its
+    steps, its idle rounds or its time while the level is held ends there, with
+    the win as it was recorded."""
+
+    def works_on(run: _HeldRun) -> None:
+        if limit == "steps":
+            for _ in range(4):
+                run.call("env_reset", note="more")
+        elif limit == "time":
+            # Model work without a step.
+            run.run.card.wall_clock_cap = 0.0
+
+    overrides: Dict[str, Any] = {"continual_max_idle_rounds": 2}
+    if limit == "steps":
+        overrides["continual_steps_per_level"] = 3
+    run = _HeldRun(tmp_path, [lambda run: run.win()] + [works_on] * 4,
+                   **overrides)
+    card = run.run.run()
+    assert card.end_reason == {
+        "steps": "step_cap",
+        "idle": "agent_ended",
+        "time": "wall_clock_cap",
+    }[limit]
+    assert card.end_note.startswith(HELD_NOTE)
+    assert card.levels_completed == 1 and not card.levels[1].attempted
+    level = card.levels[0]
+    assert level.won and level.held and level.won_at_step == 2
+
+
+def test_a_hold_ends_after_its_share_of_the_steps(tmp_path: Any) -> None:
+    """Under continual_training_hold_step_share a level whose plans never pass
+    opens the next one once the run has used that share of its steps, so a test
+    level always gets the rest: real requests are refused from then on, the
+    agent hears that no plan passed, on both levels, and the scorecard keeps
+    how far it was."""
+
+    def wins(run: _HeldRun) -> None:
+        out = run.win()
+        assert "The next level opens once one whole plan" in out
+        run.rehearse(13)
+
+    def spends(run: _HeldRun) -> None:
+        # Steps 3 to 5 of the 10: half of the run's steps.
+        out = run.call("env_reset", note="more")
+        assert "The next level opens once one whole plan" in out
+        out = run.win()
+        assert "no more real steps are possible here" in out
+        assert "won in 13 of 16 draws and lost 0" in out
+        refused: Dict[str, Dict[str, Any]] = {
+            "env_reset": {
+                "note": "more"
+            },
+            "env_step": {
+                "action": [0.0]
+            },
+            "skills_invoke": {
+                "skill": "x"
+            },
+            "skills_execute_plan": {
+                "plan": "x"
+            },
+            "give_up": {
+                "note": "x"
+            },
+        }
+        for name, args in refused.items():
+            out = run.call(name, **args)
+            assert out.startswith("ERROR: Refused: [check]"), (name, out)
+            assert "Nothing was charged" in out
+        assert run.run.card.total_steps == 5
+
+    def tests(run: _HeldRun) -> None:
+        assert "[level] 2/2" in run.messages[-1]
+        assert "[unproven]" in run.messages[-1]
+        assert "won in 13 of 16 draws and lost 0" in run.messages[-1]
+        assert "5 remaining" in run.messages[-1]
+        run.call("give_up", note="done")
+
+    run = _HeldRun(tmp_path, [wins, spends, tests],
+                   continual_steps_per_level=5,
+                   continual_training_hold_step_share=0.5)
+    card = run.run.run()
+    assert len(run.messages) == 3 and card.end_note == "done"
+    level = card.levels[0]
+    assert level.won and not level.held and level.won_at_step == 2
+    assert "13 of 16" in level.opened_unproven
+    assert card.levels[1].attempted and not card.levels[1].opened_unproven
+
+
+def test_a_stall_in_the_hold_opens_the_next_level(tmp_path: Any) -> None:
+    """With a hold that can end, an agent that stops working on a held level
+    moves on; a plan that passes leaves no note, also late in the run."""
+
+    def idles(run: _HeldRun) -> None:
+        assert "[level] 1/2" in run.messages[-1]
+
+    run = _HeldRun(tmp_path / "idle", [lambda run: run.win(), idles, idles],
+                   continual_max_idle_rounds=2,
+                   continual_training_hold_step_share=0.5)
+    card = run.run.run()
+    assert "[level] 2/2" in run.messages[-1] and len(run.messages) == 4
+    assert "No whole plan was rehearsed" in card.levels[0].opened_unproven
+    assert "[unproven]" in run.messages[-1]
+
+    def passes_late(run: _HeldRun) -> None:
+        run.win()
+        assert "no more real steps" in run.call("env_observe")
+        run.rehearse(16)
+        assert "One passed: write your notes" in run.call("env_observe")
+
+    run = _HeldRun(tmp_path / "late", [passes_late],
+                   continual_steps_per_level=2,
+                   continual_training_hold_step_share=0.5)
+    card = run.run.run()
+    assert "[level] 2/2" in run.messages[-1]
+    assert "[unproven]" not in run.messages[-1]
+    assert card.levels[0].opened_unproven == ""
+
+
+@pytest.mark.parametrize("reset", [False, True])
+def test_a_hold_survives_a_restart(tmp_path: Any, reset: bool) -> None:
+    """A run stopped while its won level is held resumes on that level, held,
+    at the win or in an episode after it."""
+
+    def stopped(run: _HeldRun) -> None:
+        run.win()
+        if reset:
+            run.call("env_reset", note="more")
+            run.step()
+        raise _Killed()
+
+    first = _HeldRun(tmp_path, [stopped])
+    with pytest.raises(_Killed):
+        first.run.run()
+
+    def resumes(run: _HeldRun) -> None:
+        assert "[level] 1/2" in run.messages[-1]
+        assert "[check] You have won this level" in run.messages[-1]
+        run.rehearse(16)
+
+    second = _HeldRun(tmp_path, [resumes], auto_resume=True)
+    assert second.run.card.levels[0].held
+    card = second.run.run()
+    assert "[level] 2/2" in second.messages[-1]
+    level = card.levels[0]
+    assert level.won and not level.held and level.won_at_step == 2
+    assert level.resumes == 1 and level.harness_resets == 0
+    assert (level.held_steps, level.held_resets) == ((2, 1) if reset else
+                                                     (0, 0))
+
+
+def test_a_win_opens_the_next_level_without_the_check(tmp_path: Any) -> None:
+    """With the flag off, or in an arm without joint draws, a win ends the
+    level as it always did."""
+    unchecked: List[Dict[str, Any]] = [{
+        "continual_training_whole_plan_check":
+        False
+    }, {
+        "belief_joint_draws": 0
+    }]
+    for k, off in enumerate(unchecked):
+        run = _HeldRun(tmp_path / str(k), [lambda run: run.win()], **off)
+        card = run.run.run()
+        assert len(run.messages) == 2
+        assert "[level] 2/2" in run.messages[-1]
+        assert "[check]" not in run.messages[-1]
+        level = card.levels[0]
+        assert level.won and not level.held and level.steps == 2

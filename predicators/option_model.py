@@ -109,6 +109,36 @@ class _OptionModelBase(abc.ABC):
         raise NotImplementedError("Override me!")
 
 
+# The arm moved between two states when a joint changed by more than this
+# (radians, or metres for a finger).
+_JOINT_MOTION_TOL = 1e-4
+
+
+def _joints_moved(before: State, after: State) -> bool:
+    """Whether the robot's joints differ between two states that carry them.
+
+    The stuck check compares the observed features to three decimals. An
+    arm that carries a load, or closes on a contact, can move its hand
+    by less than a millimetre a step for several steps and still make
+    progress: its joints then change by a few milliradians. States
+    without joint data count as not moved, so the check stays as it was
+    for them.
+    """
+    if not CFG.option_model_stuck_check_joints:
+        return False
+    pairs = []
+    for state in (before, after):
+        sim_state = getattr(state, "simulator_state", None)
+        joints = (sim_state.get("joint_positions") if isinstance(
+            sim_state, dict) else None)
+        if joints is None:
+            return False
+        pairs.append(np.asarray(joints, dtype=float))
+    if pairs[0].shape != pairs[1].shape:
+        return False
+    return bool(np.max(np.abs(pairs[0] - pairs[1])) > _JOINT_MOTION_TOL)
+
+
 class _OracleOptionModel(_OptionModelBase):
     """An oracle option model that uses the ground truth simulator.
 
@@ -165,6 +195,12 @@ class _OracleOptionModel(_OptionModelBase):
             if key in option.memory:
                 option_copy.memory[key] = option.memory[key]
         del option  # unused after this
+        # A skill plans from the state it is given; the simulator behind
+        # this model may hold rigid attachments at that state which only
+        # its own states record.
+        carry = getattr(self.sim_env, "with_restored_attachments", None)
+        if carry is not None and CFG.option_model_carry_attachments:
+            state = carry(state)
         assert option_copy.initiable(state)
 
         # Detect if the option gets stuck in a state and terminate immediately
@@ -174,20 +210,29 @@ class _OracleOptionModel(_OptionModelBase):
         last_state = DefaultState
 
         wait_steps = 0
+        # A skill may hold a path waypoint for this many steps before it
+        # goes on to the next one. Nothing moves in the last of them, and
+        # the skill is not stuck: the real skill goes on.
+        max_still_steps = max(CFG.pybullet_birrt_replay_max_hold_steps,
+                              CFG.pybullet_direct_path_max_hold_steps)
+        still_steps = 0
 
         def _terminal(s: State) -> bool:
-            nonlocal last_state, wait_steps
+            nonlocal last_state, wait_steps, still_steps
             if option_copy.terminal(s):
                 logging.debug("Option reached terminal state.")
                 return True
+            still = (last_state is not DefaultState and last_state.allclose(s)
+                     and not _joints_moved(last_state, s))
+            still_steps = still_steps + 1 if still else 0
             if (CFG.option_model_terminate_on_repeat
                     and not option_copy.memory.get("wait_num_steps", 0)
-                    and last_state is not DefaultState
-                    and last_state.allclose(s)):
+                    and still_steps > max_still_steps):
                 logging.debug("Option got stuck.")
                 raise utils.OptionExecutionFailure(
                     f"Option '{option_copy.name}' got stuck: the "
-                    f"policy's action did not change the state. "
+                    f"policy's last {still_steps} actions did not change "
+                    f"the state. "
                     f"This usually means the first motion phase "
                     f"produced a no-op (e.g. IK returned current "
                     f"joints, or finger command matched current "

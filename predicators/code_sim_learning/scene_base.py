@@ -30,8 +30,8 @@ import json
 import logging
 import os
 import threading
-from typing import Any, Callable, ClassVar, Dict, Iterable, Iterator, List, \
-    Optional, Sequence, Set, Tuple
+from typing import Any, Callable, ClassVar, Dict, FrozenSet, Iterable, \
+    Iterator, List, Optional, Sequence, Set, Tuple
 from typing import Type as TypingType
 
 import numpy as np
@@ -39,6 +39,7 @@ import pybullet as p
 
 from predicators import utils
 from predicators.code_sim_learning.fit_space import ParamSpec
+from predicators.code_sim_learning.replay_reuse import TracedParams
 from predicators.code_sim_learning.scene_loader import LoadedScene, \
     SceneLayout, feature_gap, load_scene, read_layouts, resolve_layout, \
     stage_scene
@@ -1043,11 +1044,17 @@ class SceneBase(PyBulletEnv):
         return super()._get_object_state_dict(obj)
 
     def _get_object_ids_for_held_check(self) -> List[int]:
-        """Every observed body but the robot's; narrow it in a subclass."""
+        """The observed bodies a hand can carry; narrow it in a subclass.
+
+        That leaves out the robot's and every body with a fixed base:
+        fingers that close on one do not weld the hand to it.
+        """
         robot_id = self._pybullet_robot.robot_id
+        client = self._physics_client_id
         return [
             obj.id for obj in self._objects
             if obj.id is not None and obj.id != robot_id
+            and p.getDynamicsInfo(obj.id, -1, physicsClientId=client)[0] > 0.0
         ]
 
     # -- Engine materials --------------------------------------------------
@@ -1145,6 +1152,25 @@ class SceneBase(PyBulletEnv):
             if name not in materials or name in declared
         })
         self._apply_materials()
+
+    def trace_param_reads(self, reads: Set[str]) -> Optional[FrozenSet[str]]:
+        """Record in ``reads`` each declared parameter this world reads from
+        now on, and return the parameters recorded so
+        (:mod:`~predicators.code_sim_learning.replay_reuse`).
+
+        None for a model that changes how its parameters are stored: its
+        reads could go unseen.
+        """
+        for name in ("agent_param", "_agent_param_info",
+                     "get_physical_param_info", "_take_calibration_params",
+                     "apply_physical_param_overrides", "_apply_materials"):
+            if getattr(type(self), name) is not getattr(SceneBase, name):
+                return None
+        # Named before the values record: listing those counts as a read.
+        declared = frozenset(self._agent_param_values)
+        self._agent_param_values = TracedParams(self._agent_param_values,
+                                                reads)
+        return declared
 
     def _restore_own_materials(self, bodies: List[int], prop: str) -> None:
         """Give each body the value the scene itself gave it."""
@@ -1281,14 +1307,15 @@ class SceneBase(PyBulletEnv):
     def _apply_materials(self) -> None:
         """Set every declared material parameter, and every value set on an
         undeclared material, on its group's bodies."""
+        specs = type(self).AGENT_PARAM_SPECS
+        if not self._sampled_materials and not specs:
+            return
+        groups, menu = self._materials()
         values = dict(self._sampled_materials)
         values.update({
             spec.name: self._agent_param_values[spec.name]
-            for spec in type(self).AGENT_PARAM_SPECS
+            for spec in specs if spec.name in menu
         })
-        if not values:
-            return
-        groups, menu = self._materials()
         for name, value in values.items():
             if name in menu:
                 group, prop = menu[name]

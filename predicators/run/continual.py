@@ -20,7 +20,8 @@ import math
 import os
 import time
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, \
+    Set, Tuple
 
 import numpy as np
 from gym.spaces import Box
@@ -28,21 +29,26 @@ from gym.spaces import Box
 from predicators import utils
 from predicators.approaches import ApproachFailure, ApproachTimeout, \
     BaseApproach
+from predicators.code_sim_learning.model_state import memory_noise_note
 from predicators.envs import BaseEnv
 from predicators.observation_belief import BeliefFrame, atom_fractions, \
     belief_draw, change_point_belief, initial_frame_belief, likely_atoms, \
-    smooth_frames, with_motion
+    smooth_frames, stand_fixed, stand_unmoved, with_motion
 from predicators.observation_noise import ObservationNoise, noise_or_none, \
     step_rng
 from predicators.run import paths
+from predicators.run.branch_view import BranchObserver
+from predicators.run.conditions import DURING_PATIENCE, Conditions
 from predicators.run.episode import EpisodeOver, EpisodeRunner, EpisodeState, \
     InvocationOutcome, StepOutcome, public_skill_failure
-from predicators.run.interaction import InteractionExecutor
+from predicators.run.interaction import RAW_CONTROL_DISALLOWED, \
+    InteractionExecutor
 from predicators.run.recording import LevelRecording, restore_actions, \
     sanitize_state, states_close
 from predicators.run.scorecard import EpisodeRecord, LevelCard, RunCard, \
     launch_claude_account
 from predicators.settings import CFG
+from predicators.start_poses import StartPoses
 from predicators.structs import Action, Dataset, EnvironmentTask, \
     EpisodeEvaluation, GroundAtom, ParameterizedOption, Predicate, State, \
     Task, _Option, step_option_labels
@@ -61,6 +67,11 @@ class RunEnded(Exception):
 
 class LevelOver(Exception):
     """A charged call was made on a level that is over (won or lost)."""
+
+
+# The scorecard's end note of a run that ended while a won training level still
+# waited for its whole-plan check.
+HELD_NOTE = "held after training win, no passing rehearsal"
 
 
 class LevelAlreadyWon(LevelOver):
@@ -113,7 +124,9 @@ class Ledger:
     run_resets: int
     step_cap: int
     active_seconds: float
-    wall_clock_cap_seconds: float
+    # None when the run has no limit on its time; the footer then says
+    # nothing of time.
+    wall_clock_cap_seconds: Optional[float]
     # False on a level without resets (a test level, unless
     # continual_allow_test_resets): GAME_OVER ends it, lost.
     resets_allowed: bool = True
@@ -139,8 +152,11 @@ class Ledger:
 
     def footer(self) -> str:
         """One line for tool results."""
-        hours = self.active_seconds / 3600.0
-        cap_hours = self.wall_clock_cap_seconds / 3600.0
+        if self.wall_clock_cap_seconds is None:
+            active = ""
+        else:
+            active = (f"; active {self.active_seconds / 3600.0:.2f}/"
+                      f"{self.wall_clock_cap_seconds / 3600.0:.0f} h")
         if self.horizon is None:
             episode = ""
         else:
@@ -152,7 +168,13 @@ class Ledger:
                 f"this run, {self.steps_remaining} remaining; resets "
                 f"{self.level_resets} this level, {self.run_resets} this "
                 f"run{'' if self.resets_allowed else ' (none on this level)'}"
-                f"{episode}; active {hours:.2f}/{cap_hours:.0f} h")
+                f"{episode}{active}")
+
+
+def wall_clock_cap_seconds() -> Optional[float]:
+    """The run's limit on its active time, or None without one."""
+    hours = CFG.continual_wall_clock_hours
+    return float(hours) * 3600.0 if hours else None
 
 
 @dataclass(frozen=True)
@@ -169,6 +191,12 @@ class ProtocolObservation:
     # The execution-time belief beside the raw frame
     # (continual_belief_frame); None when off, exact, or the truth.
     belief: Optional[BeliefFrame] = None
+    # Whether the level is won and waits for a whole plan that wins in
+    # rehearsal (continual_training_whole_plan_check).
+    held: bool = False
+    # How far the last training level that opened without such a plan was
+    # from it (continual_training_hold_step_share); empty when none did.
+    unproven: str = ""
 
 
 @dataclass(frozen=True)
@@ -302,9 +330,11 @@ class ProtocolSession:
         return self._run.observation()
 
     def joint_draws(
-            self,
-            num: int,
-            fresh: bool = False) -> List[Tuple[Dict[str, float], State]]:
+        self,
+        num: int,
+        fresh: bool = False,
+        changes: Sequence[Dict[str, float]] = ()
+    ) -> List[Tuple[Dict[str, float], State]]:
         """``num`` joint draws of the belief at the current decision point.
 
         Free. Each draw pairs one draw of the parameter belief with a
@@ -313,9 +343,19 @@ class ProtocolSession:
         decision point, so candidates compared there share them.
         ``fresh`` draws new parameters and states instead, fixed per
         decision point as well, for an estimate the selection of a
-        candidate on the common draws does not bias.
+        candidate on the common draws does not bias. ``changes`` appends
+        one draw each, a common draw with those parameters changed.
         """
-        return self._run.joint_draws(num, fresh=fresh)
+        return self._run.joint_draws(num, fresh=fresh, changes=changes)
+
+    def branch_observer(self, start: State, from_observation: bool,
+                        draw: int) -> BranchObserver:
+        """What the agent would observe during one draw of a rehearsal (see
+        :meth:`ContinualRun.branch_observer`).
+
+        Free.
+        """
+        return self._run.branch_observer(start, from_observation, draw)
 
     def joint_atom_fractions(self, num: int) -> Dict[GroundAtom, float]:
         """The fraction of ``num`` joint draws at the current decision point on
@@ -331,6 +371,14 @@ class ProtocolSession:
             runner.num_steps,
             (3, ))
         return self._run.joint_atom_fractions(num, rng)
+
+    def memory_noise_note(self, redraws: int) -> Optional[str]:
+        """Which entries of the model's memory another draw of the observation
+        noise changes (see :meth:`ContinualRun.memory_noise_note`).
+
+        Charges nothing.
+        """
+        return self._run.memory_noise_note(redraws)
 
     def episode_prefix(self,
                        smoothed: bool = False
@@ -391,18 +439,22 @@ class ProtocolSession:
         """The skill library."""
         return self._run.skills
 
-    def invoke(
-            self,
-            option: _Option,
-            expected: Optional[Set[GroundAtom]] = None,
-            note: str = "",
-            expected_absent: Optional[Set[GroundAtom]] = None
-    ) -> InvocationResult:
-        """One skill invocation."""
+    def invoke(self,
+               option: _Option,
+               expected: Optional[Set[GroundAtom]] = None,
+               note: str = "",
+               expected_absent: Optional[Set[GroundAtom]] = None,
+               conditions: Optional[Conditions] = None) -> InvocationResult:
+        """One skill invocation.
+
+        ``conditions`` are the plan line's own: a start condition that
+        does not hold leaves the skill unstarted, charging no step, and
+        a during-condition that fails stops it.
+        """
         before = self._charged()
         try:
             return self._run.invoke(option, expected or set(), note,
-                                    expected_absent or set())
+                                    expected_absent or set(), conditions)
         finally:
             self._notify_if_changed(before)
 
@@ -511,6 +563,21 @@ class ProtocolSession:
         """The recording index of the level in progress."""
         return self._run.index_entries()
 
+    def start_draws(self, num: int) -> List[State]:
+        """``num`` draws of where the bodies of the level in progress start."""
+        return self._run.start_draws(num)
+
+    def release_level(self, unproven: str = "") -> None:
+        """End the hold on the won level in progress (see
+        ``continual_training_whole_plan_check``); ``unproven`` says how far it
+        was from a passing plan, when none passed."""
+        self._run.release_level(unproven)
+
+    def check_caps(self) -> None:
+        """End the run when its steps or its time are used up, for a player
+        that works on without an environment step."""
+        self._run.check_caps()
+
     def skill_record(self) -> Dict[str, Tuple[int, int]]:
         """Per skill name, how many of this run's real calls of it, over every
         level so far, succeeded and how many failed; a call an episode's end
@@ -590,6 +657,12 @@ class ContinualRun:
         # atoms and the data file all show the one draw of that step.
         self._noise = noise_or_none(ObservationNoise.from_cfg())
         self._observed_views: Dict[Tuple[int, int, int], State] = {}
+        # What nothing has moved since the exact first observation
+        # (continual_exact_first_observation): the reader of the current
+        # episode's observations, and the poses it kept after each step.
+        self._start_poses_key: Optional[Tuple[int, int]] = None
+        self._start_poses: Optional[StartPoses] = None
+        self._start_poses_at: List[Dict[str, Dict[str, float]]] = []
         self._model_state_key: Optional[Any] = None
         self._model_state_tracker: Optional[Any] = None
         self._model_state_count = 0
@@ -598,12 +671,18 @@ class ContinualRun:
         self._draw_trackers: List[Optional[Any]] = []
         self._draw_tracker_key: Optional[Any] = None
         self._draw_tracker_count = 0
+        # The memory under other draws of the observation noise
+        # (memory_noise_note): one tracker per re-draw.
+        self._redraw_trackers: List[Optional[Any]] = []
+        self._redraw_tracker_key: Optional[Any] = None
+        self._redraw_tracker_count = 0
         # The state factor's mean per (level, episode) and step, for the
         # smoothed episode prefix a rehearsal is scored on.
         self._prefix_cache: Dict[Tuple[int, int], Dict[int, State]] = {}
         # A level's pooled initial frame, keyed by the level and the
         # opening frames each of its episodes had (level_initial_frame).
-        self._initial_cache: Dict[Tuple[int, Tuple[int, ...]], State] = {}
+        self._initial_cache: Dict[Tuple[int, Tuple[int, ...]],
+                                  BeliefFrame] = {}
         # The execution-time belief (observation_belief.py) rides on a
         # declared channel only: with exact observations the frame is
         # the belief, and an undeclared channel is the agent's problem.
@@ -740,20 +819,21 @@ class ContinualRun:
         """Play the levels in order until the run ends."""
         logging.info(
             "[Continual] run %s: %d levels, step cap %d, wall-clock cap "
-            "%.0f h, scorecard %s", self._run_id, len(self._levels),
-            self._card.step_cap, self._card.wall_clock_cap / 3600.0,
+            "%s, scorecard %s", self._run_id, len(self._levels),
+            self._card.step_cap, "none" if self._card.wall_clock_cap is None
+            else f"{self._card.wall_clock_cap / 3600.0:.0f} h",
             self._card_path)
         try:
             while True:
                 k = self._card.current_level_index()
                 if k is None:
                     raise RunEnded("all_levels_won")
-                self._check_caps()
+                self.check_caps()
                 self._begin_level(k)
                 lv = self._card.levels[k]
                 try:
                     # A resume can finish the level from its logged steps.
-                    if not (lv.won or lv.lost):
+                    if lv.held or not (lv.won or lv.lost):
                         self._level_player.play_level(self._session)
                 finally:
                     self._end_level(k)
@@ -785,16 +865,71 @@ class ContinualRun:
         """
         if not self._belief_on or not self._level_episodes:
             return None
-        assert self._noise is not None
+        _, lv = self._require_level()
+        belief = self._belief_over(self._latest_views(), lv.index,
+                                   self._unmoved_poses())
+        return replace(belief, frame=self._execution_frame(belief.frame))
+
+    @staticmethod
+    def _views_needed() -> int:
+        """How many of the latest frames a belief reads."""
+        needed = max(int(CFG.continual_belief_window), 1)
+        if CFG.continual_belief_velocities:
+            needed = max(needed, int(CFG.continual_belief_velocity_frames))
+        return needed
+
+    def _latest_views(self) -> List[State]:
+        """The latest observed views of the episode, as many as a belief reads,
+        oldest first."""
         _, lv = self._require_level()
         episode = self._level_episodes[-1]
-        window = max(int(CFG.continual_belief_window), 1)
-        states = episode["states"][-window:]
+        states = episode["states"][-self._views_needed():]
         offset = len(episode["states"]) - len(states)
-        frames = [
+        return [
             self._observed(s, lv.index, episode["episode"], offset + k)
             for k, s in enumerate(states)
         ]
+
+    def _read_start_poses(self) -> Optional[StartPoses]:
+        """The reader of which bodies nothing has moved since the current
+        episode's exact first observation, brought up to its latest one; None
+        without that observation."""
+        if self._noise is None or not self._noise.exact_first or \
+                not self._level_episodes:
+            return None
+        _, lv = self._require_level()
+        episode = self._level_episodes[-1]
+        key = (lv.index, episode["episode"])
+        if key != self._start_poses_key or self._start_poses is None:
+            self._start_poses_key = key
+            self._start_poses = StartPoses(self._noise)
+            self._start_poses_at = []
+        states = episode["states"]
+        for index in range(len(self._start_poses_at), len(states)):
+            self._start_poses.step(
+                self._observed(states[index], lv.index, episode["episode"],
+                               index))
+            self._start_poses_at.append(self._start_poses.poses())
+        return self._start_poses
+
+    def _unmoved_poses(self, step: int = -1) -> Dict[str, Dict[str, float]]:
+        """The exact poses of the bodies nothing had moved by ``step`` of the
+        current episode (default: its latest)."""
+        if self._read_start_poses() is None or not self._start_poses_at:
+            return {}
+        return self._start_poses_at[step]
+
+    def _belief_over(
+            self, views: Sequence[State], level: int,
+            unmoved: Mapping[str, Mapping[str, float]]) -> BeliefFrame:
+        """The belief over the last of ``views``, the latest observed views of
+        an episode on ``level``, oldest first; without the model's memory.
+
+        ``unmoved`` gives the bodies known to stand at an exact pose.
+        """
+        assert self._noise is not None
+        window = max(int(CFG.continual_belief_window), 1)
+        frames = list(views)[-window:]
         if int(CFG.belief_joint_draws) > 0:
             belief = change_point_belief(
                 frames, self._noise, window,
@@ -802,16 +937,96 @@ class ContinualRun:
         else:
             belief = smooth_frames(frames, self._noise, window,
                                    float(CFG.continual_belief_sigmas))
+        belief = stand_fixed(belief, self._approach.fixed_object_poses(level),
+                             self._noise)
+        belief = stand_unmoved(belief, unmoved)
         if CFG.continual_belief_velocities:
-            states = episode["states"][
-                -max(int(CFG.continual_belief_velocity_frames), 1):]
-            offset = len(episode["states"]) - len(states)
-            motion = [
-                self._observed(s, lv.index, episode["episode"], offset + k)
-                for k, s in enumerate(states)
-            ]
-            belief = with_motion(belief, motion, self._seconds_per_step())
-        return replace(belief, frame=self._execution_frame(belief.frame))
+            count = max(int(CFG.continual_belief_velocity_frames), 1)
+            belief = with_motion(belief,
+                                 list(views)[-count:],
+                                 self._seconds_per_step())
+        return belief
+
+    def branch_observer(self, start: State, from_observation: bool,
+                        draw: int) -> BranchObserver:
+        """What the agent would observe during draw ``draw`` of a rehearsal
+        that starts from ``start`` (see :class:`BranchObserver`).
+
+        The draw's frames go through the same steps as real ones: the
+        noise channel, the belief, and the memory the model infers at
+        the values the agent has. ``from_observation`` says that the
+        draw starts at the current step, so its frames follow the
+        episode's. Otherwise the first of them is a view of ``start``
+        itself. The noise is fixed per decision point and draw.
+        """
+        runner, lv = self._require_level()
+        level, episode, now = lv.index, self._episode_index(), runner.num_steps
+        deployed = self._approach.rule_parameter_values()
+
+        # A draw from the current step goes on with what the episode's
+        # frames say of the bodies that have not moved. One from the level's
+        # start opens an episode, so its first view is exact.
+        reader = self._read_start_poses() if from_observation else None
+        unmoved = reader.fork() if reader is not None else None
+        opens = not from_observation and self._starts_level(start)
+        if opens and self._noise is not None:
+            unmoved = StartPoses(self._noise)
+
+        def observe(state: State, step: int) -> State:
+            bare = copy.copy(state)
+            bare.latent = None
+            view = self._view_of(bare,
+                                 step_rng(CFG.seed, level, episode, now,
+                                          (6, draw, step)),
+                                 first=opens and step == 0)
+            if unmoved is not None:
+                unmoved.step(view)
+            return view
+
+        def believe(views: List[State]) -> State:
+            if not self._belief_on:
+                return views[-1]
+            return self._belief_over(
+                views, level,
+                unmoved.poses() if unmoved is not None else {}).frame
+
+        views: List[State] = []
+        tracker = None
+        if from_observation:
+            views = self._latest_views()
+            # Advances the shared tracker to the current step.
+            self._execution_frame(views[-1])
+            if self._model_state_tracker is not None:
+                tracker = self._model_state_tracker.fork()
+        elif self._approach.model_state_revision() is not None:
+            tracker = self._approach.make_latent_tracker()
+        observer = BranchObserver(
+            views, observe, believe, tracker,
+            lambda: self._approach.joint_draw_scope(deployed),
+            self._views_needed())
+        if not from_observation:
+            observer.step(start, None)
+            if tracker is not None and start.latent is not None:
+                tracker.resume(start.latent)
+        return observer
+
+    def _starts_level(self, state: State) -> bool:
+        """Whether ``state`` has every body where the exact first observation
+        of the level in progress shows it, with the same readings."""
+        if self._noise is None or not self._noise.exact_first or \
+                not self._level_episodes:
+            return False
+        _, lv = self._require_level()
+        episode = self._level_episodes[-1]
+        first = self._observed(episode["states"][0], lv.index,
+                               episode["episode"], 0)
+        by_name = {obj.name: obj for obj in state}
+        return all(obj.name in by_name and abs(
+            float(first.get(obj, feat)) -
+            float(state.get(by_name[obj.name], feat))) <= 1e-6 for obj in first
+                   for feat in obj.type.feature_names
+                   if self._noise.is_pose(obj.type, feat)
+                   or self._noise.feature_sigma(obj.type, feat) > 0.0)
 
     def level_initial_frame(self, level: int,
                             episodes: Sequence[Sequence[State]]) -> State:
@@ -822,6 +1037,12 @@ class ContinualRun:
         (:func:`observation_belief.initial_frame_belief`)."""
         if not (CFG.continual_pooled_level_init and self._belief_on):
             return episodes[0][0].copy()
+        return self._level_initial_belief(level, episodes).frame.copy()
+
+    def _level_initial_belief(
+            self, level: int,
+            episodes: Sequence[Sequence[State]]) -> BeliefFrame:
+        """The pooled belief over level ``level``'s initial state."""
         assert self._noise is not None
         window = max(int(CFG.continual_belief_window), 1)
         key = (level, tuple(min(len(frames), window) for frames in episodes))
@@ -829,9 +1050,64 @@ class ContinualRun:
         if cached is None:
             cached = initial_frame_belief(
                 episodes, self._noise, window,
-                float(CFG.continual_belief_motion_hazard)).frame
+                float(CFG.continual_belief_motion_hazard))
             self._initial_cache[key] = cached
-        return cached.copy()
+        belief = stand_fixed(cached, self._approach.fixed_object_poses(level),
+                             self._noise)
+        # The first observation gives the exact start.
+        start = StartPoses(self._noise)
+        start.step(episodes[0][0])
+        return stand_unmoved(belief, start.poses())
+
+    def start_draws(self, num: int) -> List[State]:
+        """Draws of the initial state of the level in progress, from the pooled
+        belief over its episodes' opening frames.
+
+        None without that belief (see :meth:`level_initial_frame`).
+        Repeated calls return the same draws while no opening frame is
+        added.
+        """
+        if not (CFG.continual_pooled_level_init and self._belief_on):
+            return []
+        _, lv = self._require_level()
+        episodes = [
+            ep["states"] for ep in self.level_episodes() if ep["states"]
+        ]
+        if not episodes:
+            return []
+        belief = self._level_initial_belief(lv.index, episodes)
+        rng = step_rng(CFG.seed, lv.index, 0, 0, (5, ))
+        return [belief_draw(belief, rng) for _ in range(num)]
+
+    def release_level(self, unproven: str = "") -> None:
+        """End the hold on the won level in progress: the next level opens once
+        its player returns.
+
+        ``unproven`` says how far the level was from a passing plan,
+        when none passed.
+        """
+        _, lv = self._require_level()
+        assert lv.held
+        self._tick_clock()
+        lv.held = False
+        lv.opened_unproven = unproven
+        self._close_episode("level_over")
+        self._index({
+            "event": "level_released",
+            "episode": self._episode_index(),
+            "level_steps": lv.steps,
+            "held_steps": lv.held_steps,
+            "held_resets": lv.held_resets,
+            "held_seconds": round(lv.held_wall_clock),
+            "unproven": unproven,
+        })
+        logging.info(
+            "[Continual] won level %d: %s after %d more steps, %d resets and "
+            "%.0f s", lv.index + 1,
+            f"opened with no passing whole plan ({unproven})"
+            if unproven else "a whole plan passed its rehearsal",
+            lv.held_steps, lv.held_resets, lv.held_wall_clock)
+        self._flush()
 
     def _raw_step_problem(self, runner: EpisodeRunner,
                           action: Action) -> Optional[str]:
@@ -882,6 +1158,7 @@ class ContinualRun:
         num: int,
         rng: Optional[np.random.Generator] = None,
         fresh: bool = False,
+        changes: Sequence[Dict[str, float]] = (),
     ) -> List[Tuple[Dict[str, float], State]]:
         """``num`` joint draws ``(theta_i, x_t_i)`` of the belief.
 
@@ -893,7 +1170,10 @@ class ContinualRun:
         prefix. The default generator is keyed by the decision point, so
         repeated calls there return the same draws. ``fresh`` samples
         new parameter draws from the belief (and new states), with their
-        own trackers.
+        own trackers. ``changes`` appends one more draw each: draw ``j``
+        (the ``j``-th change takes the ``j``-th draw, in turn) at the
+        changed parameter values, from the same state, with the memory
+        those values imply.
         """
         runner, lv = self._require_level()
         if rng is None:
@@ -923,7 +1203,16 @@ class ContinualRun:
             if tracker is not None and not tracker.failed:
                 state.latent = copy.deepcopy(tracker.latent)
             draws.append((theta, state))
-        return draws
+        changed = [({
+            **draws[j % count][0],
+            **change
+        }, draws[j % count][1].copy()) for j, change in enumerate(changes)]
+        if changed:
+            trackers = self._fresh_draw_trackers([t for t, _ in changed])
+            for (_, state), tracker in zip(changed, trackers):
+                if tracker is not None and not tracker.failed:
+                    state.latent = copy.deepcopy(tracker.latent)
+        return draws + changed
 
     def _joint_draw_trackers(
             self, params_belief: Optional[Any],
@@ -960,6 +1249,64 @@ class ContinualRun:
         self._draw_tracker_count = len(states)
         return self._draw_trackers
 
+    def memory_noise_note(self, redraws: int) -> Optional[str]:
+        """Which entries of the model's memory end different when its update
+        runs over the current episode under ``redraws`` other draws of the
+        observation noise (see :func:`model_state.memory_noise_note`); None
+        when none does, the observations are exact or the model keeps no
+        memory.
+
+        Each re-draw perturbs the episode's true states with its own
+        generator, as the channel draws the agent's frames, so it shows
+        what the agent's rule would have inferred from frames it could
+        as well have seen. The text names memory entries alone.
+        """
+        revision = self._approach.model_state_revision()
+        if (self._noise is None or redraws <= 0 or revision is None
+                or not self._level_episodes):
+            return None
+        runner, lv = self._require_level()
+        episode = self._level_episodes[-1]
+        key = (lv.index, episode["episode"], revision, int(redraws))
+        if key != self._redraw_tracker_key:
+            self._redraw_tracker_key = key
+            self._redraw_trackers = [
+                self._approach.make_latent_tracker()
+                for _ in range(int(redraws))
+            ]
+            self._redraw_tracker_count = 0
+        states, actions = episode["states"], episode["actions"]
+        for index in range(self._redraw_tracker_count, len(states)):
+            action = None if index == 0 else actions[index - 1]
+            for k, tracker in enumerate(self._redraw_trackers):
+                if tracker is None or tracker.failed:
+                    continue
+                view = self._noise.perturb(states[index],
+                                           step_rng(CFG.seed, lv.index,
+                                                    episode["episode"], index,
+                                                    (7, k)),
+                                           first=index == 0)
+                if CFG.continual_belief_velocities:
+                    sim_state = getattr(view, "simulator_state", None)
+                    if isinstance(sim_state, dict):
+                        sim_state.pop("body_velocities", None)
+                tracker.attach(view, action)
+        self._redraw_tracker_count = len(states)
+        # The memory the agent's own frames gave.
+        current = self._execution_frame(
+            self._observed(runner.observation(), lv.index,
+                           self._episode_index(), runner.num_steps))
+        if current.latent is None:
+            return None
+        others = [
+            tracker.latent for tracker in self._redraw_trackers
+            if tracker is not None and not tracker.failed
+            and tracker.latent is not None
+        ]
+        if not others:
+            return None
+        return memory_noise_note(current.latent, others, len(states))
+
     def episode_prefix(self,
                        smoothed: bool = False
                        ) -> Tuple[List[State], List[Any]]:
@@ -981,10 +1328,11 @@ class ContinualRun:
             smooth: List[State] = []
             for k in range(len(frames)):
                 if k not in cache:
-                    cache[k] = change_point_belief(
-                        frames[max(0, k - window + 1):k + 1],
-                        self._noise, window,
-                        float(CFG.continual_belief_motion_hazard)).frame
+                    cache[k] = stand_unmoved(
+                        change_point_belief(
+                            frames[max(0, k - window + 1):k + 1], self._noise,
+                            window, float(CFG.continual_belief_motion_hazard)),
+                        self._unmoved_poses(k)).frame
                 smooth.append(cache[k])
             frames = smooth
         return frames, list(step_option_labels(actions))
@@ -1026,6 +1374,19 @@ class ContinualRun:
             for atom in atoms:
                 counts[atom] = counts.get(atom, 0) + 1
         return {atom: n / len(draws) for atom, n in counts.items()}
+
+    def _condition_atoms(self, runner: EpisodeRunner,
+                         lv: LevelCard) -> Set[GroundAtom]:
+        """The atoms a plan line's own conditions are read on, at the current
+        step: the agent's predicates on the state belief's frame when there is
+        one (its estimate over the last frames, so one frame's noise does not
+        break a condition), else on the agent's view; either with the memory
+        the model infers."""
+        view = self._observed(runner.observation(), lv.index,
+                              self._episode_index(), runner.num_steps)
+        belief = self.belief()
+        frame = belief.frame if belief is not None else view
+        return runner.abstract(self._execution_frame(frame))
 
     def _execution_frame(self, state: State) -> State:
         """Attach inferred memory without altering recorded or true frames.
@@ -1100,6 +1461,10 @@ class ContinualRun:
             ledger=self.ledger(),
             skills=self.skills,
             belief=belief,
+            held=lv.held,
+            unproven=next((past.opened_unproven
+                           for past in reversed(self._card.levels[:lv.index])
+                           if past.opened_unproven), ""),
         )
 
     def ledger(self) -> Ledger:
@@ -1132,7 +1497,7 @@ class ContinualRun:
         outcome = runner.step(action)
         if self._steps_since_flush >= CFG.continual_flush_every_steps:
             self._flush()
-        self._check_caps()
+        self.check_caps()
         return outcome
 
     def reset(self, note: str = "", by: str = "agent") -> ProtocolObservation:
@@ -1147,6 +1512,9 @@ class ContinualRun:
         if by == "agent":
             lv.steps += 1
             lv.resets += 1
+            if lv.held:
+                lv.held_steps += 1
+                lv.held_resets += 1
         else:
             lv.harness_resets += 1
         spec = self._levels[lv.index]
@@ -1163,7 +1531,7 @@ class ContinualRun:
             "render": render,
         })
         self._flush()
-        self._check_caps()
+        self.check_caps()
         return self.observation()
 
     def _observed(self, state: State, level: int, episode: int,
@@ -1186,27 +1554,36 @@ class ContinualRun:
         key = (level, episode, step)
         view = self._observed_views.get(key)
         if view is None:
-            if self._noise is None:
-                view = sanitize_state(state)
-            else:
-                view = self._noise.perturb(
-                    state, step_rng(CFG.seed, level, episode, step))
-                if CFG.continual_belief_velocities:
-                    # No reading shows a body's velocity.
-                    sim_state = getattr(view, "simulator_state", None)
-                    if isinstance(sim_state, dict):
-                        sim_state.pop("body_velocities", None)
+            view = self._view_of(state,
+                                 step_rng(CFG.seed, level, episode, step),
+                                 first=step == 0)
             self._observed_views[key] = view
         return view
 
-    def invoke(
-            self,
-            option: _Option,
-            expected: Set[GroundAtom],
-            note: str,
-            expected_absent: Optional[Set[GroundAtom]] = None
-    ) -> InvocationResult:
-        """One charged skill invocation with an optional expected outcome."""
+    def _view_of(self,
+                 state: State,
+                 rng: np.random.Generator,
+                 first: bool = False) -> State:
+        """What the agent observes of ``state``, with the channel's noise drawn
+        from ``rng``; ``first`` for the observation that opens an episode."""
+        if self._noise is None:
+            return sanitize_state(state)
+        view = self._noise.perturb(state, rng, first)
+        if CFG.continual_belief_velocities:
+            # No reading shows a body's velocity.
+            sim_state = getattr(view, "simulator_state", None)
+            if isinstance(sim_state, dict):
+                sim_state.pop("body_velocities", None)
+        return view
+
+    def invoke(self,
+               option: _Option,
+               expected: Set[GroundAtom],
+               note: str,
+               expected_absent: Optional[Set[GroundAtom]] = None,
+               conditions: Optional[Conditions] = None) -> InvocationResult:
+        """One charged skill invocation with an optional expected outcome and
+        the plan line's conditions on the skill itself."""
         runner, lv = self._require_open_level()
         # Execution starts from a fresh grounding. The caller's
         # applicability check ran on its observed frame and may have left
@@ -1225,9 +1602,31 @@ class ContinualRun:
                 targets = option.memory.get(key, atoms)
                 if targets:
                     fresh.memory[key] = set(targets)
+        conditions = conditions or Conditions()
+        broken = (conditions.broken_start(self._condition_atoms(runner, lv)) if
+                  (conditions.start or conditions.start_absent) else [])
+        failing = 0
+
+        def monitor() -> Optional[str]:
+            # A during-condition stops the skill once it has failed on
+            # DURING_PATIENCE steps in a row.
+            nonlocal failing
+            now = conditions.broken_during(self._condition_atoms(runner, lv))
+            failing = failing + 1 if now else 0
+            if failing < DURING_PATIENCE:
+                return None
+            return "during-condition failed: " + "; ".join(now)
+
         self._in_invocation = True
         try:
-            outcome = runner.run_option(fresh)
+            if broken:
+                outcome = runner.unstarted_option(
+                    fresh,
+                    "start condition did not hold: " + "; ".join(broken))
+            else:
+                outcome = runner.run_option(
+                    fresh, monitor if
+                    (conditions.during or conditions.during_absent) else None)
         finally:
             self._in_invocation = False
         lv.skill_invocations += 1
@@ -1301,6 +1700,10 @@ class ContinualRun:
             sorted(str(a) for a in expected),
             "expected_absent":
             sorted(str(a) for a in expected_absent or ()),
+            "start_conditions":
+            conditions.texts("start"),
+            "during_conditions":
+            conditions.texts("during"),
             "missing":
             sorted(str(a) for a in missing),
             "present":
@@ -1328,7 +1731,7 @@ class ContinualRun:
             self._index(self._pending_terminal)
             self._pending_terminal = None
         self._flush()
-        self._check_caps()
+        self.check_caps()
         return InvocationResult(outcome, set(expected), missing, render,
                                 present, fractions)
 
@@ -1386,7 +1789,7 @@ class ContinualRun:
             self._index(self._pending_terminal)
             self._pending_terminal = None
         self._flush()
-        self._check_caps()
+        self.check_caps()
         return PolicyRunOutcome(lv.steps - run_start, invocations, status,
                                 reason, runner.episode_state)
 
@@ -1619,6 +2022,7 @@ class ContinualRun:
                 "orientation": self._noise.orientation,
                 "scalar": self._noise.scalar,
                 "declared": self._noise.declared,
+                "exact_first": self._noise.exact_first,
             }),
         })
         self._flush()
@@ -1721,6 +2125,8 @@ class ContinualRun:
         self._current = None
 
     def _finish(self, reason: str, note: str) -> None:
+        if any(lv.held for lv in self._card.levels):
+            note = HELD_NOTE + (f"; {note}" if note else "")
         self._card.end_reason = reason
         self._card.end_note = note
         self._card.finished_at = time.time()
@@ -1751,6 +2157,8 @@ class ContinualRun:
             ep = EpisodeRecord(self._episode_index())
             lv.episodes.append(ep)
         lv.steps += 1
+        if lv.held:
+            lv.held_steps += 1
         ep.steps += 1
         self._steps_since_flush += 1
         assert self._recording is not None
@@ -1764,8 +2172,12 @@ class ContinualRun:
             self._on_game_over(runner, lv)
 
     def _on_win(self, runner: EpisodeRunner, lv: LevelCard) -> None:
-        lv.won = True
-        lv.won_at_step = lv.steps
+        if not lv.won:
+            lv.won = True
+            lv.won_at_step = lv.steps
+            self._tick_clock()
+            lv.held = (self._levels[lv.index].split == "train"
+                       and self._approach.holds_won_training_levels())
         if lv.steps_before_first_win is None:
             lv.steps_before_first_win = lv.steps
             lv.resets_before_first_win = lv.resets
@@ -1932,6 +2344,8 @@ class ContinualRun:
         if self._current is not None:
             lv = self._card.levels[self._current]
             lv.wall_clock += now - self._tick
+            if lv.held:
+                lv.held_wall_clock += now - self._tick
             if self._runner is not None:
                 env_seconds = self._runner.env_seconds
                 lv.wall_clock_env += env_seconds - self._env_seconds_at_tick
@@ -1941,10 +2355,12 @@ class ContinualRun:
     def _active_seconds(self) -> float:
         return self._card.total_wall_clock + (time.time() - self._tick)
 
-    def _check_caps(self) -> None:
+    def check_caps(self) -> None:
+        """Raise ``RunEnded`` once the run's steps or its time are used up."""
         if self._card.total_steps >= self._card.step_cap:
             raise RunEnded("step_cap")
-        if self._active_seconds() >= self._card.wall_clock_cap:
+        cap = self._card.wall_clock_cap
+        if cap is not None and self._active_seconds() >= cap:
             raise RunEnded("wall_clock_cap")
 
     def _require_level(self) -> Tuple[EpisodeRunner, LevelCard]:
@@ -1955,7 +2371,7 @@ class ContinualRun:
     def _require_open_level(self) -> Tuple[EpisodeRunner, LevelCard]:
         """The level in progress, for a charged call: it must not be over."""
         runner, lv = self._require_level()
-        if lv.won:
+        if lv.won and not lv.held:
             raise LevelAlreadyWon(f"level {lv.index + 1} is already won")
         if lv.lost:
             raise LevelLost(f"level {lv.index + 1} is lost: its episode "
@@ -2005,6 +2421,13 @@ class ContinualRun:
                     "account %s to %s", card.claude_account or "(none)",
                     account or "(none)")
             card.use_claude_account(account)
+            if card.raw_control_disallowed:
+                # A run counts as free of raw control only when every one of
+                # its launches was.
+                card.raw_control_disallowed = min(
+                    card.raw_control_disallowed,
+                    CFG.continual_raw_control_disallowed,
+                    key=RAW_CONTROL_DISALLOWED.index)
             return card
         levels = [
             LevelCard(index=s.index,
@@ -2020,12 +2443,13 @@ class ContinualRun:
             arm=self._arm,
             levels=levels,
             step_cap=int(CFG.continual_steps_per_level * len(levels)),
-            wall_clock_cap=float(CFG.continual_wall_clock_hours * 3600.0),
+            wall_clock_cap=wall_clock_cap_seconds(),
             config=CFG.experiment_id,
             obs_noise_position=float(CFG.continual_obs_noise_position),
             obs_noise_orientation=float(CFG.continual_obs_noise_orientation),
             obs_noise_scalar=float(CFG.continual_obs_noise_scalar),
             obs_noise_declared=bool(CFG.continual_obs_noise_declared),
+            raw_control_disallowed=CFG.continual_raw_control_disallowed,
         )
 
 

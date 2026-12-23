@@ -5,6 +5,7 @@ from gym.spaces import Box
 
 from predicators import utils
 from predicators.option_model import _OracleOptionModel, create_option_model
+from predicators.settings import CFG
 from predicators.structs import Action, Object, ParameterizedOption, State, \
     Type
 
@@ -243,3 +244,69 @@ def test_oracle_option_model_returns_partial_state_on_failure():
     post, n = model.get_next_state_and_num_actions(init, opt.ground([], []))
     assert n == 0 and post.get(obj, "x") == 0.0
     assert model.last_partial_trajectory is None
+
+
+@pytest.mark.parametrize("still, stuck", [(1, False), (10, False), (11, True)])
+def test_a_skill_that_holds_a_waypoint_is_not_stuck(still, stuck):
+    """A skill may hold still for as many steps as it holds a waypoint of its
+    path, and then go on, as the real one does; one that holds for longer is
+    stuck."""
+    utils.reset_config({"env": "cover", "approach": "nsrt_learning"})
+    assert CFG.pybullet_birrt_replay_max_hold_steps == 10
+    obj = Object("b", Type("block", ["x"]))
+    calls = []
+
+    def _policy(_s, _m, _o, _p):
+        # One move, ``still`` steps in place, and a last move.
+        calls.append(1)
+        moves = len(calls) in (1, still + 2)
+        return Action(np.array([float(moves)], dtype=np.float32))
+
+    opt = ParameterizedOption("Move", [], Box(0, 1, (0, )), _policy,
+                              lambda _s, _m, _o, _p: True,
+                              lambda s, _m, _o, _p: s.get(obj, "x") >= 2)
+
+    def _sim(s, a):
+        nxt = s.copy()
+        nxt.set(obj, "x", s.get(obj, "x") + float(a.arr[0]))
+        return nxt
+
+    model = _OracleOptionModel({opt}, _sim)
+    init = State({obj: np.array([0.0], dtype=np.float32)})
+    _, steps = model.get_next_state_and_num_actions(init, opt.ground([], []))
+    if stuck:
+        assert steps == 0
+        assert "got stuck" in str(model.last_execution_failure)
+    else:
+        assert model.last_execution_failure is None
+        assert steps == still + 2
+
+
+def test_the_stuck_check_reads_the_arms_joints():
+    """Two states with the same observed features are not a stuck option when
+    the robot's joints moved between them; without joint data, or under
+    option_model_stuck_check_joints off, the check stays as it was."""
+    # pylint: disable=import-outside-toplevel
+    from predicators.option_model import _joints_moved
+    utils.reset_config({"env": "cover", "approach": "nsrt_learning"})
+    block = Type("block", ["x"])
+    obj = Object("b", block)
+
+    def state(joints):
+        sim = None if joints is None else {"joint_positions": list(joints)}
+        return utils.PyBulletState({obj: np.array([0.5])}, sim)
+
+    still = state([0.1, 0.2, 0.3])
+    assert not _joints_moved(still, state([0.1, 0.2, 0.3]))
+    assert not _joints_moved(still, state([0.1, 0.2, 0.30005]))
+    assert _joints_moved(still, state([0.1, 0.2, 0.3025]))
+    assert not _joints_moved(still, state(None))
+    assert not _joints_moved(still, state([0.1, 0.2]))
+    plain = State({obj: np.array([0.5])})
+    assert not _joints_moved(plain, plain)
+    utils.reset_config({
+        "env": "cover",
+        "approach": "nsrt_learning",
+        "option_model_stuck_check_joints": False
+    })
+    assert not _joints_moved(still, state([0.1, 0.2, 0.3025]))

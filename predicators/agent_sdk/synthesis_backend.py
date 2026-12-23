@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, \
 if TYPE_CHECKING:
     from predicators.code_sim_learning.evidence import LaplaceEvidence
     from predicators.code_sim_learning.fit_space import FitResult, ParamSpec
+    from predicators.code_sim_learning.range_history import CutRange, Range
     from predicators.code_sim_learning.rollout_env import RolloutTrajectory
     from predicators.code_sim_learning.utils import LearnedSimulator
     from predicators.option_model import _OracleOptionModel
@@ -65,19 +66,20 @@ class SynthesisBackend(Protocol):
     _latent_init: Any
 
     def _publish_probe_fit(
-        self,
-        params: Dict[str, float],
-        version_tag: str,
-        simulator_file: str,
-        fit_result: Optional[FitResult] = None,
-        sse: float = float("nan"),
-        applied_physical: Optional[Dict[str, float]] = None,
-        sigma_points: Optional[List[Dict[str, float]]] = None,
-        pinned: bool = False,
-        coverage: Optional[Tuple[int, int]] = None,
-        belief: Optional[Any] = None,
-        reach: Optional[str] = None,
-        bounds: Optional[str] = None,
+            self,
+            params: Dict[str, float],
+            version_tag: str,
+            simulator_file: str,
+            fit_result: Optional[FitResult] = None,
+            sse: float = float("nan"),
+            applied_physical: Optional[Dict[str, float]] = None,
+            sigma_points: Optional[List[Dict[str, float]]] = None,
+            pinned: bool = False,
+            coverage: Optional[Tuple[int, int]] = None,
+            belief: Optional[Any] = None,
+            reach: Optional[str] = None,
+            bounds: Optional[str] = None,
+            cut_ranges: Sequence[CutRange] = (),
     ) -> None:
         """Deploy a canonical ``sim.fit`` result to the candidate probe.
 
@@ -85,6 +87,11 @@ class SynthesisBackend(Protocol):
         see the approach's implementation for how it is kept apart from
         a real fit of the same file.
         """
+
+    def cut_ranges(self,
+                   specs: Sequence[ParamSpec]) -> Optional[Dict[str, Range]]:
+        """The widest range of each parameter that an earlier version declared
+        wider, under ``belief_keep_cut_ranges``."""
 
     # ── Vocabulary / engine accessors ────────────────────────────
     def _get_all_predicates(self) -> Set[Predicate]:

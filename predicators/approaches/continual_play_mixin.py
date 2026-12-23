@@ -54,6 +54,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Set, \
     Tuple
 
 from predicators.agent_sdk import journal as journal_mod
+from predicators.agent_sdk import training_check
 from predicators.agent_sdk.play_prompts import build_play_query, \
     build_play_system_prompt, render_data_status
 from predicators.agent_sdk.session_base import AgentSessionFatalError, \
@@ -64,7 +65,6 @@ from predicators.agent_sdk.tools.continual_tools import \
 from predicators.agent_sdk.tools.digests import render_options_digest, \
     render_types_digest
 from predicators.run import paths
-from predicators.run.episode import EpisodeState
 from predicators.settings import CFG
 from predicators.structs import Dataset, LowLevelTrajectory, Predicate
 
@@ -156,6 +156,11 @@ class ContinualPlayMixin:
         """The MCP tools of a play session, in prompt order."""
         raise NotImplementedError
 
+    def _tool_advice(self) -> bool:
+        """Whether the tool descriptions carry the advice on when to call a
+        tool; the direct agents get the tools' effects only."""
+        return True
+
     def _round_extra_tools(self, session: ProtocolSession) -> List[Any]:
         """Dynamic ``SdkMcpTool`` instances a round carries beyond the protocol
         tools, built before the CLI opens on the conversation (the model-based
@@ -240,7 +245,18 @@ class ContinualPlayMixin:
         idle = 0
         while True:
             obs = session.observe()
-            if obs.state is EpisodeState.WIN:
+            if session.level_card().held:
+                short = self._whole_plan_shortfall(session)
+                if short is None:
+                    session.release_level()
+                elif training_check.hold_spent(obs.ledger.run_steps,
+                                               obs.ledger.step_cap):
+                    session.release_level(short)
+                else:
+                    # The agent may work on its model for many rounds here
+                    # without a step, and only a step checks the caps.
+                    session.check_caps()
+            if session.level_card().won and not session.level_card().held:
                 logging.info(
                     "[Continual agent] level %d won; the conversation "
                     "continues on the next level", session.level_index + 1)
@@ -270,9 +286,23 @@ class ContinualPlayMixin:
             idle = 0 if productive else idle + 1
             self.save(session.level_index)
             if idle >= CFG.continual_max_idle_rounds:
+                if session.level_card().held and training_check.hold_can_end():
+                    # A stall in the hold opens the next level too.
+                    session.release_level(
+                        self._whole_plan_shortfall(session) or "")
+                    continue
                 raise _run_ended(
                     "agent_ended", f"stalled: {idle} consecutive rounds "
                     "without an environment step or model work")
+
+    def _whole_plan_shortfall(self, session: ProtocolSession) -> Optional[str]:
+        """How far the held level in progress is from a passing whole plan,
+        None once one has passed.
+
+        Only an arm whose levels are held
+        (``holds_won_training_levels``) is asked.
+        """
+        raise NotImplementedError
 
     # -- One conversation round ---------------------------------------------
 
@@ -303,7 +333,8 @@ class ContinualPlayMixin:
             tool_names=[
                 n for n in self._continual_tool_names()
                 if n in ALL_CONTINUAL_TOOL_NAMES
-            ]) + list(extra_tools)
+            ],
+            advice=self._tool_advice()) + list(extra_tools)
         ctx.extra_session_hooks = self._round_hooks(session)
         # A checkpoint taken mid-round means a preemption: the round's
         # message is re-issued as a resume (section 6.6).
@@ -407,7 +438,7 @@ class ContinualPlayMixin:
             skills=(render_options_digest(
                 ctx.options, gt_options_ref_path=ctx.gt_options_ref_path)
                     if "skills_list" in self._continual_tool_names() else
-                    "(none; use low-level actions)"),
+                    "(none)"),
             predicates=self._render_predicates(),
             types=render_types_digest(ctx.types),
             model=self._model_status(session),

@@ -220,13 +220,15 @@ def _build_options(
         predicates: Dict[str, Predicate],
         skill_library: Optional[str] = None) -> Set[ParameterizedOption]:
     """The env's options under ``skill_library`` (``CFG.skill_library`` when
-    None): the factory's own composite skills, or the domain-general
-    primitive library built on the factory's skill configuration."""
+    None): the factory's own composite skills, or one of the two
+    domain-general libraries (primitive, general) built on the factory's
+    skill configuration."""
     # Imported here: the skill factories import PyBullet helpers that
     # this package's non-PyBullet users never need.
     # pylint: disable-next=import-outside-toplevel
     from predicators.ground_truth_models.skill_factories import \
-        check_skill_library, primitive_skills_for_env
+        check_skill_library, general_skills_for_env, \
+        primitive_skills_for_env
     library = check_skill_library(
         CFG.skill_library if skill_library is None else skill_library)
     if library == "composite":
@@ -235,10 +237,12 @@ def _build_options(
     context = factory.get_primitive_skill_context(env_name, types)
     if context is None:
         raise NotImplementedError(
-            f"skill_library='primitive' is not implemented for env "
+            f"skill_library={library!r} is not implemented for env "
             f"{env_name}: {type(factory).__name__} does not define "
             "get_primitive_skill_context")
     config, robot_type = context
+    if library == "general":
+        return general_skills_for_env(type(env), config, robot_type)
     return primitive_skills_for_env(type(env), config, robot_type)
 
 

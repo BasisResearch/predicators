@@ -56,7 +56,7 @@ from predicators.structs import Action, Array, Object, ParameterizedOption, \
     State, Type
 
 # The recognised values of CFG.skill_library.
-SKILL_LIBRARIES = ("composite", "primitive")
+SKILL_LIBRARIES = ("composite", "primitive", "general")
 
 # Skill names of the primitive library, in the order the digest lists
 # them (alphabetical, as render_options_digest sorts).

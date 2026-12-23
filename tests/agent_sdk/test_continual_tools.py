@@ -23,7 +23,7 @@ from predicators.agent_sdk.tools.context import LiveRehearsal, ToolContext, \
 from predicators.agent_sdk.tools.continual_tools import \
     ALL_CONTINUAL_TOOL_NAMES, CONTINUAL_TOOL_NAMES, PlayState, \
     build_continual_tools, context_status, format_observation, \
-    parse_plan_lines, play_tool_names
+    parse_plan_conditions, parse_plan_lines, play_tool_names
 from predicators.approaches import create_approach
 from predicators.approaches.agent_continual_approach import \
     AgentContinualDirectApproach
@@ -33,8 +33,11 @@ from predicators.ground_truth_models import get_gt_options
 from predicators.run.continual import ContinualRun, InvocationResult, \
     ProtocolSession, RunEnded, StepRefused
 from predicators.run.episode import EpisodeState
+from predicators.run.interaction import ExecutionProgress, PrimitiveAction
+from predicators.run.scorecard import RunCard
 from predicators.settings import CFG
-from predicators.structs import Action, GroundAtom, State, _Option
+from predicators.structs import Action, GroundAtom, ParameterizedOption, \
+    State, _Option
 
 
 class _Driver:
@@ -52,6 +55,9 @@ class _Driver:
 
 def _setup(tmp_path: Any, **overrides: Any) -> Any:
     utils.reset_config({
+        # The tests of the step accounting act with raw steps.
+        "continual_raw_control_disallowed":
+        "off",
         "env":
         "cover",
         "approach":
@@ -98,7 +104,8 @@ def _call(tools: List[Any], name: str, **args: Any) -> str:
 
 
 def _oracle_plan_text(approach: Any, task: Any) -> str:
-    approach.solve(task, timeout=10)
+    # A limit far above the usual second, for a busy machine.
+    approach.solve(task, timeout=120)
     lines = []
     for opt in getattr(approach, "_last_plan"):
         objs = ", ".join(f"{o.name}:{o.type.name}" for o in opt.objects)
@@ -755,16 +762,21 @@ def test_belief_lines_in_the_frame(tmp_path: Any, monkeypatch: Any) -> None:
 
 
 def test_play_tool_names_drop_raw_control_when_disabled() -> None:
-    """With continual_raw_control off, skill agents lose env_step; on (the
-    default) the list is unchanged."""
-    utils.reset_config({"continual_raw_control": True})
-    assert play_tool_names(CONTINUAL_TOOL_NAMES) == CONTINUAL_TOOL_NAMES
-    utils.reset_config({"continual_raw_control": False})
+    """No agent has env_step unless continual_raw_control_disallowed says so.
+
+    With "test" and "off" the list is unchanged.
+    """
+    for where in ("off", "test"):
+        utils.reset_config({"continual_raw_control_disallowed": where})
+        assert play_tool_names(CONTINUAL_TOOL_NAMES) == CONTINUAL_TOOL_NAMES
+    utils.reset_config({"continual_raw_control_disallowed": "never"})
+    with pytest.raises(ValueError, match="one of"):
+        play_tool_names(CONTINUAL_TOOL_NAMES)
+    utils.reset_config()
     names = play_tool_names(CONTINUAL_TOOL_NAMES)
     assert "env_step" not in names
     assert names == [n for n in CONTINUAL_TOOL_NAMES if n != "env_step"]
     assert "skills_invoke" in names and "env_observe" in names
-    utils.reset_config({"continual_raw_control": True})
 
 
 def test_skill_gate_refuses_without_charging(tmp_path: Any) -> None:
@@ -1065,9 +1077,83 @@ def test_the_safe_plan_gate_reads_the_whole_plan(tmp_path: Any) -> None:
         assert "GAME_OVER" not in _call(tools,
                                         "skills_execute_plan",
                                         plan="Wait()[1]")
+        # A lost added draw (belief_keep_cut_ranges) counts too, on a
+        # rehearsal none of whose own draws is lost.
+        ctx.live_rehearsals.append(
+            LiveRehearsal(ctx.current_observation,
+                          plan,
+                          1.0,
+                          lost_lines=[None] * 4,
+                          added_changes=[{
+                              "pop_z": 1.16
+                          }, {
+                              "pop_z": 1.2
+                          }],
+                          added_lost_lines=[1, None]))
+        before = session.observe().ledger.level_steps
+        out = _call(tools, "skills_invoke", skill=lines[0])
+        assert "1 of the 6 draws of this plan's rehearsal end" in out
+        assert "1 of them ran at values that your declared ranges no " \
+            "longer hold" in out
+        assert session.observe().ledger.level_steps == before
         assert not refused([None] * 4)
         assert session.observe().ledger.level_steps > 0
         utils.update_config({"continual_rehearsal_safe_plan": False})
+        ctx.rehearsal_gate = None
+
+    driver.body = body
+    ContinualRun(env, approach, driver).run()
+
+
+def test_the_runnable_plan_gate_refuses_a_plan_the_model_cannot_run(
+        tmp_path: Any) -> None:
+    """Under continual_rehearsal_runnable_plan, a request whose rehearsal
+    stopped at a failed skill in more than half of its draws is refused,
+    charging nothing; half or fewer pass, and so does a Wait request."""
+    env, approach, ctx = _setup(tmp_path)
+    ctx.options = set(ctx.options) | {_wait_option()}
+    lines = _oracle_plan_text(approach,
+                              env.get_train_tasks()[0].task).splitlines()
+    plan = lines[0] + "\n" + lines[1]
+    driver = _Driver()
+
+    def body(session: ProtocolSession) -> None:
+        utils.update_config({"continual_rehearsal_runnable_plan": True})
+        ctx.rehearsal_gate = lambda: True
+        ctx.live_rehearsals.clear()
+        ctx.current_observation = session.observe().frame
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+
+        def refused(failed_lines: List[Optional[int]]) -> bool:
+            ctx.live_rehearsals.append(
+                LiveRehearsal(ctx.current_observation,
+                              plan,
+                              0.0,
+                              failed_lines=failed_lines,
+                              failures=[
+                                  None if line is None else "step 1: stuck"
+                                  for line in failed_lines
+                              ]))
+            out = _call(tools, "skills_invoke", skill=lines[0])
+            return ("the model cannot run this plan" in out
+                    and "step 1: stuck" in out
+                    and "Nothing was charged" in out)
+
+        # Three of four draws stopped, at a line the request does not reach.
+        assert refused([1, 1, 1, None])
+        assert session.observe().ledger.level_steps == 0
+        assert "cannot run" not in _call(tools,
+                                         "skills_execute_plan",
+                                         plan="Wait()[1]")
+        steps = session.observe().ledger.level_steps
+        # Half of the draws is not more than half.
+        ctx.current_observation = session.observe().frame
+        assert not refused([1, 1, None, None])
+        assert session.observe().ledger.level_steps > steps
+        utils.update_config({"continual_rehearsal_runnable_plan": False})
         ctx.rehearsal_gate = None
 
     driver.body = body
@@ -1399,6 +1485,322 @@ def test_predictive_check_scores_a_request_against_its_rehearsal(
     ContinualRun(env, approach, driver).run()
 
 
+def test_wait_check_rehearses_a_wait_and_a_form_miss_holds_the_next_motion(
+        tmp_path: Any, monkeypatch: Any) -> None:
+    """Under continual_wait_check the harness rehearses a Wait the agent did
+    not, and the predictive check scores it.
+
+    Under continual_model_doubt_gate, an outcome no parameter value
+    reaches then holds the next test-level motion until the model's
+    program changes.
+    """
+    env, approach, ctx = _setup(tmp_path)
+    ctx.options = set(ctx.options) | {_wait_option()}
+    plan = _oracle_plan_text(approach, env.get_train_tasks()[0].task)
+    line = plan.splitlines()[0]
+    driver = _Driver()
+    program = ["program"]
+    rehearsed: List[str] = []
+
+    class _Probe:
+        """Stands in for the probe: its rehearsal puts the targets 0.2 away in
+        every draw."""
+
+        def __init__(self, context: Any) -> None:
+            self._ctx = context
+
+        def reset(self, current: bool = False) -> "_Probe":
+            """Start from the current observation."""
+            assert current
+            return self
+
+        def run(self, text: str, render: bool = True) -> None:
+            """Record the plan and file its rehearsal."""
+            assert not render
+            rehearsed.append(text)
+            start = self._ctx.current_observation
+            target = next(o for o in start if o.type.name == "target")
+            draws: List[List[Optional[State]]] = []
+            for _ in range(4):
+                state = start.copy()
+                state.set(target, "pose", start.get(target, "pose") + 0.2)
+                draws.append([state])
+            self._ctx.live_rehearsals.append(
+                LiveRehearsal(start,
+                              text,
+                              0.0,
+                              draws, ("program", 2.0),
+                              notes=["a note of the harness's rehearsal"]))
+
+    monkeypatch.setattr("predicators.agent_sdk.belief_probe.BeliefProbe",
+                        _Probe)
+
+    def body(session: ProtocolSession) -> None:
+        utils.update_config({
+            "continual_wait_check": True,
+            "continual_wait_check_min_steps": 3,
+            "continual_model_doubt_gate": True,
+            "continual_rehearsal_notes_gate": True,
+            "belief_joint_draws": 4,
+        })
+        ctx.rehearsal_gate = lambda: True
+        ctx.live_rehearsals.clear()
+        ctx.model_doubt = None
+        ctx.current_observation = session.observe().frame
+        ctx.scored_features_provider = lambda: {"target": ["pose"]}
+        ctx.prediction_basis_provider = lambda: (program[0], 2.0)
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+        # A Wait below the minimum is not rehearsed.
+        out = _call(tools, "skills_execute_plan", plan="Wait()[2]")
+        assert not rehearsed and "Prediction check" not in out
+        ctx.current_observation = session.observe().frame
+        out = _call(tools, "skills_execute_plan", plan="Wait()[5]")
+        assert rehearsed == ["Wait()[5]"]
+        assert "the harness rehearsed this Wait on your model" in out
+        assert "barely move" in out
+        assert "waits for a change of simulator.py" in out
+        doubt: Any = ctx.model_doubt
+        assert doubt is not None
+        # The next motion waits; a Wait passes.
+        ctx.current_observation = session.observe().frame
+        ctx.live_rehearsals.append(
+            LiveRehearsal(ctx.current_observation, line, 0.9))
+        steps = session.observe().ledger.level_steps
+        out = _call(tools, "skills_invoke", skill=line)
+        assert "wrong in a way its parameters do not explain" in out
+        assert "Nothing was charged" in out
+        assert session.observe().ledger.level_steps == steps
+        out = _call(tools, "skills_execute_plan", plan="Wait()[1]")
+        assert "Nothing was charged" not in out
+        # A changed model lifts it.
+        program[0] = "repaired"
+        ctx.current_observation = session.observe().frame
+        ctx.live_rehearsals.append(
+            LiveRehearsal(ctx.current_observation, line, 0.9))
+        out = _call(tools, "skills_invoke", skill=line)
+        assert "Nothing was charged" not in out
+        assert ctx.model_doubt is None
+        utils.update_config({
+            "continual_wait_check": False,
+            "continual_wait_check_min_steps": 10,
+            "continual_model_doubt_gate": False,
+            "continual_rehearsal_notes_gate": False,
+            "belief_joint_draws": 0,
+        })
+        ctx.rehearsal_gate = None
+        ctx.scored_features_provider = None
+        ctx.prediction_basis_provider = None
+
+    driver.body = body
+    ContinualRun(env, approach, driver).run()
+
+
+def _hold_option(steps: int = 4) -> ParameterizedOption:
+    """A skill that holds still for ``steps`` steps."""
+
+    def policy(state: State, memory: Dict, objects: Any, params: Any) -> Any:
+        del state, objects, params
+        memory["count"] = memory.get("count", 0) + 1
+        return Action(np.zeros(1, dtype=np.float32))
+
+    return ParameterizedOption("Hold", [], Box(0.0, 1.0, (0, )), policy,
+                               lambda s, m, o, p: True,
+                               lambda s, m, o, p: m.get("count", 0) >= steps)
+
+
+def test_plan_line_conditions_parse(tmp_path: Any) -> None:
+    """A plan line's start and during conditions parse beside its expected
+    outcome, and leave the skill and its parameters as they are."""
+    env, approach, ctx = _setup(tmp_path)
+    task = env.get_train_tasks()[0].task
+    line = _oracle_plan_text(approach, task).splitlines()[0]
+    goal = sorted(str(a) for a in task.goal)[0]
+    text = (f"{line} start {{NOT {goal}}} during {{{goal}}} "
+            f"-> {{{goal}}}\n{line}")
+    parsed = parse_plan_lines(text, ctx, task)
+    plain = parse_plan_lines(line, ctx, task)
+    assert len(parsed) == 2
+    assert np.allclose(parsed[0][0].params, plain[0][0].params)
+    assert {str(a) for a in parsed[0][1]} == {goal}
+    first, second = parse_plan_conditions(text, ctx, task)
+    assert not first.start and {str(a) for a in first.start_absent} == {goal}
+    assert {str(a) for a in first.during} == {goal}
+    assert not first.during_absent
+    assert first.texts("start") == [f"NOT {goal}"]
+    assert not second
+    assert not first.without("start", [f"NOT {goal}"]).start_absent
+    assert first.without("start", [f"NOT {goal}"]).during == first.during
+    with pytest.raises(ValueError):
+        parse_plan_conditions(f"{line} during {{NoSuchAtom(x:y)}}", ctx, task)
+
+
+def test_conditions_hold_stop_and_check_a_real_skill(tmp_path: Any) -> None:
+    """A start condition that does not hold leaves the skill unstarted and
+    charges no step; a during-condition that fails on two steps in a row stops
+    the skill.
+
+    One a draw of the plan's rehearsal broke is not enforced. One every
+    draw kept and the real step broke is reported, and under the model
+    doubt gate it holds the next test-level motion.
+    """
+    env, approach, ctx = _setup(tmp_path)
+    ctx.options = set(ctx.options) | {_hold_option()}
+    task = env.get_train_tasks()[0].task
+    line = _oracle_plan_text(approach, task).splitlines()[0]
+    goal = sorted(str(a) for a in task.goal)[0]
+    hold = f"Hold()[] during {{{goal}}}"
+    driver = _Driver()
+
+    def body(session: ProtocolSession) -> None:
+        utils.update_config({"continual_model_doubt_gate": True})
+        ctx.live_rehearsals.clear()
+        ctx.model_doubt = None
+        ctx.prediction_basis_provider = lambda: ("program", 1.0)
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+        out = _call(tools, "skills_invoke", skill=f"{line} start {{{goal}}}")
+        assert "unstarted after 0 steps" in out
+        assert f"start condition did not hold: {goal}" in out
+        assert session.observe().ledger.level_steps == 0
+        out = _call(tools, "skills_invoke", skill=hold)
+        assert "stopped after 2 steps" in out
+        assert f"during-condition failed: {goal}" in out
+        assert "Condition check" not in out
+        assert session.observe().ledger.level_steps == 2
+        # A draw of the rehearsal broke it: not enforced.
+        ctx.live_rehearsals.append(
+            LiveRehearsal(session.observe().frame,
+                          hold,
+                          0.5,
+                          basis=("program", 1.0),
+                          conditions={(0, "during", goal): (3, 4)}))
+        out = _call(tools, "skills_execute_plan", plan=hold)
+        assert "succeeded after 4 steps" in out
+        assert "was not enforced: it held in 3 of 4 draws" in out
+        assert ctx.model_doubt is None
+        # Every draw kept it: the model did not predict the step.
+        ctx.live_rehearsals.append(
+            LiveRehearsal(session.observe().frame,
+                          hold,
+                          0.5,
+                          basis=("program", 1.0),
+                          conditions={(0, "during", goal): (4, 4)}))
+        out = _call(tools, "skills_invoke", skill=hold)
+        assert "stopped after 2 steps" in out
+        assert (f"Condition check: line 1 (Hold()): during {{{goal}}} held in "
+                "all 4 draws of the plan's rehearsal and failed in the real "
+                "step.") in out
+        assert "waits for a change of simulator.py" in out
+        doubt: Any = ctx.model_doubt
+        assert doubt is not None
+        utils.update_config({"continual_model_doubt_gate": False})
+        ctx.model_doubt = None
+        ctx.prediction_basis_provider = None
+
+    driver.body = body
+    ContinualRun(env, approach, driver).run()
+
+
+def test_a_test_level_motion_waits_for_conditions_its_rehearsal_keeps(
+        tmp_path: Any) -> None:
+    """Under continual_plan_conditions_required a motion request whose
+    rehearsal no draw wins needs an expected outcome every draw reached, and
+    once a rehearsal showed a lost draw it needs a during-condition every draw
+    kept; a Wait request passes."""
+    env, approach, ctx = _setup(tmp_path)
+    ctx.options = set(ctx.options) | {_wait_option()}
+    line = _oracle_plan_text(approach,
+                             env.get_train_tasks()[0].task).splitlines()[0]
+    driver = _Driver()
+
+    def body(session: ProtocolSession) -> None:
+        utils.update_config({"continual_plan_conditions_required": True})
+        ctx.rehearsal_gate = lambda: True
+        ctx.live_rehearsals.clear()
+        ctx.loss_seen = False
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+
+        def asked(p_hat: float, conditions: Dict[Any, Any]) -> str:
+            ctx.live_rehearsals.append(
+                LiveRehearsal(session.observe().frame,
+                              line,
+                              p_hat,
+                              conditions=conditions))
+            return _call(tools, "skills_invoke", skill=line)
+
+        out = asked(0.0, {(0, "end", "X"): (3, 4)})
+        assert "no draw of this plan's rehearsal wins" in out
+        assert "Nothing was charged" in out
+        assert "Nothing was charged" not in _call(tools,
+                                                  "skills_execute_plan",
+                                                  plan="Wait()[1]")
+        ctx.loss_seen = True
+        out = asked(0.5, {(0, "end", "X"): (4, 4)})
+        assert "carries a during-condition that every draw kept" in out
+        assert "Nothing was charged" in out
+        steps = session.observe().ledger.level_steps
+        out = asked(0.0, {(0, "end", "X"): (4, 4), (0, "during", "Y"): (4, 4)})
+        assert "Nothing was charged" not in out
+        assert session.observe().ledger.level_steps > steps
+        utils.update_config({"continual_plan_conditions_required": False})
+        ctx.rehearsal_gate = None
+        ctx.loss_seen = False
+
+    driver.body = body
+    ContinualRun(env, approach, driver).run()
+
+
+def test_score_conditions_reads_each_line_of_a_rollout() -> None:
+    """A start condition is read on the state its line starts from, a during-
+    condition on every state the line reached and an end condition on the state
+    it left; a failed line leaves no outcome."""
+    # pylint: disable=import-outside-toplevel
+    from predicators.agent_sdk.sketch_types import SketchStep
+    from predicators.agent_sdk.tools.verdicts import _EvalStateCollector, \
+        condition_table, score_conditions
+    from predicators.structs import Object, Predicate, Type
+    block = Type("block", ["z"])
+    obj = Object("b", block)
+    high = Predicate("High", [block], lambda s, o: s.get(o[0], "z") > 0.5)
+    atom = GroundAtom(high, [obj])
+
+    def state(z: float) -> State:
+        return State({obj: np.array([z])})
+
+    collector = _EvalStateCollector(None, state(1.0))
+    collector.states.extend([state(1.0), state(0.4), state(0.9), state(0.2)])
+    collector.line_ends = [(0, 3), (1, 5)]
+    option = _hold_option()
+    step = SketchStep(option, [],
+                      subgoal_atoms={atom},
+                      start_atoms={atom},
+                      during_atoms={atom},
+                      during_neg_atoms=set())
+    held = score_conditions([step, step], collector, None)
+    assert held == {
+        (0, "start", "High(b:block)"): True,
+        (0, "during", "High(b:block)"): False,
+        (0, "end", "High(b:block)"): False,
+        (1, "start", "High(b:block)"): False,
+        (1, "during", "High(b:block)"): False,
+        (1, "end", "High(b:block)"): False,
+    }
+    failed = score_conditions([step, step], collector, 1)
+    assert (1, "end", "High(b:block)") not in failed
+    assert (1, "during", "High(b:block)") in failed
+    table = condition_table([held, failed, {}])
+    assert table[(0, "start", "High(b:block)")] == (2, 2)
+    assert table[(1, "end", "High(b:block)")] == (0, 1)
+
+
 @pytest.mark.parametrize("case", ["continues", "interrupted"])
 def test_predictive_check_follows_a_plan_run_over_several_requests(
         tmp_path: Any, caplog: Any, case: str) -> None:
@@ -1532,6 +1934,8 @@ def test_a_raw_jump_past_the_robots_speed_is_refused_uncharged(
         "fan_test_num_walls_per_task": [0],
         "continual_raw_step_limit":
         True,
+        "continual_raw_control_disallowed":
+        "off",
     })
     env = PyBulletFanEnv(use_gui=False)
     options = get_gt_options(env.get_name())
@@ -1607,3 +2011,344 @@ def test_a_raw_jump_past_the_robots_speed_is_refused_uncharged(
         env.dispose()
     assert seen["ok"]
     assert card.end_reason == "agent_ended"
+
+
+def test_training_plan_waits_until_most_draws_win(tmp_path: Any) -> None:
+    """Under continual_training_ready_gate a training-level request whose
+    rehearsed plan wins in some draws and in fewer than 90% of them is refused,
+    charging nothing.
+
+    A plan no draw wins passes, as does a plan that wins in enough
+    draws, and any plan once the run has used its share of the steps.
+    """
+    env, approach, ctx = _setup(tmp_path)
+    task = env.get_train_tasks()[0].task
+    line = _oracle_plan_text(approach, task).splitlines()[0]
+    driver = _Driver()
+
+    def body(session: ProtocolSession) -> None:
+        utils.update_config({"continual_training_ready_gate": True})
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+
+        def asked(wins: int) -> str:
+            ctx.live_rehearsals.clear()
+            ctx.live_rehearsals.append(
+                LiveRehearsal(session.observe().frame,
+                              line,
+                              wins / 16,
+                              wins=[index < wins for index in range(16)],
+                              lost_lines=[None] * 16,
+                              failed_lines=[None] * 16,
+                              draw_params=[{
+                                  "mass": 1.0 + index
+                              } for index in range(16)]))
+            return _call(tools, "skills_invoke", skill=line)
+
+        assert session.observe().level.split == "train"
+        steps = session.observe().ledger.level_steps
+        # With a model that can rehearse, a motion request with no
+        # rehearsal waits for one; without that gate it would run.
+        ctx.training_rehearsal_gate = lambda: True
+        ctx.live_rehearsals.clear()
+        out = _call(tools, "skills_invoke", skill=line)
+        assert out.count("Training level: rehearse this on the joint "
+                         "belief first") == 1
+        assert "Nothing was charged" in out
+        assert session.observe().ledger.level_steps == steps
+        out = asked(13)
+        assert "wins in 13 of the 16 draws of its rehearsal, fewer than " \
+            "90%" in out
+        assert "draw 14 (mass=14); draw 15 (mass=15); draw 16 (mass=16)" in out
+        assert "Nothing was charged" in out
+        assert session.observe().ledger.level_steps == steps
+        # Past the share of the run's steps, the same plan passes.
+        utils.update_config({"continual_training_ready_step_share": 0.0})
+        assert "Nothing was charged" not in asked(13)
+        utils.update_config({"continual_training_ready_step_share": 0.5})
+        # An experiment (no draw wins) and a ready plan both run.
+        for wins in (0, 15):
+            if session.observe().level.split != "train":
+                break
+            assert "Nothing was charged" not in asked(wins)
+        utils.update_config({"continual_training_ready_gate": False})
+        ctx.training_rehearsal_gate = None
+
+    driver.body = body
+    ContinualRun(env, approach, driver).run()
+
+
+def test_strict_conditions_gate_a_motion_request(tmp_path: Any) -> None:
+    """Under continual_plan_conditions_strict a motion request needs a during-
+    condition and an expected outcome, each kept by enough draws; an outcome
+    that leads to a win; and conditions that show a failing draw.
+
+    A Wait request passes.
+    """
+    # pylint: disable=import-outside-toplevel
+    from predicators.agent_sdk.tools.verdicts import condition_table
+
+    # pylint: enable=import-outside-toplevel
+    env, approach, ctx = _setup(tmp_path)
+    ctx.options = set(ctx.options) | {_wait_option()}
+    task = env.get_train_tasks()[0].task
+    line = _oracle_plan_text(approach, task).splitlines()[0]
+    goal = sorted(str(a) for a in task.goal)[0]
+    request = f"{line} during {{NOT {goal}}} -> {{{goal}}}"
+    during, end = (0, "during", f"NOT {goal}"), (0, "end", goal)
+    driver = _Driver()
+
+    def body(session: ProtocolSession) -> None:
+        utils.update_config({"continual_plan_conditions_strict": True})
+        ctx.rehearsal_gate = lambda: True
+        ctx.live_rehearsals.clear()
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+
+        def asked(text: str,
+                  broken: Dict[Any, List[int]],
+                  wins: int = 16,
+                  lost: Optional[int] = None) -> str:
+            draws = [{
+                key: index not in broken.get(key, [])
+                for key in (during, end)
+            } for index in range(16)]
+            ctx.live_rehearsals.append(
+                LiveRehearsal(session.observe().frame,
+                              text,
+                              wins / 16,
+                              conditions=condition_table(draws),
+                              draw_conditions=draws,
+                              wins=[index < wins for index in range(16)],
+                              lost_lines=[
+                                  0 if index == lost else None
+                                  for index in range(16)
+                              ],
+                              failed_lines=[None] * 16,
+                              draw_params=[{
+                                  "mass": 1.0 + index
+                              } for index in range(16)]))
+            return _call(tools, "skills_invoke", skill=text)
+
+        out = asked(line, {})
+        assert "line 1 has no `during {...}`" in out
+        assert "line 1 has no expected outcome" in out
+        assert "Nothing was charged" in out
+        # One failing draw in 16 is kept; two are too many, and named.
+        out = asked(request, {during: [2, 3]})
+        assert "holds in fewer than 15 of the 16 draws" in out
+        assert "draw 3 (mass=3); draw 4 (mass=4)" in out
+        out = asked(request, {}, wins=8)
+        assert "8 go on to win the rehearsed plan, fewer than 75%" in out
+        # Only with plan functions on does it name branches.
+        assert "plan function" not in out
+        utils.update_config({"continual_plan_function": True})
+        out = asked(request, {}, wins=8)
+        assert "rehearse a plan function that takes each ending" in out
+        utils.update_config({"continual_plan_function": False})
+        out = asked(request, {}, wins=15, lost=15)
+        assert "would not show the failure" in out
+        assert "draw 16 (mass=16)" in out
+        # No draw fails, and the outcome is already true: it says nothing.
+        idle = f"{line} during {{NOT {goal}}} -> {{NOT {goal}}}"
+        out = _call(tools, "skills_invoke", skill=idle)
+        assert "Nothing was charged" in out
+        ctx.live_rehearsals.clear()
+        ctx.live_rehearsals.append(
+            LiveRehearsal(session.observe().frame,
+                          idle,
+                          1.0,
+                          draw_conditions=[{
+                              during: True,
+                              (0, "end", f"NOT {goal}"): True
+                          }] * 16,
+                          wins=[True] * 16,
+                          lost_lines=[None] * 16,
+                          failed_lines=[None] * 16))
+        out = _call(tools, "skills_invoke", skill=idle)
+        assert "already holds before the request runs" in out
+        # A request that ends its plan answers for the draws that miss the
+        # goal. A plan function's draws go on after the lines they share,
+        # so a request of those lines does not.
+        for open_ended, reason in ((False, "would not show the failure"),
+                                   (True, "already holds before")):
+            ctx.live_rehearsals.clear()
+            ctx.live_rehearsals.append(
+                LiveRehearsal(session.observe().frame,
+                              idle,
+                              13 / 16,
+                              draw_conditions=[{
+                                  during: True,
+                                  (0, "end", f"NOT {goal}"): True
+                              }] * 16,
+                              wins=[index < 13 for index in range(16)],
+                              lost_lines=[None] * 16,
+                              failed_lines=[None] * 16,
+                              open_ended=open_ended))
+            assert reason in _call(tools, "skills_invoke", skill=idle)
+        assert "Nothing was charged" not in _call(tools,
+                                                  "skills_execute_plan",
+                                                  plan="Wait()[1]")
+        # The failing draw breaks the during-condition: the request runs.
+        steps = session.observe().ledger.level_steps
+        out = asked(request, {during: [15]}, wins=15, lost=15)
+        assert "Nothing was charged" not in out
+        assert session.observe().ledger.level_steps > steps
+        utils.update_config({"continual_plan_conditions_strict": False})
+        ctx.rehearsal_gate = None
+
+    driver.body = body
+    ContinualRun(env, approach, driver).run()
+
+
+@pytest.mark.parametrize("test_only", [False, True])
+def test_an_experiment_on_a_reset_training_level(tmp_path: Any,
+                                                 test_only: bool) -> None:
+    """On a reset training level the strict conditions refuse a rehearsed
+    request that no draw wins; under continual_strict_conditions_test_only it
+    runs, with or without conditions.
+
+    The rehearsal, the ready gate and the test level's rules stay.
+    """
+    env, approach, ctx = _setup(tmp_path)
+    task = env.get_train_tasks()[0].task
+    line = _oracle_plan_text(approach, task).splitlines()[0]
+    goal = sorted(str(a) for a in task.goal)[0]
+    request = f"{line} during {{NOT {goal}}} -> {{{goal}}}"
+    during, end = (0, "during", f"NOT {goal}"), (0, "end", goal)
+    driver = _Driver()
+
+    def body(session: ProtocolSession) -> None:
+        utils.update_config({
+            "continual_plan_conditions_strict": True,
+            "continual_strict_conditions_test_only": test_only,
+            "continual_training_ready_gate": True,
+        })
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+        on_test = [False]
+        ctx.practise_gate = lambda: not on_test[0]
+        ctx.rehearsal_gate = lambda: on_test[0]
+
+        def asked(text: str, wins: int) -> str:
+            """The answer to ``text`` after a rehearsal ``wins`` draws win."""
+            ctx.live_rehearsals.clear()
+            ctx.live_rehearsals.append(
+                LiveRehearsal(session.observe().frame,
+                              text,
+                              wins / 16,
+                              draw_conditions=[{
+                                  during: True,
+                                  end: True
+                              }] * 16,
+                              wins=[index < wins for index in range(16)],
+                              lost_lines=[None] * 16,
+                              failed_lines=[None] * 16))
+            return _call(tools, "skills_invoke", skill=text)
+
+        # A request still needs its rehearsal, and a plan that wins in some
+        # draws still waits until most of them win.
+        ctx.live_rehearsals.clear()
+        out = _call(tools, "skills_invoke", skill=request)
+        assert "reset without a win: rehearse this" in out
+        out = asked(request, 8)
+        if test_only:
+            assert "wins in 8 of the 16 draws of its rehearsal" in out
+        else:
+            assert "8 go on to win the rehearsed plan, fewer than 75%" in out
+        assert "Nothing was charged" in out
+        # The rules of a test level do not change.
+        on_test[0] = True
+        out = asked(request, 0)
+        assert "Test level: of the 16 draws that reach this" in out
+        assert "Test level: a motion request carries" in asked(line, 0)
+        on_test[0] = False
+        # A plan that no draw wins is an experiment.
+        for text, reason in ((request, "0 go on to win the rehearsed plan"),
+                             (line, "has no expected outcome")):
+            steps = session.observe().ledger.level_steps
+            out = asked(text, 0)
+            assert (reason in out) != test_only
+            assert ("Nothing was charged" in out) != test_only
+            charged = session.observe().ledger.level_steps > steps
+            assert charged == test_only
+        utils.update_config({
+            "continual_plan_conditions_strict": False,
+            "continual_strict_conditions_test_only": False,
+            "continual_training_ready_gate": False,
+        })
+        ctx.practise_gate = None
+        ctx.rehearsal_gate = None
+
+    driver.body = body
+    ContinualRun(env, approach, driver).run()
+
+
+@pytest.mark.parametrize("where", ["off", "test", "all"])
+def test_raw_control_is_refused_where_it_is_disallowed(tmp_path: Any,
+                                                       where: str) -> None:
+    """Under continual_raw_control_disallowed "all" no agent has env_step, even
+    where a caller names it, and an observation shows no action space; under
+    "test" a test level refuses it, charging nothing and naming the route.
+
+    The executor refuses a raw action too, so the missing tool is not
+    the only barrier. Skills run everywhere, and the scorecard records
+    the setting.
+    """
+    env, approach, ctx = _setup(tmp_path,
+                                continual_raw_control_disallowed=where)
+    ctx.options = set(ctx.options) | {_wait_option()}
+    plan = _oracle_plan_text(approach, env.get_train_tasks()[0].task)
+    driver = _Driver()
+    splits = []
+
+    def body(session: ProtocolSession) -> None:
+        split = session.observe().level.split
+        splits.append(split)
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None,
+                                      tool_names=CONTINUAL_TOOL_NAMES)
+        allowed = where == "off" or (where == "test" and split == "train")
+        assert ("env_step" in [t.name for t in tools]) == (where != "all")
+        seen = _call(tools, "env_observe")
+        assert ("action_space" in seen) == (where != "all")
+        assert "joint_positions" in seen
+        steps = session.level_card().steps
+        if where != "all":
+            out = _call(tools, "env_step", action=[0.5])
+            assert ("step applied" in out) == allowed
+            if not allowed:
+                assert "skills_invoke" in out and "Wait" in out
+                assert "Nothing was charged" in out
+        if not allowed:
+            progress = ExecutionProgress()
+            with pytest.raises(StepRefused, match="not allowed"):
+                asyncio.run(
+                    session.executor.execute(
+                        PrimitiveAction(Action(np.zeros(1, dtype=np.float32))),
+                        progress))
+            assert progress.attempts == 0
+            assert session.level_card().steps == steps
+        assert "succeeded" in _call(tools, "skills_invoke", skill="Wait()[1]")
+        if split == "train":
+            _call(tools, "skills_execute_plan", plan=plan)
+        else:
+            session.end_run("checked")
+
+    driver.body = body
+    try:
+        card = ContinualRun(env, approach, driver).run()
+        assert card.raw_control_disallowed == where
+        assert RunCard.from_dict(card.to_dict()) == card
+    finally:
+        utils.reset_config()
+        env.dispose()
+    assert splits == ["train", "test"]

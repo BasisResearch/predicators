@@ -7,9 +7,10 @@ information their subgoal readings carry about the parameters (paper
 Sections 3.3 and 3.4, Appendix B.4).
 """
 # pylint: disable=protected-access
+import contextlib
 import re
 from types import SimpleNamespace
-from typing import List
+from typing import Any, List
 
 import numpy as np
 import pytest
@@ -503,6 +504,35 @@ def test_outcome_leads_name_what_the_failing_draws_lean_on():
     assert "no single parameter separates" not in report
 
 
+def test_the_condition_table_names_the_requests_it_is_about():
+    """The report on a plan's conditions speaks of every real request, and of a
+    test level's requests under continual_strict_conditions_test_only."""
+    draws = [{
+        "params": {},
+        "success": False,
+        "solved": False,
+        "goal_reached": False,
+        "failure": None,
+        "num_actions": 5,
+        "conditions": {
+            (0, "end", "On(a:b)"): index < 2
+        }
+    } for index in range(4)]
+    result = ProbeJointResult(draws, 0.0, 0.0, True)
+    texts = []
+    for test_only in (False, True):
+        utils.reset_config({
+            "continual_plan_conditions_strict": True,
+            "continual_strict_conditions_test_only": test_only,
+        })
+        texts.append(repr(result))
+    assert "(a real request may carry a condition" in texts[0]
+    assert "2 of 4 draws - TOO FEW: a request with it is refused" in texts[0]
+    assert "(a test-level request may carry a condition" in texts[1]
+    assert "TOO FEW: a test-level request with it is refused" in texts[1]
+    utils.reset_config({})
+
+
 class _PrefixEvaluator(TaskEvaluator):
     """Solved only when the episode began with a Move and reached the goal:
 
@@ -739,6 +769,64 @@ def test_a_draw_whose_skill_fails_partway_is_scored_on_what_it_did(
     utils.reset_config({})
 
 
+def test_added_draws_are_reported_beside_p_hat():
+    """Draws at values cut from a declared range (added_draws_provider) run
+    from a common draw's start and seed.
+
+    They change no estimate; the report and the rehearsal the gate reads
+    keep where they were lost.
+    """
+    ctx, _, scope_overrides, calls = _joint_ctx((0.3, 0.6, 0.7, 0.8))
+    ctx.probe_engine_available = True
+    assert ctx.current_task is not None
+    ctx.current_task = Task(ctx.current_task.init,
+                            ctx.current_task.goal,
+                            evaluator=_PrefixEvaluator(ctx.current_task.goal))
+    plain = ctx.joint_draws_provider
+
+    def provider(num, fresh=False, changes=()):
+        draws = plain(num, fresh=fresh)
+        return draws + [({
+            **draws[j][0],
+            **change
+        }, draws[j][1].copy()) for j, change in enumerate(changes)]
+
+    asked = []
+
+    def added(num):
+        asked.append(num)
+        return [{"friction": 0.5}, {"friction": 0.2}]
+
+    ctx.joint_draws_provider = provider
+    ctx.added_draws_provider = added
+    sim = BeliefProbe(ctx)
+    _on_observation(sim, ctx)
+    start = sim._require_state()
+    ctx.episode_prefix_provider = lambda: ([start.copy(),
+                                            start.copy()], [None])
+    res = sim.run(_PLAN, render=False)
+    assert asked == [2] and calls == [(4, False)]
+    assert [d["params"]["friction"] for d in res.draws] == [0.3, 0.6, 0.7, 0.8]
+    assert [d["change"] for d in res.added] == added(0)
+    assert [d["planner_seed"] for d in res.added] == \
+        [d["planner_seed"] for d in res.draws[:2]]
+    assert scope_overrides[4:6] == added(0)
+    assert res.p_hat == sum(d["success"] for d in res.draws) / 4
+    assert res.splitlines()[0].startswith("Rehearsal on 4 joint draws")
+    assert "2 added draws ran at values that simulator.py's declared " \
+        "ranges no longer hold" in res.text
+    # The move reaches the goal of an episode that began without one, which
+    # this evaluator ends unsolved; at 0.5 the block does not move.
+    assert [d["lost"] for d in res.added] == [False, True]
+    assert "1 of them end the episode in GAME_OVER (friction at 0.2)" in \
+        res.text
+    kept = ctx.live_rehearsals[-1]
+    assert len(kept.wins) == len(kept.lost_lines) == 4
+    assert kept.added_changes == added(0)
+    assert kept.added_lost_lines == [d["lost_line"] for d in res.added]
+    utils.reset_config({})
+
+
 def test_the_collector_says_where_the_scene_was_still_moving():
     """A body other than the robot that moved more than a millimetre a step
     over the last few states had not come to rest; one that stayed put had."""
@@ -860,3 +948,89 @@ def test_a_rehearsal_names_the_memory_the_models_step_wrote():
     single = sim.run(_PLAN, render=False, draws=0)
     assert f"While this model ran, {note}" in single.text
     utils.reset_config({})
+
+
+def test_a_single_run_repeats_whatever_ran_before_it():
+    """Under the joint belief the same run(plan, draws=0) from the same state
+    ends the same way each time: the rollout has an env of its own, so what an
+    earlier one left in the session's env does not reach it.
+
+    It still advances the current state, and ``contacts`` reads the env
+    the rollout steps.
+    """
+    ctx, model, _, _ = _joint_ctx()
+    sim = BeliefProbe(ctx)
+    _on_observation(sim, ctx)
+    start = sim._require_state().copy()
+    simulate = model.get_next_state_and_num_actions
+
+    # A world that a rollout wears out: the second one in it does nothing.
+    class _World:
+        """One env, with the leftovers of the rollouts it has run."""
+
+        def __init__(self) -> None:
+            self.runs: List[Any] = []
+            self.recorded = 0
+
+        def start_contact_recording(self) -> None:
+            """Begin a recording."""
+            self.recorded = 1
+
+        def stop_contact_recording(self):
+            """No contacts."""
+            return []
+
+        contact_steps_recorded = 1
+
+    warm = _World()
+    model.sim_env = warm
+
+    def worn(state, option):
+        world, new = model.sim_env, simulate(state, option)
+        if world.runs:
+            return state.copy(), new[1]
+        world.runs.append(option)
+        return new
+
+    model.get_next_state_and_num_actions = worn
+    fresh_worlds = []
+
+    @contextlib.contextmanager
+    def scope(physical_overrides=None):
+        del physical_overrides
+        fresh_worlds.append(_World())
+        model.sim_env = fresh_worlds[-1]
+        try:
+            yield
+        finally:
+            model.sim_env = warm
+
+    ctx.validation_env_scope = scope
+    ends = []
+    for _ in range(3):
+        sim._state = start.copy()
+        single = sim.run(_PLAN, render=False, draws=0, contacts=True)
+        assert isinstance(single, ProbeResult)
+        ends.append(single.final_state.get(_block, "x"))
+        assert sim._require_state().allclose(single.final_state)
+    assert ends == [pytest.approx(0.95)] * 3
+    assert not warm.runs and not warm.recorded
+    assert [w.recorded for w in fresh_worlds] == [1] * 3
+    utils.reset_config({"belief_joint_draws": 0})
+
+
+def test_a_fresh_single_run_starts_at_the_belief_mean():
+    """Under the joint belief run(plan, fresh=True) from the last observation
+    starts where run(plan, draws=0) does, at the belief's mean frame."""
+    ctx, _, _, _ = _joint_ctx()
+    sim = BeliefProbe(ctx)
+    _on_observation(sim, ctx)
+    observed = ctx.current_observation
+    mean = observed.copy()
+    mean.set(_block, "x", 0.1)
+    ctx.current_belief = SimpleNamespace(frame=mean)
+    fresh = sim.run(_PLAN, render=False, fresh=True)
+    assert isinstance(fresh, ProbeResult)
+    assert fresh.states[0].get(_block, "x") == pytest.approx(0.1)
+    assert sim._require_state().allclose(observed)
+    utils.reset_config({"belief_joint_draws": 0})

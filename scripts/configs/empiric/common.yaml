@@ -17,11 +17,13 @@ FLAGS:
   pybullet_ik_validate: false
   pybullet_solver_residual_threshold: 0.0
   # Rules of the world and the harness that hold for every arm, so that
-  # no arm is judged or limited differently from another: a raw action
-  # may move an arm joint only as far as the robot can in one step,
-  # give_up is refused on a training level (which can always be reset),
+  # no arm is judged or limited differently from another: no agent
+  # controls the joints itself (only its skills move the robot), a raw
+  # action, where a setting allows one, may move an arm joint only as
+  # far as the robot can in one step, give_up is refused on a training level (which can always be reset),
   # and an episode that ends while bodies still move keeps recording
   # until they rest.
+  continual_raw_control_disallowed: all
   continual_raw_step_limit: true
   continual_refuse_training_give_up: true
   continual_record_until_rest: true
@@ -37,7 +39,7 @@ FLAGS:
   experiment_protocol: continual
   continual_levels: train_then_test
   continual_steps_per_level: 5000
-  continual_wall_clock_hours: 48.0
+  continual_wall_clock_hours: 0.0  # no limit: the step cap alone ends a run
   continual_render: true
   continual_make_video: true
   test_fresh_env_per_episode: true
@@ -45,6 +47,8 @@ FLAGS:
   continual_obs_noise_position: 0.01
   continual_obs_noise_orientation: 0.02
   continual_obs_noise_scalar: 0.0
+  # The first observation of each attempt gives the exact poses, for every arm.
+  continual_exact_first_observation: true
   agent_sdk_model_name: claude-opus-5
   agent_sdk_use_local_sandbox: true
   partially_observable: true

@@ -311,6 +311,22 @@ _BLOCK_BASH_ONLY = [
     "python3 -c 'import predicators.envs.pybullet_boil'",
     "python3 -c 'from predicators.envs.pybullet_boil import PyBulletBoilEnv'",
     "python3 -c \"__import__('predicators.ground_truth_models.boil')\"",
+    # The home directory and other paths that the shell writes out.
+    "cat $HOME/Code/predicators/predicators/envs/pybullet_boil.py",
+    "cat \"${HOME}\"/Code/x.py",
+    "cat ${HOME%/}/Code/x.py",
+    "cat ~/Code/predicators/predicators/envs/pybullet_boil.py",
+    "cd ~/Code && cat predicators/predicators/envs/pybullet_boil.py",
+    "cd ~ && cat Code/x.py",
+    "cd && cat Code/x.py",
+    "find ~ -name 'pybullet_*.py'",
+    "bash -c 'find ~ -name x.py'",
+    "find / -name pybullet_boil.py",
+    "grep -rn cure_threshold /",
+    "cd $WORK_DIR/repo && cat predicators/envs/pybullet_boil.py",
+    "cat $(pwd)/../../secret.txt",
+    "cat $PWD/../secret.txt",
+    "git -C ~/Code/predicators show HEAD:predicators/envs/pybullet_boil.py",
 ]
 _ALLOW_BASH = [
     "python3 -c 'import sys; print(sys.path)'",
@@ -318,6 +334,15 @@ _ALLOW_BASH = [
     "python3 -W ignore -u script.py",
     "python3 -B -O script.py",
     "./venv/bin/python3 script.py",
+    "cd session_logs && ls",
+    "cd \"session_logs\" && ls",
+    "cat $PWD/notes.md",
+    "ls $(pwd)",
+    "find . -name '*.py' | xargs grep -n 'a / b'",
+    "awk '$1 ~ /x/ {print $2 / 2}' notes.md",
+    "for f in *.py; do echo $f; done",
+    "git log --oneline && git show HEAD:notes.md",
+    "echo $PATH",
 ]
 
 
@@ -338,8 +363,9 @@ def _run_hook(tmp_path, tool_name, tool_input) -> bool:
     return '"deny"' in out.stdout
 
 
-def test_hook_screens_bash(tmp_path) -> None:
+def test_hook_screens_bash(tmp_path, monkeypatch) -> None:
     """The hook script blocks escaping Bash commands and allows safe ones."""
+    monkeypatch.setenv("WORK_DIR", "/workspace/run")
     for text in _ALLOW:
         assert not _run_hook(tmp_path, "Bash", {"command": text}), text
     for text in _BLOCK + _BLOCK_BASH_ONLY:
@@ -347,6 +373,20 @@ def test_hook_screens_bash(tmp_path) -> None:
     for text in _ALLOW_BASH:
         assert not _run_hook(tmp_path, "Bash", {"command": text}), text
         assert _screen_text_for_sandbox_escape(text, str(tmp_path)) is None
+
+
+def test_screen_blocks_the_home_directory(tmp_path) -> None:
+    """``run_python`` code may not name the home directory either."""
+    for text in ("open(os.path.expanduser('~/Code/x.py')).read()",
+                 "subprocess.run('cat $HOME/Code/x.py', shell=True)",
+                 "subprocess.run('cat ~/Code/x.py', shell=True)",
+                 "open(os.environ['HOME'] + '/Code/x.py')", "Path.home()",
+                 "open('/workspace/other_run/logs/notes.md')",
+                 "open('/run/secrets/x')"):
+        assert _screen_text_for_sandbox_escape(text, str(tmp_path)), text
+    for text in ("y = ~mask / total", "y = x[~mask]", "print('~5 cm')"):
+        assert _screen_text_for_sandbox_escape(text,
+                                               str(tmp_path)) is None, text
 
 
 def test_hook_denies_real_paths_under_unlisted_roots(tmp_path) -> None:

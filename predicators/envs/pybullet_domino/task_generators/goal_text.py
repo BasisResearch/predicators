@@ -32,15 +32,31 @@ CONTACT_VERIFICATION_NL = (
     "arm's body earn nothing.")
 
 # What that rule adds for an agent that rehearses its plans
-# (CFG.domino_goal_names_rehearsal).
+# (CFG.domino_goal_names_rehearsal), unless its rehearsals follow the same
+# rule (CFG.rehearsal_contact_verdict).
 REHEARSAL_REPLAY_NL = " A rehearsal always makes that replay."
+
+# What a solve that the evaluator rejects does to the level, and what a
+# cascade that stops short does: the dominoes it felled break the rule that
+# the scene stays standing until the winning push. A test level has no
+# resets.
+_REJECTED_NL = (" If the purple domino topples after any of these rules is "
+                "broken, ")
+_STOPS_SHORT_NL = (
+    " If a push topples other dominoes but not the purple one, ")
+REJECTED_IN_TRAINING_NL = (
+    _REJECTED_NL + "the attempt ends and does not count." + _STOPS_SHORT_NL +
+    "this attempt can no longer count; reset to try again.")
+REJECTED_IN_TEST_NL = (_REJECTED_NL + "the level is lost." + _STOPS_SHORT_NL +
+                       "the level can no longer be won.")
 
 
 def configured(goal_nl: str) -> str:
     """``goal_nl`` with the verification rule this run enforces."""
     if CFG.domino_contact_verdict:
         rule = CONTACT_VERIFICATION_NL
-        if CFG.domino_goal_names_rehearsal:
+        if CFG.domino_goal_names_rehearsal and \
+                not CFG.rehearsal_contact_verdict:
             rule += REHEARSAL_REPLAY_NL
         return goal_nl.replace(CASCADE_VERIFICATION_NL, rule)
     return goal_nl
@@ -49,7 +65,7 @@ def configured(goal_nl: str) -> str:
 MIN_BLOCK_GOAL_NL = (
     "Arrange the blue dominoes so that when the green domino is pushed, "
     "the purple domino is toppled -- using AS FEW blue dominoes as "
-    "possible (possibly none). Only the blue dominoes may be rearranged: "
+    "possible. Only the blue dominoes may be rearranged: "
     "the green and purple dominoes must stay untouched at their staged "
     "poses, upright and never held, until the green is pushed, and nothing "
     "may topple before that push. Only the green domino may ever be "
@@ -58,7 +74,7 @@ MIN_BLOCK_GOAL_NL = (
 HEAVY_GOAL_NL = (
     "Arrange the blue dominoes so that when the green domino is pushed, "
     "the purple domino is toppled -- using AS FEW blue dominoes as "
-    "possible (possibly none). Only the blue dominoes may be rearranged: "
+    "possible. Only the blue dominoes may be rearranged: "
     "the green and purple dominoes and the gray blocks must stay "
     "untouched at their staged poses, upright and never held, until the "
     "green is pushed, and nothing may topple before that push. Only the "

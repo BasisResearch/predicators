@@ -2,9 +2,12 @@
 how the arms differ, and how the settings loader applies a table."""
 from typing import Any, Dict
 
+import pytest
+
 from predicators import utils
 from predicators.agent_sdk import arms
 from predicators.settings import CFG, GlobalSettings
+from scripts.cluster_utils import generate_run_configs
 
 REHEARSAL = ("continual_rehearsal_gate", "continual_rehearsal_notes_gate",
              "continual_rehearsal_safe_plan",
@@ -14,6 +17,15 @@ REHEARSAL = ("continual_rehearsal_gate", "continual_rehearsal_notes_gate",
              "continual_claim_check", "continual_predictive_check",
              "continual_rehearsal_game_over", "continual_belief_window",
              "continual_pooled_level_init")
+MODEL_CHECKS = ("continual_rehearsal_runnable_plan", "continual_wait_check",
+                "continual_model_doubt_gate",
+                "continual_plan_conditions_required",
+                "continual_plan_conditions_strict",
+                "continual_training_ready_gate",
+                "continual_training_whole_plan_check",
+                "continual_training_hold_step_share",
+                "continual_plan_function", "continual_memory_noise_redraws",
+                "pybullet_wrist_wrench")
 FIT = ("code_sim_learning_prior_spans_bounds", "belief_material_lines",
        "continual_fit_reach_check", "continual_fit_bound_note",
        "belief_segment_temperature")
@@ -69,6 +81,17 @@ def test_empiric_is_the_joint_belief_with_its_workflow() -> None:
         "continual_pooled_level_init": True,
         "belief_keep_undeclared_materials": True,
         "scene_manifest_loader": True,
+        "continual_rehearsal_runnable_plan": True,
+        "continual_wait_check": True,
+        "continual_model_doubt_gate": True,
+        "continual_plan_conditions_required": True,
+        "continual_plan_conditions_strict": True,
+        "continual_training_ready_gate": True,
+        "continual_training_whole_plan_check": True,
+        "continual_training_hold_step_share": 0.5,
+        "continual_plan_function": True,
+        "continual_memory_noise_redraws": 8,
+        "pybullet_wrist_wrench": True,
     }
     assert arms.JOINT_BELIEF["belief_joint_draws"] == 16
     assert arms.ORACLE_DYNAMICS == arms.JOINT_BELIEF
@@ -87,7 +110,7 @@ def test_no_harness_fitting_drops_what_acts_on_a_fit() -> None:
 def test_no_learning_drops_what_acts_on_a_model_file() -> None:
     """No learning: EMPIRIC less the settings that act on a model file, a fit
     or a parameter, with the simulator's source listed for reference."""
-    dropped = FIT + (
+    dropped = FIT + MODEL_CHECKS + (
         "continual_require_model_on_test", "continual_rehearsal_support_note",
         "continual_rehearsal_speed_note", "belief_keep_undeclared_materials")
     assert arms.NO_LEARNING == {
@@ -102,12 +125,13 @@ def test_no_explicit_uncertainty_keeps_the_fit_and_no_rehearsal() -> None:
     """No explicit uncertainty: the settings of EMPIRIC that act on the fit and
     the scene, and none that reads a belief or a rehearsal."""
     table = arms.NO_EXPLICIT_UNCERTAINTY
-    assert set(arms.EMPIRIC) - set(table) == set(REHEARSAL) | {
-        "belief_material_lines", "continual_rehearsal_support_note",
-        "continual_rehearsal_speed_note", "continual_fit_reach_check",
-        "continual_fit_bound_note", "belief_segment_temperature",
-        "belief_keep_undeclared_materials"
-    }
+    assert set(
+        arms.EMPIRIC) - set(table) == set(REHEARSAL) | set(MODEL_CHECKS) | {
+            "belief_material_lines", "continual_rehearsal_support_note",
+            "continual_rehearsal_speed_note", "continual_fit_reach_check",
+            "continual_fit_bound_note", "belief_segment_temperature",
+            "belief_keep_undeclared_materials"
+        }
     for name in ("continual_obs_noise_declared",
                  "continual_uncertainty_decisions",
                  "agent_sim_learn_param_uncertainty",
@@ -138,6 +162,9 @@ def test_baselines() -> None:
     assert direct["continual_provide_reward_model"]
     assert not direct["continual_provide_skills_reference"]
     assert "continual_provide_scene_package" not in direct
+    # It reads the hand's sensor, as EMPIRIC does.
+    assert direct["pybullet_wrist_wrench"]
+    assert arms.EMPIRIC["pybullet_wrist_wrench"]
     assert arms.DIRECT_BASE_SIMULATOR == {
         **direct,
         "continual_provide_scene_package": True,
@@ -156,6 +183,49 @@ def test_baselines() -> None:
     # No baseline has a decision that waits for a rehearsal.
     for table in (direct, arms.DIRECT_BASE_SIMULATOR, coder):
         assert not set(REHEARSAL) & set(table)
+
+
+@pytest.mark.parametrize("name", [
+    "domino_turn_v2_general", "balance2_v2_general", "balloons_general",
+    "boil_v5_general", "fan_v3_general"
+])
+def test_empiric_and_direct_launch_with_the_same_flags(name: str) -> None:
+    """A launch gives both agents the same flags, and those with the arm tables
+    resolve to the benchmark's rules: what differs is what an arm is."""
+    configs = {
+        config.approach: config
+        for config in generate_run_configs(
+            "empiric/benchmark.yaml",
+            batch_seeds=True,
+            envs=[name],
+            approaches=["from_assets_opus", "direct_opus"])
+    }
+    assert set(configs) == {
+        "agent_continual_from_assets", "agent_continual_direct"
+    }
+    empiric, direct = (configs[a].flags
+                       for a in ("agent_continual_from_assets",
+                                 "agent_continual_direct"))
+    assert empiric == direct
+    for approach, holds in (("agent_continual_from_assets", True),
+                            ("agent_continual_direct", False)):
+        flags = {
+            key: utils.string_to_python_object(str(value))
+            for key, value in empiric.items() if hasattr(GlobalSettings, key)
+        }
+        utils.reset_config(dict(flags, approach=approach))
+        assert CFG.continual_training_whole_plan_check is holds
+        assert CFG.continual_training_hold_step_share == (0.5
+                                                          if holds else 1.0)
+        assert CFG.continual_plan_function is holds
+        assert CFG.continual_exact_first_observation is True
+        assert CFG.continual_raw_control_disallowed == "all"
+        assert not CFG.continual_wall_clock_hours
+        assert CFG.skill_library == "general"
+        assert CFG.skill_motion_plan_extra_seeds == 0
+        assert CFG.belief_keep_cut_ranges is False
+        assert CFG.pybullet_wrist_wrench is True
+    utils.reset_config({})
 
 
 def test_loader_applies_a_table_under_the_command_line() -> None:

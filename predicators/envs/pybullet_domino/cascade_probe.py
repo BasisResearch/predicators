@@ -260,6 +260,24 @@ def _replay_push_skill(
     return last_action
 
 
+def replay_push_params(
+    push_option: ParameterizedOption,
+    push_params: Optional[Tuple[float,
+                                ...]]) -> Tuple[Tuple[float, ...], bool]:
+    """The parameters the probe replays, and whether they are the episode's.
+
+    The episode's recorded ``push_params`` when they have the form of
+    ``push_option``. The canonical push when the episode recorded none,
+    or recorded a push of another form: the general skill library's Push
+    takes a start pose and a distance, which the replayed skill cannot
+    ground.
+    """
+    dim = push_option.params_space.shape[0]
+    if push_params and len(push_params) == dim:
+        return tuple(push_params), True
+    return _CANONICAL_PUSH_PARAMS, False
+
+
 def run_counterfactual_push_probe(
         probe_env: Any,
         pre_push_state: State,
@@ -273,7 +291,8 @@ def run_counterfactual_push_probe(
     the goal?
 
     Re-runs the real Push skill (the episode's recorded ``push_params``,
-    falling back to the generators' canonical push when None) from
+    falling back to the generators' canonical push when None or of
+    another form than the skill, see ``replay_push_params``) from
     ``pre_push_state`` in ``probe_env`` (a dedicated same-class env with
     every non-fingertip robot link collision-masked; see module
     docstring), retrying the identical replay a few times. With
@@ -291,8 +310,7 @@ def run_counterfactual_push_probe(
     assert greens, "probe needs at least one pushed green block"
     assert push_option is not None, \
         "probe needs the real Push skill (see run_counterfactual_cascade_probe)"
-    params = tuple(push_params) if push_params else _CANONICAL_PUSH_PARAMS
-    assert len(params) >= 2, f"malformed push params {params}"
+    params, own_push = replay_push_params(push_option, push_params)
     _ensure_fingertips_only_collision(probe_env)
     cid = probe_env._physics_client_id
     robot = next(o for o in pre_push_state if o.type.name == "robot")
@@ -303,9 +321,14 @@ def run_counterfactual_push_probe(
     # is shown as the verdict's note (DominoEvaluator.verdict_note), so
     # it names the push and the substrate and nothing of the goal; keep
     # the colon out of it.
-    source = "the sequence's own push" if push_params else "the canonical push"
-    origin = ("" if push_params else
-              ", the sequence carrying no push parameters of its own")
+    source = "the sequence's own push" if own_push else "the canonical push"
+    if own_push:
+        origin = ""
+    elif push_params:
+        origin = (", the sequence's push having another parameter form "
+                  "than the replayed skill")
+    else:
+        origin = ", the sequence carrying no push parameters of its own"
     replay = (f"{source} (approach {params[0]:.2f} m, contact height "
               f"+{params[1]:.2f} m) on {', '.join(g.name for g in greens)}, "
               f"replayed with the real Push skill and fingertips-only "

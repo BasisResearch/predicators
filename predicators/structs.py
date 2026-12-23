@@ -1158,6 +1158,17 @@ class TaskEvaluator:
         """
         return all(atom.holds(state) for atom in self.goal)
 
+    def lost(self, state: State) -> bool:
+        """Whether ``state`` alone ends the episode as a loss: something broke
+        or fell, whatever the goal atoms say.
+
+        A real episode stops there. A rehearsal reads it on every state,
+        since the scene can come back from a loss (a block that tips and
+        settles again). The default is an evaluator with no such state.
+        """
+        del state  # unused in the default
+        return False
+
     def terminated_trajectory(self, states: Sequence[State]) -> bool:
         """Episode termination over the whole trajectory.
 

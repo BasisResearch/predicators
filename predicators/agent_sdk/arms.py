@@ -81,6 +81,45 @@ REHEARSED_DECISIONS: Settings = {
     "continual_claim_check": True,
 }
 
+# Checks of a model the agent writes against the real steps (the losses
+# of rounds bal2 and fc1: a model that could not run the plan, and a model
+# whose memory held half of a glued beam).
+MODEL_CHECKS: Settings = {
+    # A test-level plan that most draws could not run to its end waits
+    # for a model that runs it, or for another plan.
+    "continual_rehearsal_runnable_plan": True,
+    # A real Wait the agent did not rehearse is rehearsed by the harness,
+    # so the predictive check also covers a scene the robot only watches.
+    "continual_wait_check": True,
+    # After a real step that no parameter value explains, a test-level
+    # motion waits for a change of the model.
+    "continual_model_doubt_gate": True,
+    # A test-level motion carries conditions its rehearsal keeps, so each
+    # real step is compared with what the model said it does.
+    "continual_plan_conditions_required": True,
+    # Its stricter form: each condition holds in most draws, the expected
+    # outcome leads to a win, and the conditions show a failing draw.
+    "continual_plan_conditions_strict": True,
+    # A training-level plan that can win waits until it wins in most
+    # draws, so the model is ready before the level ends.
+    "continual_training_ready_gate": True,
+    # A training level won in pieces stays open until a whole plan passes
+    # a rehearsal from the level's start.
+    "continual_training_whole_plan_check": True,
+    # Without such a plan it opens the next level after half of the run's
+    # steps, so that every run that wins training reaches a test level.
+    "continual_training_hold_step_share": 0.5,
+    # A rehearsal takes a plan function, whose draws each choose their
+    # lines from what the lines before left.
+    "continual_plan_function": True,
+    # A rehearsal says which entries of the model's memory another draw
+    # of the observation noise would have changed.
+    "continual_memory_noise_redraws": 8,
+    # Each state carries the hand's force and torque reading, in the real
+    # environment and in the model, for predicates to read.
+    "pybullet_wrist_wrench": True,
+}
+
 # Body speeds: a state restored in the model keeps its bodies' speeds, and
 # an observation carries none (a rehearsal staged while a body moves uses
 # the speed the state belief estimates from the noisy frames).
@@ -176,6 +215,7 @@ EMPIRIC: Settings = {
     **BODY_SPEEDS,
     **REHEARSED_DECISIONS,
     **MODEL_NOTES,
+    **MODEL_CHECKS,
     **FIT_OVER_GUESSES,
     **FITTED_BELIEF,
     "continual_require_model_on_test": True,
@@ -190,6 +230,7 @@ NO_HARNESS_FITTING: Settings = {
     **BODY_SPEEDS,
     **REHEARSED_DECISIONS,
     **MODEL_NOTES,
+    **MODEL_CHECKS,
     **NO_HARNESS_FIT,
     "continual_require_model_on_test": True,
 }
@@ -238,6 +279,9 @@ DIRECT: Settings = {
     **NO_HARNESS_MODEL,
     **RAW_OBSERVATION,
     **BASELINE_FILES,
+    # The hand's force and torque reading, the sensor EMPIRIC reads.
+    "pybullet_wrist_wrench":
+    True,
 }
 
 # Direct + base simulator: Direct + scene with the base simulator as a

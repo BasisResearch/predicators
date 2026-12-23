@@ -44,6 +44,67 @@ ENVS:
       bridge_lift_before_transit: true
       bridge_goal_robot_clearance: 0.01
       bridge_goal_settle_substeps: 240
+  # Balance (repository name balance2): the Bridge scene with one narrow
+  # fixed leg. The agent glues span blocks of two materials and of
+  # different lengths into one beam and balances it on the leg. A
+  # two-block training level (one block of each material; a fallen beam
+  # breaks apart and can be glued again) and a four-block test level
+  # (three blocks of one material and one of the other; a fall loses
+  # the level). The skill flags are the Bridge ones.
+  # Parked: a launch runs it only when --envs names it.
+  balance2:
+    NAME: pybullet_balance2
+    SKIP: true
+    FLAGS:
+      max_initial_demos: 0
+      horizon: 3000
+      skill_place_settle_preload_force: 3.0
+      wait_option_max_steps: 120
+      pybullet_birrt_contact_margin: -0.005
+      pybullet_pin_held_weld_assemblies: true
+      continual_obs_noise_position: 0.005
+      continual_obs_noise_orientation: 0.02
+      continual_obs_noise_scalar: 0.0
+      continual_steps_per_level: 10000
+      num_train_tasks: 1
+      balance2_train_span_blocks: 2
+      balance2_test_span_blocks: 4
+      balance2_density_ratio: 3.0
+      balance2_leg_width: 0.02
+      balance2_span_length_range: [0.06, 0.14]
+      pybullet_grasp_max_force: 10000.0
+      bridge_lift_before_transit: true
+      balance2_goal_robot_clearance: 0.01
+      balance2_goal_settle_substeps: 480
+      balance2_goal_dwell_steps: 24
+  # The same levels with the order of the blocks along the test beam
+  # fixed by the goal. Parked like balance2.
+  balance2_v2:
+    NAME: pybullet_balance2
+    SKIP: true
+    FLAGS:
+      max_initial_demos: 0
+      horizon: 3000
+      skill_place_settle_preload_force: 3.0
+      wait_option_max_steps: 120
+      pybullet_birrt_contact_margin: -0.005
+      pybullet_pin_held_weld_assemblies: true
+      continual_obs_noise_position: 0.005
+      continual_obs_noise_orientation: 0.02
+      continual_obs_noise_scalar: 0.0
+      continual_steps_per_level: 10000
+      num_train_tasks: 1
+      balance2_train_span_blocks: 2
+      balance2_test_span_blocks: 4
+      balance2_density_ratio: 3.0
+      balance2_leg_width: 0.02
+      balance2_span_length_range: [0.06, 0.14]
+      pybullet_grasp_max_force: 10000.0
+      bridge_lift_before_transit: true
+      balance2_goal_robot_clearance: 0.01
+      balance2_goal_settle_substeps: 480
+      balance2_goal_dwell_steps: 24
+      balance2_test_fixed_order: true
   # Boil: one jug in training, two jugs on the test level, with the 5 cm
   # faucet tolerance.
   boil:
@@ -137,3 +198,438 @@ ENVS:
       continual_obs_noise_scalar: 0.0
       continual_steps_per_level: 5000
       num_train_tasks: 1
+  # Domino at low friction: the same turn geometry as
+  # domino_high_friction_turn, with dominoes that slide. A straight chain
+  # then topples only at gaps of 11 to 13 cm (4 to 16 cm at friction 0.5),
+  # so a spare blue at a closer gap breaks the chain, and the turn needs 3
+  # blues where friction 0.5 needs 2. No planning friction is set: the
+  # generator's differentiation filters are off and the training span
+  # sits in the window where 2 blues cross it (1 and 3 do not).
+  domino_turn_v2:
+    NAME: pybullet_domino
+    SKIP: true
+    FLAGS:
+      max_initial_demos: 0
+      excluded_objects_in_state_str: loc,rot,angle,direction
+      horizon: 500
+      domino_initialize_at_finished_state: false
+      domino_use_domino_blocks_as_target: true
+      domino_use_continuous_place: true
+      process_planning_heuristic_weight: 2.0
+      domino_has_glued_dominos: false
+      keep_failed_demos: true
+      predicate_invent_invent_derived_predicates: true
+      pybullet_birrt_extend_num_interp: 20
+      pybullet_birrt_path_subsample_ratio: 2
+      domino_min_block_tasks: true
+      # The real cascade verdict reads the engine's contacts, for every
+      # arm: a push that only a fingertip on the green makes stands
+      # without the counterfactual replay.
+      domino_contact_verdict: true
+      domino_true_friction: 0.1
+      domino_min_block_span_lo: 0.35
+      domino_min_block_span_hi: 0.37
+      domino_min_block_turn_entry_lo: 0.21
+      domino_min_block_turn_entry_hi: 0.24
+      domino_min_block_turn_exit_lo: 0.17
+      domino_min_block_turn_exit_hi: 0.2
+      domino_min_block_num_blues: 4
+      domino_block_cost: 0.1
+      domino_test_turn_ratio: 1.0
+      continual_obs_noise_position: 0.01
+      continual_obs_noise_orientation: 0.04
+      continual_obs_noise_scalar: 0.0
+      continual_steps_per_level: 5000
+      num_train_tasks: 1
+  # Boil with heat that has to be predicted: the boil settings, plus a jug
+  # that loses heat while nothing heats it and boils over (a spill) at
+  # heat 1.6. bubbling_level reads 1 from heat 1.0 up, so the heat above
+  # the boil point is hidden. On the two-jug test level the first jug has
+  # to leave the burner hot enough to still boil when the second one does,
+  # and below the boil-over heat.
+  boil_v2:
+    NAME: pybullet_boil
+    SKIP: true
+    FLAGS:
+      max_initial_demos: 0
+      excluded_objects_in_state_str: switch
+      max_num_steps_option_rollout: 100
+      horizon: 500
+      boil_goal: simple
+      boil_require_jug_full_to_heatup: true
+      script_option_file_name: boil.txt
+      boil_water_fill_speed: 0.0015
+      pybullet_birrt_path_subsample_ratio: 2
+      boil_num_jugs_train: [1]
+      boil_num_jugs_test: [2]
+      boil_num_burner_train: [1]
+      boil_num_burner_test: [1]
+      boil_faucet_align_threshold: 0.05
+      boil_heat_decay: 0.002
+      boil_boil_over_heat: 1.6
+      continual_obs_noise_position: 0.0125
+      continual_obs_noise_orientation: 0.05
+      continual_obs_noise_scalar: 0.07
+      continual_steps_per_level: 5000
+      num_train_tasks: 1
+  # Boil with a jug that is full at its rim: the boil settings, plus an
+  # overflow count that starts when the water reaches the top of the jug
+  # walls. In boil the water rises 3 cm above the rim before that.
+  boil_v3:
+    NAME: pybullet_boil
+    SKIP: true
+    FLAGS:
+      max_initial_demos: 0
+      excluded_objects_in_state_str: switch
+      max_num_steps_option_rollout: 100
+      horizon: 500
+      boil_goal: simple
+      boil_require_jug_full_to_heatup: true
+      script_option_file_name: boil.txt
+      boil_water_fill_speed: 0.0015
+      pybullet_birrt_path_subsample_ratio: 2
+      boil_num_jugs_train: [1]
+      boil_num_jugs_test: [2]
+      boil_num_burner_train: [1]
+      boil_num_burner_test: [1]
+      boil_faucet_align_threshold: 0.05
+      continual_obs_noise_position: 0.0125
+      continual_obs_noise_orientation: 0.05
+      continual_obs_noise_scalar: 0.07
+      continual_steps_per_level: 5000
+      num_train_tasks: 1
+      boil_jug_capacity_at_rim: true
+  # Boil with jugs of varied height: the boil_v3 settings, plus a wall
+  # height drawn per jug and shown as the jug's height feature. A jug
+  # is full at its own rim and counts as filled at 80 percent of that.
+  # The test range reaches jugs much shorter than any training jug.
+  boil_v4:
+    NAME: pybullet_boil
+    SKIP: true
+    FLAGS:
+      max_initial_demos: 0
+      excluded_objects_in_state_str: switch
+      max_num_steps_option_rollout: 100
+      horizon: 500
+      boil_goal: simple
+      boil_require_jug_full_to_heatup: true
+      script_option_file_name: boil.txt
+      boil_water_fill_speed: 0.0015
+      pybullet_birrt_path_subsample_ratio: 2
+      boil_num_jugs_train: [1]
+      boil_num_jugs_test: [2]
+      boil_num_burner_train: [1]
+      boil_num_burner_test: [1]
+      boil_faucet_align_threshold: 0.05
+      continual_obs_noise_position: 0.0125
+      continual_obs_noise_orientation: 0.05
+      continual_obs_noise_scalar: 0.07
+      continual_steps_per_level: 5000
+      num_train_tasks: 1
+      boil_jug_capacity_at_rim: true
+      boil_vary_jug_height: true
+      boil_jug_height_range_train: [0.10, 0.12]
+      boil_jug_height_range_test: [0.08, 0.12]
+  # boil_v4 with glass jugs that start on a shelf above the table. A jug
+  # that falls breaks, which loses the level.
+  boil_v5:
+    NAME: pybullet_boil
+    SKIP: true
+    FLAGS:
+      max_initial_demos: 0
+      excluded_objects_in_state_str: switch
+      max_num_steps_option_rollout: 100
+      horizon: 500
+      boil_goal: simple
+      boil_require_jug_full_to_heatup: true
+      script_option_file_name: boil.txt
+      boil_water_fill_speed: 0.0015
+      pybullet_birrt_path_subsample_ratio: 2
+      boil_num_jugs_train: [1]
+      boil_num_jugs_test: [2]
+      boil_num_burner_train: [1]
+      boil_num_burner_test: [1]
+      boil_faucet_align_threshold: 0.05
+      continual_obs_noise_position: 0.0125
+      continual_obs_noise_orientation: 0.05
+      continual_obs_noise_scalar: 0.07
+      continual_steps_per_level: 5000
+      num_train_tasks: 1
+      boil_jug_capacity_at_rim: true
+      boil_vary_jug_height: true
+      boil_jug_height_range_train: [0.10, 0.12]
+      boil_jug_height_range_test: [0.08, 0.12]
+      boil_jugs_on_shelf: true
+      boil_shelf_height: 0.15
+      boil_jug_breaks_on_fall: true
+  # A longer Fan test course: a second ramp on the last leg, then a slot
+  # in front of the target deck. The key is neutral on purpose: agents
+  # can see it.
+  fan_v2:
+    NAME: pybullet_fan
+    SKIP: true
+    FLAGS:
+      max_initial_demos: 0
+      excluded_objects_in_state_str: switch
+      terminate_on_goal_reached: true
+      process_planning_heuristic_weight: 10.0
+      horizon: 500
+      pybullet_birrt_path_subsample_ratio: 2
+      process_planning_max_execution_replans: 3
+      fan_train_num_pos_x: 3
+      fan_train_num_pos_y: 3
+      fan_exposed_transfer: true
+      fan_inertial_transfer: true
+      fan_ramp_transfer: true
+      fan_ramp_rise: 0.003
+      fan_ramp_landing_extension: 0.10
+      fan_train_num_walls_per_task: [0]
+      fan_test_num_walls_per_task: [0]
+      fan_test_num_pos_x: 3
+      fan_test_num_pos_y: 3
+      fan_train_task_generation: uniform
+      fan_test_task_generation: uniform
+      continual_obs_noise_position: 0.005
+      continual_obs_noise_orientation: 0.02
+      continual_obs_noise_scalar: 0.0
+      continual_steps_per_level: 5000
+      num_train_tasks: 1
+      fan_test_second_ramp_length: 0.14
+      fan_test_slot_width: 0.02
+  # The fan_v2 course, mirrored left to right on the test level, so its
+  # first ramp descends the other way than the training ramp, and with
+  # the far fan row set back, so a ball that overshoots the last deck
+  # rolls off and falls.
+  fan_v3:
+    NAME: pybullet_fan
+    SKIP: true
+    FLAGS:
+      max_initial_demos: 0
+      excluded_objects_in_state_str: switch
+      terminate_on_goal_reached: true
+      process_planning_heuristic_weight: 10.0
+      horizon: 500
+      pybullet_birrt_path_subsample_ratio: 2
+      process_planning_max_execution_replans: 3
+      fan_train_num_pos_x: 3
+      fan_train_num_pos_y: 3
+      fan_exposed_transfer: true
+      fan_inertial_transfer: true
+      fan_ramp_transfer: true
+      fan_ramp_rise: 0.003
+      fan_ramp_landing_extension: 0.10
+      fan_train_num_walls_per_task: [0]
+      fan_test_num_walls_per_task: [0]
+      fan_test_num_pos_x: 3
+      fan_test_num_pos_y: 3
+      fan_train_task_generation: uniform
+      fan_test_task_generation: uniform
+      continual_obs_noise_position: 0.005
+      continual_obs_noise_orientation: 0.02
+      continual_obs_noise_scalar: 0.0
+      continual_steps_per_level: 5000
+      num_train_tasks: 1
+      fan_test_second_ramp_length: 0.14
+      fan_test_slot_width: 0.02
+      fan_test_mirror_x: true
+      fan_far_row_setback: 0.10
+  # The settings above with the general skill library: MoveTo, Pick,
+  # Place, Push, Release and Wait, each with every target given as parameters.
+  # The switch type is not hidden from the agent's state view here,
+  # since a push on a switch needs the pose of the switch.
+  domino_turn_v2_general:
+    NAME: pybullet_domino
+    SKIP: true
+    FLAGS:
+      skill_library: general
+      max_initial_demos: 0
+      excluded_objects_in_state_str: loc,rot,angle,direction
+      horizon: 500
+      domino_initialize_at_finished_state: false
+      domino_use_domino_blocks_as_target: true
+      domino_use_continuous_place: true
+      process_planning_heuristic_weight: 2.0
+      domino_has_glued_dominos: false
+      keep_failed_demos: true
+      predicate_invent_invent_derived_predicates: true
+      pybullet_birrt_extend_num_interp: 20
+      pybullet_birrt_path_subsample_ratio: 2
+      domino_min_block_tasks: true
+      domino_contact_verdict: true
+      domino_true_friction: 0.1
+      domino_min_block_span_lo: 0.35
+      domino_min_block_span_hi: 0.37
+      domino_min_block_turn_entry_lo: 0.21
+      domino_min_block_turn_entry_hi: 0.24
+      domino_min_block_turn_exit_lo: 0.17
+      domino_min_block_turn_exit_hi: 0.2
+      domino_min_block_num_blues: 4
+      domino_block_cost: 0.1
+      domino_test_turn_ratio: 1.0
+      continual_obs_noise_position: 0.01
+      continual_obs_noise_orientation: 0.04
+      continual_obs_noise_scalar: 0.0
+      continual_steps_per_level: 5000
+      num_train_tasks: 1
+  balance2_v2_general:
+    NAME: pybullet_balance2
+    SKIP: true
+    FLAGS:
+      skill_library: general
+      max_initial_demos: 0
+      horizon: 3000
+      skill_place_settle_preload_force: 3.0
+      wait_option_max_steps: 120
+      pybullet_birrt_contact_margin: -0.005
+      pybullet_pin_held_weld_assemblies: true
+      continual_obs_noise_position: 0.005
+      continual_obs_noise_orientation: 0.02
+      continual_obs_noise_scalar: 0.0
+      continual_steps_per_level: 10000
+      num_train_tasks: 1
+      balance2_train_span_blocks: 2
+      balance2_test_span_blocks: 4
+      balance2_density_ratio: 3.0
+      balance2_leg_width: 0.02
+      balance2_span_length_range: [0.06, 0.14]
+      pybullet_grasp_max_force: 10000.0
+      bridge_lift_before_transit: true
+      balance2_goal_robot_clearance: 0.01
+      balance2_goal_settle_substeps: 480
+      balance2_goal_dwell_steps: 24
+      balance2_test_fixed_order: true
+  fan_v3_general:
+    NAME: pybullet_fan
+    SKIP: true
+    FLAGS:
+      skill_library: general
+      max_initial_demos: 0
+      terminate_on_goal_reached: true
+      process_planning_heuristic_weight: 10.0
+      horizon: 500
+      pybullet_birrt_path_subsample_ratio: 2
+      process_planning_max_execution_replans: 3
+      fan_train_num_pos_x: 3
+      fan_train_num_pos_y: 3
+      fan_exposed_transfer: true
+      fan_inertial_transfer: true
+      fan_ramp_transfer: true
+      fan_ramp_rise: 0.003
+      fan_ramp_landing_extension: 0.1
+      fan_train_num_walls_per_task: [0]
+      fan_test_num_walls_per_task: [0]
+      fan_test_num_pos_x: 3
+      fan_test_num_pos_y: 3
+      fan_train_task_generation: uniform
+      fan_test_task_generation: uniform
+      continual_obs_noise_position: 0.005
+      continual_obs_noise_orientation: 0.02
+      continual_obs_noise_scalar: 0.0
+      continual_steps_per_level: 5000
+      num_train_tasks: 1
+      fan_test_second_ramp_length: 0.14
+      fan_test_slot_width: 0.02
+      fan_test_mirror_x: true
+      fan_far_row_setback: 0.1
+      # 7 cm in front of the target and 13 cm past it: the 12.5 cm that a
+      # well-timed plan rolls, and the 5 mm noise of one reading of the ball.
+      fan_test_deck_length: 0.2
+      # The pad rolls like the deck: it marks the goal and brakes nothing.
+      fan_target_pad_rolls_as_deck: true
+  balloons_general:
+    NAME: pybullet_balloons
+    SKIP: true
+    FLAGS:
+      skill_library: general
+      max_initial_demos: 0
+      horizon: 1500
+      sesame_check_expected_atoms: false
+      pybullet_birrt_path_subsample_ratio: 2
+      balloons_require_jam_decoy: false
+      balloons_goal_dwell_steps: 25
+      continual_obs_noise_position: 0.01
+      continual_obs_noise_orientation: 0.02
+      continual_obs_noise_scalar: 0.0
+      continual_steps_per_level: 5000
+      num_train_tasks: 2
+  boil_v4_general:
+    NAME: pybullet_boil
+    SKIP: true
+    FLAGS:
+      skill_library: general
+      max_initial_demos: 0
+      max_num_steps_option_rollout: 100
+      horizon: 500
+      boil_goal: simple
+      boil_require_jug_full_to_heatup: true
+      script_option_file_name: boil.txt
+      boil_water_fill_speed: 0.0015
+      pybullet_birrt_path_subsample_ratio: 2
+      boil_num_jugs_train: [1]
+      boil_num_jugs_test: [2]
+      boil_num_burner_train: [1]
+      boil_num_burner_test: [1]
+      boil_faucet_align_threshold: 0.05
+      continual_obs_noise_position: 0.0125
+      continual_obs_noise_orientation: 0.05
+      continual_obs_noise_scalar: 0.07
+      continual_steps_per_level: 5000
+      num_train_tasks: 1
+      boil_jug_capacity_at_rim: true
+      boil_vary_jug_height: true
+      boil_jug_height_range_train: [0.1, 0.12]
+      boil_jug_height_range_test: [0.08, 0.12]
+  bridge_general:
+    NAME: pybullet_bridge
+    SKIP: true
+    FLAGS:
+      skill_library: general
+      max_initial_demos: 0
+      horizon: 3000
+      skill_place_settle_preload_force: 3.0
+      process_planning_heuristic_weight: 10.0
+      process_planning_max_execution_replans: 3
+      wait_option_max_steps: 120
+      pybullet_birrt_contact_margin: -0.005
+      pybullet_pin_held_weld_assemblies: true
+      continual_obs_noise_position: 0.005
+      continual_obs_noise_orientation: 0.02
+      continual_obs_noise_scalar: 0.0
+      continual_steps_per_level: 10000
+      num_train_tasks: 1
+      bridge_train_span_blocks: 3
+      bridge_test_span_blocks: 4
+      pybullet_grasp_max_force: 10000.0
+      bridge_lift_before_transit: true
+      bridge_goal_robot_clearance: 0.01
+      bridge_goal_settle_substeps: 240
+  boil_v5_general:
+    NAME: pybullet_boil
+    SKIP: true
+    FLAGS:
+      skill_library: general
+      max_initial_demos: 0
+      max_num_steps_option_rollout: 100
+      horizon: 500
+      boil_goal: simple
+      boil_require_jug_full_to_heatup: true
+      script_option_file_name: boil.txt
+      boil_water_fill_speed: 0.0015
+      pybullet_birrt_path_subsample_ratio: 2
+      boil_num_jugs_train: [1]
+      boil_num_jugs_test: [2]
+      boil_num_burner_train: [1]
+      boil_num_burner_test: [1]
+      boil_faucet_align_threshold: 0.05
+      continual_obs_noise_position: 0.0125
+      continual_obs_noise_orientation: 0.05
+      continual_obs_noise_scalar: 0.07
+      continual_steps_per_level: 5000
+      num_train_tasks: 1
+      boil_jug_capacity_at_rim: true
+      boil_vary_jug_height: true
+      boil_jug_height_range_train: [0.1, 0.12]
+      boil_jug_height_range_test: [0.08, 0.12]
+      boil_jugs_on_shelf: true
+      boil_shelf_height: 0.15
+      boil_jug_breaks_on_fall: true

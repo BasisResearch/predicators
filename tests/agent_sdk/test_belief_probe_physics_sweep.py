@@ -6,8 +6,9 @@ find interior failure holes BEFORE executing the plan
 (run_20260724_140531: a plan passed both +-1-sigma endpoints and failed
 deterministically at the true value between them).
 """
-# pylint: disable=protected-access
 import contextlib
+# pylint: disable=protected-access
+import dataclasses
 import time
 
 import numpy as np
@@ -367,6 +368,29 @@ def test_belief_draws_roll_the_plan_from_plausible_starts():
     res2 = sim.run("Move(block0:block)[0.95]", render=False, belief_draws=3)
     assert res2.from_belief and res2.successes == 3
     assert all(d["max_shift"] < 0.03 for d in res2.draws)
+    # An object the scene has fixed is moved by no draw, from the
+    # observation or from a state the probe left it for.
+    ctx.current_belief = dataclasses.replace(ctx.current_belief,
+                                             spread={},
+                                             frames_used={},
+                                             fixed={"block0"})
+    sim.reset(mods={"block0": {"x": 0.1}})
+    res3 = sim.run("Move(block0:block)[0.95]", render=False, belief_draws=3)
+    assert not res3.from_belief
+    assert all(d["max_shift"] == 0.0 for d in res3.draws)
+    # Under an exact first observation, no draw moves a level's own start;
+    # a state staged from it is one the probe made, so its draws spread.
+    ctx.current_belief = None
+    utils.update_config({"continual_exact_first_observation": True})
+    sim.reset()
+    res4 = sim.run("Move(block0:block)[0.95]", render=False, belief_draws=3)
+    assert all(d["max_shift"] == 0.0 for d in res4.draws)
+    assert "x 0.0000 (not moved since the first observation, exact)" in \
+        sim.belief().text
+    sim.reset(mods={"block0": {"x": 0.1}})
+    res5 = sim.run("Move(block0:block)[0.95]", render=False, belief_draws=3)
+    assert all(d["max_shift"] > 0.0 for d in res5.draws)
+    utils.update_config({"continual_exact_first_observation": False})
     with pytest.raises(ValueError, match="its own mode"):
         sim.run("Move(block0:block)[0.95]",
                 render=False,
