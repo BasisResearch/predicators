@@ -47,6 +47,25 @@ _EXACT_FRACTION = 0.05
 _DRAWS = 16
 # How many features the rehearsal reminder names.
 _NAMED = 3
+# How many missed on/off changes lead the fit report.
+_NAMED_EVENTS = 4
+# A change this close to its replay's end may be late rather than missing.
+_LATE_STEPS = 10
+
+
+@dataclasses.dataclass(frozen=True)
+class MissedEvent:
+    """An on/off reading of one object that the recording takes to ``value`` at
+    ``step`` of ``segment`` (counted from 0, the state after the segment's
+    first action, of ``num_steps``), and that the replay keeps at ``model`` or
+    further away up to the segment's end."""
+    obj_name: str
+    feature: str
+    segment: int
+    step: int
+    num_steps: int
+    value: float
+    model: float
 
 
 @dataclasses.dataclass(frozen=True)
@@ -58,6 +77,9 @@ class ReachGap:
     of the ``moving`` segments in which the feature moves. The largest
     gap is in ``segment`` (an index into the segments checked), where
     the replay reaches ``model`` and the recording ``recorded``.
+    ``events`` holds the on/off changes among those segments: the ones
+    where the recording reads only 0 or 1 and starts from the other
+    value.
     """
     type_name: str
     feature: str
@@ -67,6 +89,7 @@ class ReachGap:
     segment: int
     model: float
     recorded: float
+    events: Tuple[MissedEvent, ...] = ()
 
     @property
     def gap(self) -> float:
@@ -116,6 +139,7 @@ def reach_gaps(base_env: Any,
     worst: Dict[Tuple[str, str, str], Tuple[float, int, float, float]] = {}
     short: Dict[Tuple[str, str, str], int] = {}
     moving: Dict[Tuple[str, str], int] = {}
+    events: Dict[Tuple[str, str, str], List[MissedEvent]] = {}
     for index, segment in enumerate(segments):
         values = step_residuals(base_env,
                                 segment,
@@ -129,7 +153,7 @@ def reach_gaps(base_env: Any,
                                 episode_count=len(segments))
         if not values:
             continue
-        types = {obj.name: obj.type for obj in segment[0][0]}
+        objects = {obj.name: obj for obj in segment[0][0]}
         series: Dict[Tuple[str, str], Tuple[List[float], List[float]]] = {}
         for value in values:
             model_list, recorded_list = series.setdefault(
@@ -137,10 +161,11 @@ def reach_gaps(base_env: Any,
             model_list.append(value.model)
             recorded_list.append(value.recorded)
         for (obj_name, feat), (model_list, recorded_list) in series.items():
-            obj_type = types.get(obj_name)
-            if obj_type is None or feat in getattr(obj_type,
-                                                   "angular_features", ()):
+            obj = objects.get(obj_name)
+            if obj is None or feat in getattr(obj.type, "angular_features",
+                                              ()):
                 continue
+            obj_type = obj.type
             model = np.asarray(model_list, dtype=float)
             recorded = np.asarray(recorded_list, dtype=float)
             span = float(recorded.max() - recorded.min())
@@ -171,6 +196,15 @@ def reach_gaps(base_env: Any,
                     continue
                 key = (obj_type.name, feat, side)
                 short[key] = short.get(key, 0) + 1
+                # A segment that starts at this value shows no change to
+                # it: the replay left it sooner than the recording did.
+                start = float(segment[0][0].get(obj, feat))
+                if sigma <= 0.0 and start != recorded_end and \
+                        np.isin(recorded, (0.0, 1.0)).all():
+                    events.setdefault(key, []).append(
+                        MissedEvent(obj_name, feat, index,
+                                    int(np.argmax(recorded == recorded_end)),
+                                    recorded.size, recorded_end, model_end))
                 if gap / unit > worst.get(key, (0.0, 0, 0.0, 0.0))[0]:
                     worst[key] = (gap / unit, index, model_end, recorded_end)
     gaps = []
@@ -180,10 +214,11 @@ def reach_gaps(base_env: Any,
                  for o in s[0][0] if o.type.name == key[0]), key[1]) > 0.0
         if noisy and short[key] < 2 and size <= _LONE_GAP_SIGMAS:
             continue
-        gaps.append((size,
-                     ReachGap(key[0], key[1], key[2], short[key],
-                              moving[(key[0], key[1])], index, model_end,
-                              recorded_end)))
+        gaps.append(
+            (size,
+             ReachGap(key[0], key[1], key[2], short[key],
+                      moving[(key[0], key[1])], index, model_end, recorded_end,
+                      tuple(events.get(key, [])))))
     return [gap for _, gap in sorted(gaps, key=lambda item: -item[0])]
 
 
@@ -213,6 +248,47 @@ def describe_reach(
         "clears it by less than these gaps. If a parameter that sets how "
         "far it goes is also fitted to other motion, give each motion its "
         "own parameter.")
+    return lines
+
+
+def describe_missed_events(
+    gaps: Sequence[ReachGap], starts: Sequence[Optional[Tuple[int, int]]] = ()
+) -> List[str]:
+    """The lines that lead a fit report on the on/off changes the replays miss;
+    empty without any.
+
+    Each says which steps its replay covered, since a replay ends with
+    its segment: a change close to that end may only come later in it.
+
+    ``starts`` gives each checked segment's recording and first recorded
+    step, when known.
+    """
+    events = [event for gap in gaps for event in gap.events]
+    if not events:
+        return []
+    events.sort(key=lambda e: (e.segment, e.step))
+    lines = [
+        "On/off changes the recordings show and their replays at the fitted "
+        "values do not:"
+    ]
+    for event in events[:_NAMED_EVENTS]:
+        start = starts[event.segment] if event.segment < len(starts) else None
+        name, first = ((f"segment {event.segment}", 0) if start is None else
+                       (f"recording {start[0]}", start[1]))
+        side = "above" if event.value > event.model else "below"
+        lines.append(
+            f"  {name}, step {first + event.step}: {event.obj_name} "
+            f"{event.feature} goes to {event.value:.4g}; its replay (steps "
+            f"{first}-{first + event.num_steps - 1}) never goes {side} "
+            f"{event.model:.4g}.")
+    if len(events) > _NAMED_EVENTS:
+        lines.append(f"  and {len(events) - _NAMED_EVENTS} more.")
+    lines.append(
+        "Check the rule that makes each change, and what triggers it." +
+        (" A change within the last steps of its replay may only come "
+         "late in the model: replay further to tell." if any(
+             event.num_steps - event.step <= _LATE_STEPS
+             for event in events) else ""))
     return lines
 
 
