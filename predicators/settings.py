@@ -3111,9 +3111,10 @@ class GlobalSettings:
 
     # Run the local searches from a fit's best starting points side by side, in
     # shared batches of replays, instead of one after another (side_by_side.py;
-    # needs code_sim_learning_reuse_replays). The results are the same; it saves
-    # time where a fit has more workers than one search keeps busy.
-    code_sim_learning_side_by_side_starts = False
+    # needs code_sim_learning_reuse_replays, without it nothing changes). The
+    # results are the same; it saves time where a fit has more workers than one
+    # search keeps busy.
+    code_sim_learning_side_by_side_starts = True
 
     # Ablations A6+A7 combined ("no uncertainty"): when False, nothing
     # consumes a posterior over the model parameters. The physics-margin sigma
