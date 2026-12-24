@@ -109,6 +109,9 @@ class SysIdConfig:
     # segment (belief_segment_temperature), as the parameter belief's lines
     # are.
     segment_temperature: bool = False
+    # Settled starts, recorded switches and joint draws (settings
+    # code_sim_learning_corrected_fit).
+    corrected_fit: bool = False
     # The time.monotonic() time by which the fit call must have returned
     # (the sim.fit tool's budget), or None for no limit. Not a flag: the
     # caller that owns the budget sets it (run_rollout_sysid).
@@ -184,4 +187,5 @@ class SysIdConfig:
                 CFG.code_sim_learning_rollout_global_design_points),
             global_starts=CFG.code_sim_learning_rollout_global_starts,
             segment_temperature=CFG.belief_segment_temperature,
+            corrected_fit=CFG.code_sim_learning_corrected_fit,
         )

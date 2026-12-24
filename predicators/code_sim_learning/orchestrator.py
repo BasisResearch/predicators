@@ -29,6 +29,8 @@ import numpy as np
 
 from predicators.code_sim_learning.config import DEFAULT_NOISE_SIGMA, \
     SysIdConfig
+from predicators.code_sim_learning.corrected_fit import corrected_inputs, \
+    corrected_seed, finish_corrected_fit, why_not
 from predicators.code_sim_learning.evidence import LaplaceEvidence, \
     laplace_log_evidence
 from predicators.code_sim_learning.fit_space import FitResult, ParamSpec, \
@@ -42,16 +44,17 @@ from predicators.code_sim_learning.parameter_belief import BeliefConfig, \
     redrawn, stable_seed
 from predicators.code_sim_learning.physical_sysid import \
     _ROLLOUT_PRIOR_SIGMA_SCALE, _explainability_cache_key, \
-    fit_params_rollout_trimmed
+    _init_point_fit_result, fit_params_rollout_trimmed
 from predicators.code_sim_learning.range_history import CutRange, DropsFn, \
     Range, judge_cut_values
+from predicators.code_sim_learning.replay_handling import handled_replays
 from predicators.code_sim_learning.replay_reuse import reuse_replays
 from predicators.code_sim_learning.rollout_env import RolloutTrajectory, \
     fork_template, num_rollouts_run
 from predicators.code_sim_learning.rollout_objective import \
     compute_rollout_residuals, compute_rollout_sse, \
     rollout_residuals_by_point, trajectory_terms_by_point
-from predicators.code_sim_learning.trajectory_prep import \
+from predicators.code_sim_learning.trajectory_prep import ResidualScaling, \
     compute_residual_scaling, expected_noise_sse
 
 logger = logging.getLogger(__name__)
@@ -248,11 +251,23 @@ def run_rollout_sysid(
         with fork_template(fit_env), reuse_replays(bool(
                 CFG.code_sim_learning_reuse_replays),
                                                    record_physics=True):
-            core = _compute_fit(fit_env, rollouts, physical_specs,
-                                residual_features, rules, rule_specs,
-                                latent_init, anchors, rms_cache, config,
-                                belief_config, belief_free_specs,
-                                fit_cache_key, cut_ranges)
+            if config.corrected_fit:
+                reason = why_not(fit_env, rules, rule_specs, belief_free_specs,
+                                 belief_config.num_draws, config)
+                if reason is None:
+                    core = _compute_corrected_fit(
+                        fit_env, rollouts, physical_specs, residual_features,
+                        latent_init, anchors, rms_cache, config, belief_config,
+                        fit_cache_key, cut_ranges)
+                else:
+                    logger.warning("Corrected fit: %s; the standard fit runs.",
+                                   reason)
+            if core is None:
+                core = _compute_fit(fit_env, rollouts, physical_specs,
+                                    residual_features, rules, rule_specs,
+                                    latent_init, anchors, rms_cache, config,
+                                    belief_config, belief_free_specs,
+                                    fit_cache_key, cut_ranges)
         if fit_cache is not None and cache_key is not None:
             fit_cache[cache_key] = core
 
@@ -346,8 +361,16 @@ def _compute_fit(
     belief_free_specs: Sequence[ParamSpec] = (),
     model_tag: Any = None,
     cut_ranges: Optional[Dict[str, Range]] = None,
+    scaling: Optional[ResidualScaling] = None,
+    finish: Optional[
+        Callable[[_FitComputation, List[RolloutTrajectory], float],
+                 _FitComputation]] = None,
 ) -> _FitComputation:
     """The cacheable fit core: trim + fit + report on the survivors.
+
+    ``scaling`` defaults to the rollouts' own. ``finish``, when given,
+    completes the computation from it, the survivors and the fit's start
+    time.
 
     ``model_tag`` (the fit cache key, e.g. the simulator version) keys
     the explainability verdicts in ``rms_cache`` too.
@@ -360,9 +383,10 @@ def _compute_fit(
     }
     # One scaling object per fit: every SSE/RMS below must share it or
     # their values are incomparable.
-    scaling = compute_residual_scaling(rollouts,
-                                       residual_features,
-                                       config=config)
+    if scaling is None:
+        scaling = compute_residual_scaling(rollouts,
+                                           residual_features,
+                                           config=config)
     pre_sse = compute_rollout_sse(fit_env, rollouts, init_params,
                                   residual_features, physical_names, rules,
                                   latent_init, scaling)
@@ -525,7 +549,7 @@ def _compute_fit(
 
             cut = _judge_cut_ranges(result, belief, all_specs, cut_ranges,
                                     segment_sses)
-    return _FitComputation(fit_result=result,
+    core = _FitComputation(fit_result=result,
                            report=report,
                            num_survivors=len(survivors),
                            traj_rms=list(rms),
@@ -537,6 +561,121 @@ def _compute_fit(
                            sse_fn=rollout_sse_fn,
                            belief=belief,
                            cut_ranges=cut)
+    return core if finish is None else finish(core, survivors, fit_t0)
+
+
+def _compute_corrected_fit(
+        fit_env: Any, rollouts: List[RolloutTrajectory],
+        physical_specs: Sequence[ParamSpec],
+        residual_features: Dict[str, List[str]], latent_init: Any,
+        anchors: Dict[str, float],
+        rms_cache: Optional[Dict[Tuple, Tuple[List[float],
+                                              List[Dict[str, float]]]]],
+        config: SysIdConfig, belief_config: BeliefConfig, model_tag: Any,
+        cut_ranges: Optional[Dict[str, Range]]) -> Optional[_FitComputation]:
+    """The fit core of :mod:`.corrected_fit`: :func:`_compute_fit`'s search
+    over the motion's parameters on the corrected replays, then the joint
+    draws; None when there is no motion to fit."""
+    # pylint: disable-next=import-outside-toplevel
+    from predicators.settings import CFG
+    num_draws = belief_config.num_draws
+    seed = corrected_seed(CFG.seed, [s.name for s in physical_specs],
+                          len(rollouts))
+    # The residuals' units are the standard fit's: the recordings' own.
+    scaling = compute_residual_scaling(rollouts,
+                                       residual_features,
+                                       config=config)
+    inputs = corrected_inputs(fit_env, rollouts, physical_specs, anchors,
+                              residual_features, latent_init, num_draws, seed,
+                              config)
+    if inputs is None:
+        return None
+    motion_names = [s.name for s in inputs.motion]
+
+    def finish(core: _FitComputation, survivors: List[RolloutTrajectory],
+               fit_t0: float) -> _FitComputation:
+        deadline: Optional[float] = None
+        if config.deadline is not None:
+            deadline = config.deadline - _BELIEF_DEADLINE_MARGIN * (
+                config.deadline - fit_t0)
+
+        def residuals(points: List[Dict[str, float]]) -> List[np.ndarray]:
+            return rollout_residuals_by_point(fit_env, survivors, points,
+                                              inputs.scored, motion_names, (),
+                                              latent_init, scaling, config)
+
+        def line_belief() -> ParameterBelief:
+            return _build_belief(core.fit_result,
+                                 inputs.motion,
+                                 anchors,
+                                 lambda point: residuals([point])[0],
+                                 belief_config,
+                                 len(survivors),
+                                 residuals,
+                                 deadline=deadline)
+
+        done = finish_corrected_fit(fit_env, inputs, physical_specs, anchors,
+                                    core.fit_result, core.post_sse, survivors,
+                                    latent_init, scaling, line_belief,
+                                    num_draws, seed, config, deadline)
+        report = identifiability_report(
+            done.result,
+            None,
+            physical_specs,
+            num_explainable=len(survivors),
+            min_posterior_width=config.min_posterior_width,
+            belief_interval=config.interval_belief,
+            anchors={
+                s.name: anchors.get(s.name, s.init_value)
+                for s in physical_specs
+            })
+        for name, entry in core.report.items():
+            if "candidate_values" in entry:
+                report[name]["candidate_values"] = entry["candidate_values"]
+
+        def segment_sses(points: List[Dict[str, float]]) -> np.ndarray:
+            """Per point, the surviving segments' SSE together."""
+            return np.array([[float(np.dot(r, r))] for r in residuals(points)])
+
+        # A range cut from a switch parameter is not judged: the motion's
+        # replays follow the recorded switches whatever its value.
+        widest = {
+            name: wide
+            for name, wide in (cut_ranges or {}).items()
+            if name in motion_names
+        }
+        cut = (_judge_cut_ranges(done.result, done.belief, physical_specs,
+                                 widest, segment_sses) if widest else [])
+        return replace(
+            core,
+            fit_result=done.result,
+            report=report,
+            post_sse=done.post_sse,
+            # The probe of this objective needs its handling.
+            sse_fn=None,
+            belief=done.belief,
+            cut_ranges=cut)
+
+    with handled_replays(inputs.handling):
+        core = _compute_fit(fit_env,
+                            inputs.trajectories,
+                            inputs.motion,
+                            inputs.scored, (), (),
+                            latent_init,
+                            anchors,
+                            rms_cache,
+                            config,
+                            model_tag=(model_tag, inputs.handling,
+                                       repr(inputs.scored)),
+                            scaling=scaling,
+                            finish=finish)
+    if core.num_survivors == 0:
+        core = replace(core,
+                       fit_result=replace(
+                           _init_point_fit_result(physical_specs,
+                                                  DEFAULT_NOISE_SIGMA),
+                           departures=core.fit_result.departures))
+    return core
 
 
 def _prior_widths_for(all_specs: Sequence[ParamSpec],

@@ -3096,6 +3096,17 @@ class GlobalSettings:
     # fit is the same in less time.
     code_sim_learning_reuse_replays = False
 
+    # Fit the motion apart from the observation noise in the recordings'
+    # starts and from the timing of their switches (corrected_fit.py). A
+    # recording's start settles onto its supports, within two noise widths. The
+    # replays that score the motion follow the recorded two-valued readings,
+    # and a parameter that only decides when such a reading changes is fitted
+    # to those changes. The belief is then drawn as whole parameter sets, not
+    # one parameter at a time. Rehearsals run the agent's model unchanged. For
+    # models without rules, under a declared observation noise and
+    # belief_joint_draws > 0; elsewhere the standard fit runs.
+    code_sim_learning_corrected_fit = False
+
     # Ablations A6+A7 combined ("no uncertainty"): when False, nothing
     # consumes a posterior over the model parameters. The physics-margin sigma
     # points are never built (so the probe's physics_sweep has nothing
