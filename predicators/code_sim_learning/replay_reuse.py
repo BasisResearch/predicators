@@ -32,6 +32,7 @@ import numpy as np
 from predicators.code_sim_learning.config import SysIdConfig
 from predicators.code_sim_learning.physics_reuse import PhysicsPlan, \
     PhysicsUse, planned_replay
+from predicators.code_sim_learning.replay_handling import active_handling
 
 logger = logging.getLogger(__name__)
 
@@ -226,9 +227,11 @@ class SegmentPhysics:
     _stopped: bool = False
 
     def _motion(self, point: _Point) -> Tuple[str, ...]:
-        """The parameters that change the calls. Following in vain costs about
-        a third of what following saves, so one that is followed now and then
-        is not among them."""
+        """The parameters that change the calls.
+
+        Following in vain costs about a third of what following saves,
+        so one that is followed now and then is not among them.
+        """
         tally = self._tally
         return tuple(
             name for name in sorted(point)
@@ -317,10 +320,14 @@ class ReplayStore:
 
     def scoring_key(self, base_env: Any, residual_features: Any, scaling: Any,
                     config: SysIdConfig, physical: Dict[str, float]) -> _Key:
-        """What the terms depend on beside the point and the trajectory."""
+        """What the terms depend on beside the point and the trajectory; how
+        replays start and what they follow is part of it
+        (:mod:`~predicators.code_sim_learning.replay_handling`)."""
         self._held[id(base_env)] = base_env
-        return (id(base_env), pickle.dumps((residual_features, scaling)),
-                repr(replace(config, deadline=None)), tuple(sorted(physical)))
+        return (id(base_env), pickle.dumps(
+            (residual_features, scaling)), repr(replace(config,
+                                                        deadline=None)),
+                active_handling(), tuple(sorted(physical)))
 
     def find(self, key: _Key, states: Any, actions: Any,
              physical: Dict[str, float]) -> Optional[np.ndarray]:
@@ -342,8 +349,9 @@ class ReplayStore:
             return PhysicsPlan()
         self._held[id(states)] = states
         self._held[id(actions)] = actions
-        segment = self._physics.setdefault((id(states), id(actions)),
-                                           SegmentPhysics(self.recordings))
+        segment = self._physics.setdefault(
+            (active_handling(), id(states), id(actions)),
+            SegmentPhysics(self.recordings))
         return segment.plan(physical, alone)
 
     def begin_wave(self) -> None:
@@ -361,7 +369,7 @@ class ReplayStore:
         self._held[id(states)] = states
         self._held[id(actions)] = actions
         if self.recordings is not None:
-            self._physics[(id(states),
+            self._physics[(active_handling(), id(states),
                            id(actions))].note(physical, plan, traced.physics)
         # A parameter whose reads are not recorded counts as read.
         unseen = set(physical) - (traced.declared or frozenset())

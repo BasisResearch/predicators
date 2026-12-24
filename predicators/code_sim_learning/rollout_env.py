@@ -219,12 +219,12 @@ def dispose_env(env: Any) -> None:
 
 
 def rollout_states(
-    base_env: Any,
-    init_state: State,
-    actions: List[Action],
-    physical_params: Dict[str, float],
-    post_step: Optional[Callable[[Any, State, int],
-                                 None]] = None) -> List[State]:
+        base_env: Any,
+        init_state: State,
+        actions: List[Action],
+        physical_params: Dict[str, float],
+        post_step: Optional[Callable[[Any, State, int], None]] = None,
+        pre_step: Optional[Callable[[Any, int], None]] = None) -> List[State]:
     """Free-run the base sim from ``init_state`` under ``actions``.
 
     ``post_step(env, state, i)`` (optional) runs after each action with
@@ -233,6 +233,7 @@ def rollout_states(
     emit physics commands queue them on ``env`` there, so the commands
     shape the remainder of THIS rollout (feature-update rules remain
     scoring-side only; see ``_iter_rollout_residual_terms``).
+    ``pre_step(env, i)`` (optional) runs before each action.
 
     ``base_env`` is either an env instance or a zero-arg FACTORY: a
     factory is invoked to build a fresh env for this single rollout and
@@ -273,6 +274,8 @@ def rollout_states(
             _pin_all_physical_params(env, physical_params)
             out: List[State] = []
             for i, action in enumerate(actions):
+                if pre_step is not None:
+                    pre_step(env, i)
                 state = env.step(action)
                 if post_step is not None:
                     post_step(env, state, i)
