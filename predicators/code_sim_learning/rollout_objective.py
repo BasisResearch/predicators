@@ -20,6 +20,8 @@ import numpy as np
 from predicators.code_sim_learning.config import SysIdConfig
 from predicators.code_sim_learning.fit_space import ParamSpec, to_fit_space
 from predicators.code_sim_learning.lm import solve_lm
+from predicators.code_sim_learning.replay_handling import active_handling, \
+    follow_step
 from predicators.code_sim_learning.replay_reuse import active_store, \
     traced_terms
 from predicators.code_sim_learning.rollout_env import RolloutTrajectory, \
@@ -251,7 +253,9 @@ def _point_scorer(
     # scored segment: the positions only line up at the episode's start.
     id_maps = (_episode_id_maps(tracks, trajectories, config, paired_tracks)
                if score_intervals else [])
+    handling = active_handling()
     physical = {n: params[n] for n in physical_names if n in params}
+    physical.update(handling.held)
     rules_list = list(rules)
     latent_mode = bool(rules_list) and has_latent_rules(rules_list)
 
@@ -294,7 +298,10 @@ def _point_scorer(
             states[0],
             actions,
             physical,
-            post_step=_run_rules_post_step if rules_list else None)
+            post_step=_run_rules_post_step if rules_list else None,
+            pre_step=(functools.partial(follow_step, states,
+                                        frozenset(handling.follow))
+                      if handling.follow else None))
         return sim_states, updates_per_step
 
     def _per_step_values(
@@ -641,6 +648,57 @@ def trajectory_terms_by_point(
                 episode_count=n) for traj, terms in zip(trajectories, row)
         ])
     return filled
+
+
+def replayed_readings_by_point(
+    base_env: Any,
+    trajectories: List[RolloutTrajectory],
+    points: Sequence[Dict[str, float]],
+    residual_features: Dict[str, List[str]],
+    latent_init: Any = None,
+    config: Optional[SysIdConfig] = None,
+) -> List[List[Tuple[List[Tuple[str, str]], np.ndarray]]]:
+    """What each point's replay of each trajectory reads, beside the recording.
+
+    Entry ``[p][i]`` names the ``(object, feature)`` columns and holds
+    an array over ``(step, column, (replayed, recorded))``. For models
+    without rules, whose every parameter is a physical one.
+    """
+    # pylint: disable-next=import-outside-toplevel
+    from predicators.agent_sdk.parallel_rollouts import prefetch_parallel
+
+    def read(point: Dict[str, float], states: List[State],
+             actions: List[Action]) -> List[Tuple[str, str, float, float]]:
+        scorer = _point_scorer(base_env,
+                               trajectories, point, residual_features,
+                               list(point), (), latent_init, None, config,
+                               len(trajectories))
+        return [(v.obj_name, v.feature, v.model, v.recorded)
+                for v in scorer.per_step_values(states, actions)[1]]
+
+    jobs = [
+        functools.partial(read, dict(point), states, actions)
+        for point in points for states, actions in trajectories
+    ]
+    lengths = [len(actions) for _, actions in trajectories]
+    with fork_template(base_env):
+        results = prefetch_parallel(jobs,
+                                    "sysid readings",
+                                    quiet=True,
+                                    costs=lengths * len(points))
+    add_rollouts_run(sum(1 for r in results if r is not None))
+    rows = [job() if r is None else r for job, r in zip(jobs, results)]
+    out: List[List[Tuple[List[Tuple[str, str]], np.ndarray]]] = []
+    for p in range(len(points)):
+        per_trajectory = []
+        for i, steps in enumerate(lengths):
+            row = rows[p * len(lengths) + i]
+            width = len(row) // max(steps, 1)
+            values = np.array([r[2:] for r in row], dtype=float)
+            per_trajectory.append(([(r[0], r[1]) for r in row[:width]],
+                                   np.reshape(values, (steps, width, 2))))
+        out.append(per_trajectory)
+    return out
 
 
 def rollout_residuals_by_point(
