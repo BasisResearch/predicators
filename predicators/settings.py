@@ -1726,6 +1726,14 @@ class GlobalSettings:
     # shows a "broken" feature.
     boil_jug_breaks_on_fall = False
     boil_jug_break_drop = 0.05
+    # Overflow steps that spill nothing: the water that runs over a full jug
+    # or onto the table shows up as a spill only after this many steps in
+    # all. They are shared by every jug of the level. With 0 the first drop
+    # counts.
+    boil_spill_grace_steps = 20
+    # End the level as lost at the first spill. When False, the level goes
+    # on after a spill, although its goal can no longer be met.
+    boil_spill_loses_level = False
     # JugAtFaucet: max distance (m) between the jug centre and the faucet
     # outlet for water to enter the jug. The burner uses 0.05. At 0.1 a
     # jug visibly beside the spout still filled, and an agent that found

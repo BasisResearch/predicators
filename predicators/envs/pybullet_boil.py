@@ -34,19 +34,29 @@ from predicators.structs import Action, DerivedPredicate, EnvironmentTask, \
 
 
 class BoilJugEvaluator(TaskEvaluator):
-    """A jug that breaks ends the level as lost."""
+    """A jug that breaks, or water that spills, ends the level as lost.
+
+    A jug has a "broken" feature only with boil_jug_breaks_on_fall, and
+    a spill ends the level only with boil_spill_loses_level.
+    """
 
     @staticmethod
     def _broken(state: State) -> bool:
         return any(
             state.get(o, "broken") > 0.5 for o in state
-            if o.type.name == "jug")
+            if o.type.name == "jug" and "broken" in o.type.feature_names)
+
+    @staticmethod
+    def _spilled(state: State) -> bool:
+        return CFG.boil_spill_loses_level and any(
+            state.get(o, "spilled_level") > 0
+            for o in state if o.type.name == "faucet")
 
     def lost(self, state: State) -> bool:
-        return self._broken(state)
+        return self._broken(state) or self._spilled(state)
 
     def terminated(self, state: State) -> bool:
-        return self._broken(state) or super().terminated(state)
+        return self.lost(state) or super().terminated(state)
 
     def _certify(self,
                  states: Sequence[State],
@@ -55,12 +65,19 @@ class BoilJugEvaluator(TaskEvaluator):
         del step_options, sim_env
         if any(self._broken(s) for s in states):
             return False, "A jug fell and broke."
+        if any(self._spilled(s) for s in states):
+            return False, "Water spilled."
         return True, ""
 
     def objective_description(self) -> str:
-        return ("The jugs are glass. A jug that falls more than "
-                f"{100 * CFG.boil_jug_break_drop:g} cm breaks, and a broken "
-                "jug loses the level.")
+        rules = []
+        if CFG.boil_jug_breaks_on_fall:
+            rules.append("The jugs are glass. A jug that falls more than "
+                         f"{100 * CFG.boil_jug_break_drop:g} cm breaks, and "
+                         "a broken jug loses the level.")
+        if CFG.boil_spill_loses_level:
+            rules.append("Any spilled water loses the level.")
+        return " ".join(rules)
 
 
 class PyBulletBoilEnv(PyBulletBoilBaseEnv):
@@ -217,9 +234,8 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
     # features are not part of Type equality).
     _burner_type = Type("burner", ["x", "y", "z", "is_on"],
                         sim_features=["id", "prev_on"])
-    # _spilled_level is initialized to be 0.04 smaller. This creates a delay
-    # for spill to occur while allows the WaterSpill predicate to have an
-    # intuitive >0.0 definition, instead of >0.04
+    # _spilled_level starts CFG.boil_spill_grace_steps fill steps below zero.
+    # This delays the spill, and WaterSpilled can still test for > 0.
     _faucet_type = Type("faucet",
                         ["x", "y", "z", "rot", "is_on", "spilled_level"],
                         sim_features=["id", "_spilled_level", "prev_on"])
@@ -535,9 +551,10 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
             self._spilled_water_id = None
         self._spill_xy = None
 
-        # Initialize to take 10 steps for spill to occur
+        # The first CFG.boil_spill_grace_steps overflow steps spill nothing.
         # pylint: disable=protected-access
-        self._faucet._spilled_level = -self.water_fill_speed * 20
+        self._faucet._spilled_level = (-self.water_fill_speed *
+                                       CFG.boil_spill_grace_steps)
         spilled_level = max(0.0, self._faucet._spilled_level)
         # pylint: enable=protected-access
         if spilled_level > 0.0:
@@ -628,11 +645,11 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
     def _increment_spillage(self, old_spill: float, state: State) -> None:
         """Increment the spilled water level and recreate the PyBullet
         block."""
-        # The counter starts 20 fill steps below zero and moves in whole fill
-        # steps, so 20 overflow steps spill nothing and the 21st spills.
-        # Rounding keeps the float sum of those steps on that grid, so 20
-        # steps leave exactly zero and WaterSpilled (spilled_level > 0) holds
-        # only from the 21st.
+        # The counter starts CFG.boil_spill_grace_steps fill steps below zero
+        # and moves in whole fill steps, so that many overflow steps spill
+        # nothing and the next one spills. Rounding keeps the float sum of
+        # those steps on that grid, so they leave exactly zero and
+        # WaterSpilled (spilled_level > 0) holds only from the next one.
         _new_spill = min(self.max_water_spill_width,
                          round(old_spill + self.water_fill_speed, 9))
         self._faucet._spilled_level = _new_spill  # pylint: disable=protected-access
@@ -1352,7 +1369,7 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
                 raise ValueError(f"Unknown goal type {CFG.boil_goal}.")
 
             evaluator = None
-            if CFG.boil_jug_breaks_on_fall:
+            if CFG.boil_jug_breaks_on_fall or CFG.boil_spill_loses_level:
                 evaluator = BoilJugEvaluator(goal_atoms)
                 goal_nl += " " + evaluator.objective_description()
             tasks.append(
