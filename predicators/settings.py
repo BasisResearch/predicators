@@ -2000,6 +2000,12 @@ class GlobalSettings:
     # 1 cm of noise, and the largest error of a pull-to-weight ratio.
     balloons_identify_height_error = 0.002
     balloons_identify_max_error = 0.15
+    # Move or reject a test band that holds a height at which training can
+    # show the same box hanging, in the simulator, or that comes within
+    # ``balloons_shown_rest_gap`` (m) of one. When False, a set of balloons
+    # measured in training can win the test level.
+    balloons_test_hides_shown_rests = False
+    balloons_shown_rest_gap = 0.005
     balloons_hatch_box_half_extents = [0.10, 0.035, 0.018]
     balloons_hatch_attach_span = 0.09
     balloons_hatch_half_gap = 0.085
