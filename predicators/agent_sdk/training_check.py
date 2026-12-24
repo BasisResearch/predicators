@@ -171,7 +171,7 @@ def _best(ctx: ToolContext) -> Optional[str]:
 def shortfall(ctx: ToolContext) -> Optional[str]:
     """How far the won training level in progress is from its check, for the
     record; None once a whole plan has passed on a model that can act."""
-    if missing(ctx) is None:
+    if _plan_missing(ctx) is None:
         return None
     if ctx.model_problem_provider is not None and \
             ctx.model_problem_provider() is not None:
@@ -180,9 +180,31 @@ def shortfall(ctx: ToolContext) -> Optional[str]:
                           "current model.")
 
 
+def untested_conditions(ctx: ToolContext) -> str:
+    """The agent's conditions that still hold the won training level in
+    progress; empty when none does."""
+    if ctx.goal_conditions_provider is None:
+        return ""
+    return ctx.goal_conditions_provider().short()
+
+
 def missing(ctx: ToolContext) -> Optional[str]:
     """What the won training level in progress still waits for, and how to get
-    there; None once a whole plan has passed on a model that can act."""
+    there; None once nothing does.
+
+    The conditions come first: an experiment on one can change the model
+    a plan must pass on.
+    """
+    if ctx.goal_conditions_provider is not None:
+        text = ctx.goal_conditions_provider().message()
+        if text is not None:
+            return text
+    return _plan_missing(ctx)
+
+
+def _plan_missing(ctx: ToolContext) -> Optional[str]:
+    """What the whole plan of the won training level in progress still lacks;
+    None once one has passed on a model that can act."""
     problem = (ctx.model_problem_provider()
                if ctx.model_problem_provider is not None else None)
     if problem is not None:

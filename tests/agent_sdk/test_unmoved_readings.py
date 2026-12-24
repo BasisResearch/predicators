@@ -73,18 +73,20 @@ def test_the_note_stays_short():
     assert "tank.flag3 and 2 more." in note and "flag4" not in note
 
 
-@pytest.mark.parametrize("on, resets, rounds, shown", [
-    (True, False, 0, True),
-    (False, False, 0, False),
-    (True, True, 0, False),
-    (True, False, 1, False),
+@pytest.mark.parametrize("on, conditions, resets, rounds, shown", [
+    (True, False, False, 0, True),
+    (False, False, False, 0, False),
+    (True, True, False, 0, False),
+    (True, False, True, 0, False),
+    (True, False, False, 1, False),
 ])
 def test_the_message_that_opens_a_level_without_resets_carries_it(
-        on, resets, rounds, shown):
-    """Once per level, only under the setting and only where resets are
-    refused."""
+        on, conditions, resets, rounds, shown):
+    """Once per level, only under the setting, only where resets are refused,
+    and not beside the check of the agent's own conditions."""
     utils.reset_config({
         "continual_unmoved_readings_note": on,
+        "continual_goal_conditions_check": conditions,
         "continual_obs_noise_scalar": _SIGMA,
     })
     states = _recording(np.zeros(50))
