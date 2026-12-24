@@ -597,6 +597,25 @@ ENVS:
       continual_obs_noise_scalar: 0.0
       continual_steps_per_level: 5000
       num_train_tasks: 2
+  # balloons_general with every balloon attached at the centre of the box, so
+  # the box rises straight.
+  balloons_v2_general:
+    NAME: pybullet_balloons
+    SKIP: true
+    FLAGS:
+      skill_library: general
+      max_initial_demos: 0
+      horizon: 1500
+      sesame_check_expected_atoms: false
+      pybullet_birrt_path_subsample_ratio: 2
+      balloons_require_jam_decoy: false
+      balloons_goal_dwell_steps: 25
+      continual_obs_noise_position: 0.01
+      continual_obs_noise_orientation: 0.02
+      continual_obs_noise_scalar: 0.0
+      continual_steps_per_level: 5000
+      num_train_tasks: 2
+      balloons_centred_pull: true
   boil_v4_general:
     NAME: pybullet_boil
     SKIP: true

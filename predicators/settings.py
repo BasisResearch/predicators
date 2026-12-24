@@ -1998,6 +1998,10 @@ class GlobalSettings:
     # Match the scene and sampling controls used in the frozen MB/MF sweep.
     balloons_scene = "chute"
     balloons_task_generation = "validated"
+    # Attach every lone balloon at the centre of the box top. When False, the
+    # balloons attach side by side, by rack place, and one that is too weak to
+    # lift the box can still tip it and drag it against the chute wall.
+    balloons_centred_pull = False
     balloons_hatch_box_half_extents = [0.10, 0.035, 0.018]
     balloons_hatch_attach_span = 0.09
     balloons_hatch_half_gap = 0.085
