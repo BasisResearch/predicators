@@ -144,6 +144,90 @@ def test_release_lift_and_the_analytic_law(env_module):
     assert abs(obs.get(base._box, "z") - base.box_z) < 0.01
 
 
+def test_centred_pull_lifts_the_box_straight():
+    """With ``balloons_centred_pull`` a balloon too weak to lift the box leaves
+    it still, and the next one lifts it straight up; without it, the weak one
+    drags the box sideways."""
+    shifts = {}
+    for centred in (False, True):
+        _, env = _make_env(balloons_centred_pull=centred)
+        try:
+            blue, green = 1, 2
+            state = env.level_state(0, [blue, green], (0.78, 0.83))
+            assert env.hover_height(0, [blue]) is None
+            env._set_state(state)
+            env._current_observation = env._get_state()
+            path = []
+            for clip in (0, 1):
+                env._set_clip_on(env._clips[clip], True)
+                path += [env._step_once(_hold(env)) for _ in range(60)]
+            xs = [s.get(env._box, "x") for s in path]
+            zs = [s.get(env._box, "z") for s in path]
+            shifts[centred] = max(abs(x - env.box_xy[0]) for x in xs)
+            assert max(zs) > env.box_z + 0.3
+            if centred:
+                assert max(zs[:60]) < env.box_z + 0.001
+                offsets = [
+                    abs(path[-1].get(b, "x") - path[-1].get(env._box, "x"))
+                    for b in env._balloons[:2]
+                ]
+                assert max(offsets) < 0.001
+        finally:
+            env.dispose()
+    assert shifts[False] > 0.01
+    assert shifts[True] < 0.001
+
+
+def test_training_racks_whose_rests_identify_the_pulls():
+    """Rest heights identify every pull and weight only when a colour links the
+    two boxes and takes part in enough hanging sets."""
+    red, blue, green, gold = range(4)
+    pine, oak = 0, 1
+    _, env = _make_env(balloons_centred_pull=True)
+    try:
+        # Too weak alone; hangs; bursts in every order.
+        assert not env._hangs(pine, (blue, ))
+        assert env._hangs(pine, (green, ))
+        assert not env._hangs(pine, (green, gold))
+        oak_rack = (oak, (red, green, gold))
+        assert env.rests_identify_pulls([oak_rack, (pine, (blue, green))])
+        # No shared colour: nothing links the boxes.
+        assert not env.rests_identify_pulls([(oak, (red, gold)),
+                                             (pine, (blue, green))])
+        # Red is shared, but lifts pine in too few sets.
+        assert not env.rests_identify_pulls([oak_rack, (pine, (red, blue))])
+        # Gold is never shown.
+        assert not env.rests_identify_pulls([(oak, (red, blue, green)),
+                                             (pine, (blue, green))])
+        # The oak box is never shown.
+        assert not env.rests_identify_pulls([(pine, (red, blue, green)),
+                                             (pine, (blue, green, gold))])
+    finally:
+        env.dispose()
+
+
+def test_training_levels_are_redrawn_until_they_identify_the_pulls(
+        monkeypatch):
+    """The generator keeps the first draw that identifies the pulls, and gives
+    up with an error when none does."""
+    _, env = _make_env(balloons_train_rests_identify_pulls=True)
+    try:
+        good = [(1, (0, 2, 3)), (0, (1, 2))]
+        bad = [(1, (0, 3)), (0, (1, 2))]
+        draws = iter([bad, bad, good, bad])
+        monkeypatch.setattr(env, "_make_tasks", lambda **_: next(draws))
+        monkeypatch.setattr(env, "_racks_of", lambda tasks: tasks)
+        assert env._generate_train_tasks() == good
+        assert next(draws) == bad
+        monkeypatch.setattr(env, "_make_tasks", lambda **_: bad)
+        with pytest.raises(RuntimeError):
+            env._generate_train_tasks()
+        utils.update_config({"balloons_train_rests_identify_pulls": False})
+        assert env._generate_train_tasks() == bad
+    finally:
+        env.dispose()
+
+
 def test_reaching_the_ceiling_bursts_and_loses(env_module):
     """A box lifted to the ceiling bursts a balloon; the evaluator ends the
     episode without certifying it."""

@@ -214,6 +214,8 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
                 "Original task generation requires balloons_scene=chute")
         self._original_solution_cache: Dict[Tuple[Any, ...],
                                             Optional[Tuple[int, ...]]] = {}
+        # Whether a box hangs from a set of balloons, by box and colours.
+        self._hang_cache: Dict[Tuple[int, Tuple[int, ...]], bool] = {}
         self._candidate_cache: Dict[Tuple[Any, ...],
                                     Dict[Tuple[int, ...],
                                          List[BalloonsProbeOutcome]]] = {}
@@ -481,9 +483,18 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
     # TASK GENERATION
     # =========================================================================
     def _generate_train_tasks(self) -> List[EnvironmentTask]:
-        return self._make_tasks(num_tasks=CFG.num_train_tasks,
-                                rng=self._train_rng,
-                                train=True)
+        attempts = (int(CFG.balloons_max_sampling_attempts)
+                    if CFG.balloons_train_rests_identify_pulls else 1)
+        for _ in range(attempts):
+            tasks = self._make_tasks(num_tasks=CFG.num_train_tasks,
+                                     rng=self._train_rng,
+                                     train=True)
+            if not CFG.balloons_train_rests_identify_pulls or \
+                    self.rests_identify_pulls(self._racks_of(tasks)):
+                return tasks
+        raise RuntimeError(
+            "No set of training levels whose rest heights identify every "
+            f"pull and weight in {attempts} draws.")
 
     def _generate_test_tasks(self) -> List[EnvironmentTask]:
         return self._make_tasks(num_tasks=CFG.num_test_tasks,
@@ -590,7 +601,7 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
                CFG.balloons_probe_rest_tol, CFG.balloons_settle_speed,
                CFG.balloons_goal_dwell_steps, CFG.balloons_scene,
                self.box_half_extents(), tuple(self.obstacle_geometry()),
-               CFG.balloons_hatch_attach_span,
+               CFG.balloons_hatch_attach_span, CFG.balloons_centred_pull,
                CFG.skill_phase_use_motion_planning, CFG.seed,
                CFG.balloons_push_approach, CFG.balloons_push_contact_z,
                tuple(sorted(self._param_overrides.items())))
@@ -703,12 +714,86 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
 
     def _train_racks(self) -> List[Tuple[int, Tuple[int, ...]]]:
         """(box material, sorted balloon colours) of every train level."""
+        return self._racks_of(self.get_train_tasks())
+
+    def _hangs(self, box_color: int, colors: Tuple[int, ...]) -> bool:
+        """Whether some release order, with or without settling between the
+        releases, leaves the box hanging from all of ``colors``."""
+        z = self.hover_height(box_color, colors)
+        if z is None or z > self.burst_height(len(colors)):
+            return False
+        key = (box_color, colors)
+        if key not in self._hang_cache:
+            # A band out of reach: the probe then ends when the box rests.
+            state = self.level_state(box_color, colors, (2.0, 2.1))
+            self._hang_cache[key] = any(
+                self._run_release_sequence(
+                    state, order, settled=settled).status == "resting_outside"
+                for settled in (True, False)
+                for order in permutations(range(len(colors))))
+        return self._hang_cache[key]
+
+    def rests_identify_pulls(
+            self, racks: Sequence[Tuple[int, Tuple[int, ...]]]) -> bool:
+        """Whether the heights at which the box can hang on ``racks`` pin down
+        every colour's pull relative to every box's weight.
+
+        The unknowns are the logs of the pulls, of the box masses and of
+        the fade height, each known beforehand to about a factor of e. A
+        set of balloons that cannot lift the box, or that bursts in
+        every order, gives no height. Linearised at the true values, the
+        standard error of each pull-to-weight ratio must stay below
+        ``balloons_identify_max_error``. Racks that share no colour
+        across the boxes fail, and so do racks whose shared colour takes
+        part in too few hanging sets.
+        """
+        pulls = np.array(
+            [self.lift_at_ground(c) for c in range(len(self.BALLOON_PALETTE))])
+        boxes = sorted({
+            int(b)
+            for b in list(CFG.balloons_box_colors_train) +
+            list(CFG.balloons_box_colors_test)
+        })
+        n_pulls = len(pulls)
+        fade = float(CFG.balloons_fade_height)
+        rows = []
+        for box, rack in racks:
+            for size in range(1, len(rack) + 1):
+                for colors in combinations(rack, size):
+                    if not self._hangs(box, colors):
+                        continue
+                    z = self.hover_height(box, colors)
+                    assert z is not None
+                    lift = sum(pulls[c] for c in colors)
+                    mass = self.true_box_mass(box)
+                    weight = (mass + size * self.balloon_mass) * GRAVITY
+                    row = np.zeros(n_pulls + len(boxes) + 1)
+                    for c in colors:
+                        row[c] += fade * weight * pulls[c] / lift**2
+                    row[n_pulls + boxes.index(box)] = (-fade * mass * GRAVITY /
+                                                       lift)
+                    row[-1] = z - self.table_height
+                    rows.append(row)
+        if not rows:
+            return False
+        jac = np.array(rows) / float(CFG.balloons_identify_height_error)
+        cov = np.linalg.inv(jac.T @ jac + np.eye(jac.shape[1]))
+        worst = 0.0
+        for c in range(n_pulls):
+            for b in range(n_pulls, n_pulls + len(boxes)):
+                worst = max(worst, cov[c, c] + cov[b, b] - 2 * cov[c, b])
+        return bool(np.sqrt(worst) <= CFG.balloons_identify_max_error)
+
+    def _racks_of(
+            self, tasks: Sequence[EnvironmentTask]
+    ) -> List[Tuple[int, Tuple[int, ...]]]:
+        """(box material, sorted balloon colours) of every level."""
         return [(int(round(task.init.get(self._box, "color"))),
                  tuple(
                      sorted(
                          int(round(task.init.get(b, "color")))
                          for b in self._active_balloons(task.init))))
-                for task in self.get_train_tasks()]
+                for task in tasks]
 
     @classmethod
     def _rack_seen(cls, subset: Tuple[int, ...],

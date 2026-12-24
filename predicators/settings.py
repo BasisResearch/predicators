@@ -1987,6 +1987,19 @@ class GlobalSettings:
     # Match the scene and sampling controls used in the frozen MB/MF sweep.
     balloons_scene = "chute"
     balloons_task_generation = "validated"
+    # Attach every lone balloon at the centre of the box top. When False, the
+    # balloons attach side by side, by rack place, and one that is too weak to
+    # lift the box can still tip it and drag it against the chute wall.
+    balloons_centred_pull = False
+    # Redraw the training levels until the heights at which their boxes can
+    # hang pin down every colour's pull relative to every box's weight. The
+    # racks then share a colour across the boxes. When False, two racks may
+    # share none, and nothing links the weight of one box to the other's.
+    balloons_train_rests_identify_pulls = False
+    # For that test: the error of one rest height (m), about 25 readings with
+    # 1 cm of noise, and the largest error of a pull-to-weight ratio.
+    balloons_identify_height_error = 0.002
+    balloons_identify_max_error = 0.15
     balloons_hatch_box_half_extents = [0.10, 0.035, 0.018]
     balloons_hatch_attach_span = 0.09
     balloons_hatch_half_gap = 0.085

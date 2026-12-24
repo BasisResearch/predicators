@@ -189,15 +189,16 @@ class PyBulletBalloonsBaseEnv(PyBulletEnv):
     # set therefore pulls off-centre and TILTS the free-body box as it climbs,
     # so it catches a chute wall; only a balanced set rises straight and
     # threads the slot. Kept just inside the box half-width so every attach
-    # point is on the box.
+    # point is on the box. With ``balloons_centred_pull`` every lone balloon
+    # attaches at the centre instead, so no set pulls off-centre.
     attach_span: ClassVar[float] = 0.028
 
     @classmethod
     def _attach_offset(cls, index: int, n_balloons: int) -> float:
         """The x-offset of balloon ``index``'s attach point on the box top,
         evenly spread across ``[-attach_span, +attach_span]`` by clip position;
-        0 for a lone balloon."""
-        if n_balloons <= 1:
+        0 for a lone balloon, and for all with ``balloons_centred_pull``."""
+        if n_balloons <= 1 or CFG.balloons_centred_pull:
             return 0.0
         frac = index / (n_balloons - 1)  # 0..1
         span = (float(CFG.balloons_hatch_attach_span)
