@@ -5,8 +5,9 @@ aside if another jug still needs the burner. The burner is turned on once
 and turned off when the last jug has boiled.
 
 What the policy knows and an agent has to learn: where the spout pours, how
-fast a jug fills, from which level it counts as full, how long the faucet
-may run before water spills, and that only a full jug heats.
+fast a jug fills, from which level it counts as full, at which level it
+overflows, and that only a full jug heats. It spills no water at all, so it
+also wins with ``boil_spill_grace_steps`` at 0.
 """
 from typing import Generator, Set, Tuple
 
@@ -47,16 +48,16 @@ _SWITCH_BEHIND = 0.05
 _SWITCH_STROKE = 0.14
 _SWITCH_Z = 0.13
 _SWITCH_TRAVEL_Z = 0.62
-# Steps from the start of the push that closes the faucet to the step at
-# which the water stops.
-_FAUCET_OFF_LAG = 28
-# A practice push stops before the switch. Without a detour it takes at most
-# this many steps.
-_SHORT_STROKE = 0.005
-_DIRECT_STEPS = 45
-_REHEARSALS = 6
+# The faucet's switch is pushed from just above it and only as far as it
+# takes to flip, because the shortest jug overflows about 40 steps after the
+# water starts.
+_FAUCET_TRAVEL_Z = 0.54
+_FAUCET_STROKE = 0.10
+# Steps that the water still runs once the push that closes the faucet has
+# started, with the hand already waiting at the start of that push.
+_FAUCET_OFF_LAG = 3
 # Share of the room between "counts as full" and "overflows" to aim for.
-_FILL_AIM = 0.6
+_FILL_AIM = 0.5
 # Where a boiled jug is set aside: in front of the shelf, clear of the
 # burner, of both switches and of the way to the spout.
 _ASIDE = ((0.46, 1.33), (0.84, 1.20))
@@ -159,25 +160,21 @@ class BoilGroundTruthPolicy(GroundTruthPolicy):
     def _fill(self, state: State, jug: Object, faucet: Object) -> _Part:
         """Run the faucet until ``jug`` is full, and close it in time.
 
-        The arm sometimes takes a detour to a switch, and the jug then
-        overflows before the faucet is closed. Once the arm has found
-        the direct way it keeps it. So it practises both pushes first,
-        short of the switch.
+        The way of the arm to the switch takes a varying number of
+        steps. So the hand goes there first, while the water runs. The
+        push from there always takes the same time.
         """
-        for _ in range(_REHEARSALS):
-            taken = []
-            for turn_on in (True, False):
-                result = yield self._switch_push(state, faucet, turn_on,
-                                                 _SHORT_STROKE)
-                taken.append(result.steps)
-            if max(taken) <= _DIRECT_STEPS:
-                break
         state = yield from self._switch(state, faucet, True)
+        x, y, z, yaw, travel, _ = self._switch_push(state, faucet,
+                                                    False).params
+        del z
+        result = yield move_to(x, y, travel, yaw, travel)
+        state = result.state
         full = _ENV.jug_filled_volume(state, jug)
         room = _ENV.jug_water_capacity(state, jug) - full
         speed = CFG.boil_water_fill_speed * _ENV.water_height_to_level_ratio
         missing = full + _FILL_AIM * room - state.get(jug, "water_volume")
-        steps = int(np.ceil(missing / speed)) - _FAUCET_OFF_LAG
+        steps = int(round(missing / speed)) - _FAUCET_OFF_LAG
         if steps > 0:
             result = yield wait(steps)
             state = result.state
@@ -188,22 +185,23 @@ class BoilGroundTruthPolicy(GroundTruthPolicy):
         for _ in range(_ATTEMPTS):
             if (state.get(device, "is_on") > 0.5) == turn_on:
                 break
-            result = yield self._switch_push(state, device, turn_on,
-                                             _SWITCH_STROKE)
+            result = yield self._switch_push(state, device, turn_on)
             state = result.state
         else:
             raise PolicyStuck(f"the switch of {device.name} did not move")
         return state
 
     @staticmethod
-    def _switch_push(state: State, device: Object, turn_on: bool,
-                     stroke: float) -> SkillCall:
+    def _switch_push(state: State, device: Object, turn_on: bool) -> SkillCall:
         switch = _ENV.get_switch(state, device)
         sign = 1.0 if turn_on else -1.0
+        travel, stroke = _SWITCH_TRAVEL_Z, _SWITCH_STROKE
+        if device.type.name == "faucet":
+            travel, stroke = _FAUCET_TRAVEL_Z, _FAUCET_STROKE
         return push(
             state.get(switch, "x") - sign * _SWITCH_BEHIND,
             state.get(switch, "y"), _ENV.table_height + _SWITCH_Z,
-            sign * np.pi / 2, _SWITCH_TRAVEL_Z, stroke)
+            sign * np.pi / 2, travel, stroke)
 
     # -- Readings ---------------------------------------------------------
 

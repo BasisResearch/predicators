@@ -633,3 +633,39 @@ ENVS:
       boil_jugs_on_shelf: true
       boil_shelf_height: 0.15
       boil_jug_breaks_on_fall: true
+  # boil_v5_general without free overflow: the first step of water over a
+  # full jug or onto the table is a spill, and a spill loses the level.
+  # Whether water has spilled is seen without noise.
+  boil_v6_general:
+    NAME: pybullet_boil
+    SKIP: true
+    FLAGS:
+      skill_library: general
+      max_initial_demos: 0
+      max_num_steps_option_rollout: 100
+      horizon: 500
+      boil_goal: simple
+      boil_require_jug_full_to_heatup: true
+      script_option_file_name: boil.txt
+      boil_water_fill_speed: 0.0015
+      pybullet_birrt_path_subsample_ratio: 2
+      boil_num_jugs_train: [1]
+      boil_num_jugs_test: [2]
+      boil_num_burner_train: [1]
+      boil_num_burner_test: [1]
+      boil_faucet_align_threshold: 0.05
+      continual_obs_noise_position: 0.0125
+      continual_obs_noise_orientation: 0.05
+      continual_obs_noise_scalar: 0.07
+      continual_steps_per_level: 5000
+      num_train_tasks: 1
+      boil_jug_capacity_at_rim: true
+      boil_vary_jug_height: true
+      boil_jug_height_range_train: [0.1, 0.12]
+      boil_jug_height_range_test: [0.08, 0.12]
+      boil_jugs_on_shelf: true
+      boil_shelf_height: 0.15
+      boil_jug_breaks_on_fall: true
+      continual_obs_exact_features: [spilled_level]
+      boil_spill_grace_steps: 0
+      boil_spill_loses_level: true

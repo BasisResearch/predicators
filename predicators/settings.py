@@ -502,6 +502,11 @@ class GlobalSettings:
     # about 0.03, 0.07 and 0.15, swept as an axis separate from pose
     # noise.
     continual_obs_noise_scalar = 0.0
+    # Names of features that are observed without noise although their class
+    # has some. A level that is lost when a reading leaves zero needs that
+    # reading here: with noise, half of its readings are above zero, and a
+    # rehearsal from the current observation then starts as lost.
+    continual_obs_exact_features: List[str] = []
     # Whether the channel is declared: the agent's contract states the
     # sigmas and the model arm's fit folds them into its likelihood
     # (predicators/observation_noise.py). Off is the harder ablation
@@ -1726,6 +1731,14 @@ class GlobalSettings:
     # shows a "broken" feature.
     boil_jug_breaks_on_fall = False
     boil_jug_break_drop = 0.05
+    # Overflow steps that spill nothing: the water that runs over a full jug
+    # or onto the table shows up as a spill only after this many steps in
+    # all. They are shared by every jug of the level. With 0 the first drop
+    # counts.
+    boil_spill_grace_steps = 20
+    # End the level as lost at the first spill. When False, the level goes
+    # on after a spill, although its goal can no longer be met.
+    boil_spill_loses_level = False
     # JugAtFaucet: max distance (m) between the jug centre and the faucet
     # outlet for water to enter the jug. The burner uses 0.05. At 0.1 a
     # jug visibly beside the spout still filled, and an agent that found
