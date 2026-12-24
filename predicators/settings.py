@@ -256,8 +256,8 @@ class GlobalSettings:
     # predicates (goal_conditions.py), and the last won training level is held
     # until its recordings show each of them both true and false, or the agent
     # says why one cannot be tested. The hold ends at the same share of the
-    # run's steps. Round es2's Boil seed 3 modelled a full jug as one that
-    # never spills after a short test, and lost its test level to a spill.
+    # run's steps. Without it, a model can hold a rule for something that
+    # never happened, and no rehearsal shows that the rule is a guess.
     # Needs continual_training_whole_plan_check.
     continual_goal_conditions_check = False
     # Whether such a rehearsal also names the parameters that the recordings
