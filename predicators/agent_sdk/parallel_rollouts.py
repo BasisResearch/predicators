@@ -39,6 +39,8 @@ import time
 import traceback
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from predicators.agent_sdk import held_appends
+
 logger = logging.getLogger(__name__)
 
 # Records that a forked child carries back beside its result, by name:
@@ -163,11 +165,14 @@ def _child_main(idx: int, job: Callable[[], Any], q: Any,
             # would make it unreadable. Failures still come through as
             # part of the returned result.
             logging.disable(logging.WARNING)
+        held_appends.hold()
         result = job()
+        held_appends.save()
         q.put((idx, True, result, _child_records()))
     except BaseException as e:  # pylint: disable=broad-except
         exit_code = 1
         try:
+            held_appends.save()
             q.put((idx, False,
                    f"{type(e).__name__}: {e}\n{traceback.format_exc()}",
                    _child_records()))
