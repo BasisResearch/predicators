@@ -105,6 +105,9 @@ class SysIdConfig:
     # code_sim_learning_rollout_global_design_points / _global_starts).
     global_design_points: int = 0
     global_starts: int = 0
+    # Whether its local searches run side by side
+    # (code_sim_learning_side_by_side_starts).
+    side_by_side_starts: bool = False
     # Whether the basins of the global search are weighed per recorded
     # segment (belief_segment_temperature), as the parameter belief's lines
     # are.
@@ -183,5 +186,6 @@ class SysIdConfig:
             global_design_points=(
                 CFG.code_sim_learning_rollout_global_design_points),
             global_starts=CFG.code_sim_learning_rollout_global_starts,
+            side_by_side_starts=CFG.code_sim_learning_side_by_side_starts,
             segment_temperature=CFG.belief_segment_temperature,
         )

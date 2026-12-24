@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, \
 
 import numpy as np
 
+from predicators.code_sim_learning import side_by_side
 from predicators.code_sim_learning.config import SysIdConfig
 from predicators.code_sim_learning.fit_space import ParamSpec, to_fit_space
 from predicators.code_sim_learning.lm import solve_lm
@@ -455,21 +456,62 @@ def _iter_rollout_residual_terms(
                                            scorer.summary_w)
 
 
+def searches_side_by_side(runs: Sequence[Callable[[], Any]]) -> List[Any]:
+    """The results of local searches on the same recordings, run side by side
+    (:mod:`~predicators.code_sim_learning.side_by_side`): the replays they ask
+    for at one time run as one batch.
+
+    One after another when there is one, or no store of replays.
+    """
+    if len(runs) < 2 or active_store() is None or side_by_side.in_search():
+        return [run() for run in runs]
+
+    def serve(requests: List[Any]) -> List[Any]:
+        base_env, trajectories, _, features, scaling = requests[0]
+        if any(r[0] is not base_env or len(r[1]) != len(trajectories) or any(
+                a is not b for a, b in zip(r[1], trajectories))
+               or r[3] != features or r[4] is not scaling for r in requests):
+            return [_terms_with_reuse(*r) for r in requests]
+        rows = _terms_with_reuse(
+            base_env,
+            trajectories, [s for r in requests for s in r[2]],
+            features,
+            scaling,
+            alone=[len(r[2]) == 1 for r in requests for _ in r[2]])
+        out = []
+        for request in requests:
+            out.append(rows[:len(request[2])])
+            rows = rows[len(request[2]):]
+        return out
+
+    return side_by_side.run_side_by_side(runs, serve)
+
+
 def _terms_with_reuse(
     base_env: Any,
     trajectories: List[RolloutTrajectory],
     scorers: Sequence[_PointScorer],
     residual_features: Dict[str, List[str]],
     scaling: Optional[ResidualScaling],
+    alone: Optional[Sequence[bool]] = None,
 ) -> List[List[np.ndarray]]:
     """Each point's per-step terms per trajectory, taking a pair from the fit's
     store where an earlier replay read nothing the point changes
-    (:mod:`~predicators.code_sim_learning.replay_reuse`)."""
+    (:mod:`~predicators.code_sim_learning.replay_reuse`).
+
+    ``alone`` tells per point whether its search scores no other point
+    now; by default the points are one search's.
+    """
+    if side_by_side.in_search():
+        return side_by_side.ask((base_env, trajectories, list(scorers),
+                                 residual_features, scaling))
     # pylint: disable-next=import-outside-toplevel
     from predicators.agent_sdk.parallel_rollouts import parallel_workers, \
         run_forked_rollouts
     store = active_store()
     assert store is not None
+    if alone is None:
+        alone = [len(scorers) == 1] * len(scorers)
     keys = [
         store.scoring_key(base_env, residual_features, scaling, scorer.config,
                           scorer.physical) for scorer in scorers
@@ -482,9 +524,8 @@ def _terms_with_reuse(
             if terms is None]
     store.begin_wave()
     plans = [
-        store.plan(*trajectories[i],
-                   scorers[p].physical,
-                   alone=len(scorers) == 1) for p, i in todo
+        store.plan(*trajectories[i], scorers[p].physical, alone=alone[p])
+        for p, i in todo
     ]
     jobs = [
         functools.partial(traced_terms, scorers[p].per_step_terms,
