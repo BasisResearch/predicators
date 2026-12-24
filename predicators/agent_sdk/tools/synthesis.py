@@ -440,7 +440,7 @@ def create_synthesis_tools(
     tool = _make_coercing_tool(_sdk_tool)
 
     from predicators.agent_sdk.tools import point_fit_report
-    from predicators.code_sim_learning import range_history
+    from predicators.code_sim_learning import range_history, range_support
     from predicators.code_sim_learning.base_simulator import \
         base_simulator_class
     from predicators.code_sim_learning.config import SysIdConfig
@@ -801,6 +801,10 @@ def create_synthesis_tools(
                                    list(rule_specs), dict(fitted))
                         if CFG.continual_fit_bound_note
                         and outcome.belief is not None else [])
+        supported = (range_support.SupportReport()
+                     if exploratory else approach.note_supported_values(
+                         list(physical_specs) +
+                         list(rule_specs), outcome.belief, version_tag))
         if not exploratory:
             approach._apply_identified_physical_params(applied)  # pylint: disable=protected-access
             # Deploy the rule params to the candidate probe (physical
@@ -830,7 +834,8 @@ def create_synthesis_tools(
                 belief=outcome.belief,
                 reach=reach_reminder(reach_found),
                 bounds=bound_reminder(bounds_found),
-                cut_ranges=outcome.cut_ranges)
+                cut_ranges=outcome.cut_ranges,
+                support=range_support.reminder(supported))
         kept_at_init = sorted(n for n in physical_names
                               if applied[n] != fitted[n])
         # Like-for-like SSE headline: the % reduction is measured on the
@@ -973,6 +978,9 @@ def create_synthesis_tools(
             lines.extend(["", *_format_parameter_belief(outcome.belief), ""])
             if bounds_found:
                 lines.extend([*describe_bounds(bounds_found), ""])
+            support_lines = range_support.report_lines(supported)
+            if support_lines:
+                lines.extend([*support_lines, ""])
             if outcome.fit_result.search_note:
                 lines.extend([outcome.fit_result.search_note, ""])
             if exploratory:

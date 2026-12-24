@@ -410,6 +410,8 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
                                    if CFG.continual_fit_reach_check else None)
         ctx.bound_note_provider = (self._bound_note
                                    if CFG.continual_fit_bound_note else None)
+        ctx.support_note_provider = (self._support_note if
+                                     CFG.continual_fit_support_note else None)
         redraws = int(CFG.continual_memory_noise_redraws)
         ctx.memory_noise_note_provider = ((
             lambda: session.memory_noise_note(redraws))
@@ -563,6 +565,7 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
         ctx.prediction_basis_provider = None
         ctx.reach_note_provider = None
         ctx.bound_note_provider = None
+        ctx.support_note_provider = None
         ctx.memory_noise_note_provider = None
         ctx.probe_param_status = None
         ctx.probe_artifact_loaders.clear()
@@ -855,6 +858,12 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
         """The canonical fit's parameters at a declared bound, when that fit
         ran on ``simulator.py`` as it is now; None otherwise."""
         return self._fit_note("bounds")
+
+    def _support_note(self) -> Optional[str]:
+        """The values earlier fits supported that the ranges of the canonical
+        fit leave out, when that fit ran on ``simulator.py`` as it is now; None
+        otherwise."""
+        return self._fit_note("support")
 
     def _fit_note(self, key: str) -> Optional[str]:
         """The canonical fit's reminder under ``key``, when that fit ran on

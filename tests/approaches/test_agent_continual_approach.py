@@ -534,6 +534,73 @@ RESIDUAL_ENV = Counter
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("tell", [False, True])
+def test_the_fit_names_supported_values_a_range_leaves_out(
+        tmp_path: Any, monkeypatch: Any, tell: bool) -> None:
+    """A range moved with no evidence, then a rename, each fitted.
+
+    Under continual_fit_support_note the fit and a rehearsal say which
+    supported values no draw tries, and a rename names the old parameter
+    with its values. Without it nothing says so, and the draws are the
+    same.
+    """
+    # pylint: disable=protected-access
+    _config(tmp_path,
+            belief_joint_draws=16,
+            continual_uncertainty_decisions=True,
+            continual_fit_support_note=tell)
+    env, approach = _make_approach()
+    source = '''
+class Counter(BaseSimulator):
+    AGENT_PARAM_SPECS = [ParamSpec("rate", .25, lo=0.0, hi=0.5)]
+    MODEL_STATE_INIT = {"charge": 0.0}
+    RESIDUAL_FEATURES = {"robot": ["x", "y", "z"]}
+
+    @classmethod
+    def update_model_state(cls, observation, model_state, params, action):
+        model_state["charge"] += params["rate"]
+
+RESIDUAL_ENV = Counter
+'''
+    moved = source.replace(".25, lo=0.0, hi=0.5", ".9, lo=0.8, hi=1.0")
+    renamed = moved.replace('"rate"', '"speed"')
+    seen: Dict[str, Any] = {}
+
+    def fake_query(*_args: Any, **_kwargs: Any) -> List[Dict[str, Any]]:
+        path = os.path.join(approach._tool_context.sandbox_dir, "simulator.py")
+        assert "step applied" in _call(approach,
+                                       "env_step",
+                                       action=[0.0] *
+                                       env.action_space.shape[0])
+        for key, text in (("first", source), ("moved", moved), ("renamed",
+                                                                renamed)):
+            with open(path, "w", encoding="utf-8") as file:
+                file.write(text)
+            seen[key] = _call(approach, "run_python", code="print(sim.fit())")
+            seen[key + "_run"] = _call(
+                approach,
+                "run_python",
+                code="r = sim.reset(current=True).run("
+                "'Wait(robot:robot)[2]')\n"
+                "print('DRAWS', len(r.draws))\nprint(r)")
+        assert "Give-up recorded" in _call(approach, "give_up", note="done")
+        return _result()
+
+    monkeypatch.setattr(approach, "_query_agent_sync", fake_query)
+    approach.prepare_for_continual(Dataset([]))
+    ContinualRun(env, approach, create_level_player(env, approach)).run()
+    told = "Values an earlier fit supported"
+    assert told not in seen["first"]
+    assert (told in seen["moved"]) is tell, seen["moved"]
+    assert ("rate: 16 of the 16 draws" in seen["moved"]) is tell
+    assert ("No draw of this rehearsal tries" in seen["moved_run"]) is tell
+    assert ("New in this fit: speed" in seen["renamed"]) is tell
+    assert "No draw of this rehearsal tries" not in seen["renamed_run"]
+    for key in ("first", "moved", "renamed"):
+        assert "DRAWS 16" in seen[key + "_run"], seen[key + "_run"]
+
+
+@pytest.mark.slow
 def test_play_loop_with_a_scripted_agent(tmp_path: Any) -> None:
     """Two rounds of one conversation: act in the first, which also carries the
     model workbench, and stop; give up in the second.

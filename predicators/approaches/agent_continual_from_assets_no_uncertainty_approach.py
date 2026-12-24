@@ -86,6 +86,7 @@ _REFUSED_SWITCHES = (
     "belief_keep_undeclared_materials",
     "belief_segment_temperature",
     "continual_fit_bound_note",
+    "continual_fit_support_note",
     # The state belief over a level's opening frames.
     "continual_pooled_level_init",
     # The fit's reach check reads a gap in multiples of the declared

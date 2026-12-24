@@ -367,6 +367,13 @@ class GlobalSettings:
     # (round fixes_r22's Balloons seed 1 fitted its balloon mass at 0.03,
     # the top of its declared range, and its report did not say so).
     continual_fit_bound_note = False
+    # Whether a fit report with a joint belief names the values that an
+    # earlier fit supported and the declared ranges now leave out, and the
+    # parameters of earlier fits that are gone, and a rehearsal of that
+    # model repeats the first. It changes no draw and no gate: it tells the
+    # agent what its rehearsals no longer try
+    # (code_sim_learning/range_support.py).
+    continual_fit_support_note = False
     # Whether a from-assets fit's belief traces a line for each engine
     # material the model does not declare, through the model's own value
     # of it, so the joint draws of that material follow the recordings.

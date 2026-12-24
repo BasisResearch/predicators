@@ -251,6 +251,10 @@ class ToolContext:
     # or None when the fit found none or ran on another version of the
     # model.
     bound_note_provider: Optional[Callable[[], Optional[str]]] = None
+    # The canonical fit's reminder of the values that earlier fits supported
+    # and the declared ranges leave out (continual_fit_support_note), or
+    # None as above.
+    support_note_provider: Optional[Callable[[], Optional[str]]] = None
     # Under continual_memory_noise_redraws: the note on the entries of the
     # model's memory that another draw of the observation noise over the
     # current episode would have changed, or None when none would.

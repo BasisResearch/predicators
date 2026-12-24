@@ -2140,6 +2140,10 @@ class _ProbeCore(_RolloutCore):
             bound = ctx.bound_note_provider()
             if bound:
                 result.notes.append(bound)
+        if ctx.support_note_provider is not None:
+            support = ctx.support_note_provider()
+            if support:
+                result.notes.append(support)
         if result.from_observation and \
                 ctx.memory_noise_note_provider is not None:
             try:

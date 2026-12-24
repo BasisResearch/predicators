@@ -59,6 +59,8 @@ from predicators.code_sim_learning.parameter_belief import BeliefConfig, \
     ParameterBelief, stable_seed
 from predicators.code_sim_learning.range_history import CutRange, Range, \
     RangeHistory
+from predicators.code_sim_learning.range_support import SupportHistory, \
+    SupportReport
 from predicators.code_sim_learning.rollout_env import RolloutTrajectory, \
     dispose_env, physical_param_anchors
 from predicators.code_sim_learning.rollout_objective import compute_rollout_sse
@@ -842,20 +844,21 @@ class AgentSimLearningApproach(AgentBaseApproach):
         return state
 
     def _publish_probe_fit(
-            self,
-            params: Dict[str, float],
-            version_tag: str,
-            simulator_file: str,
-            fit_result: Optional[FitResult] = None,
-            sse: float = float("nan"),
-            applied_physical: Optional[Dict[str, float]] = None,
-            sigma_points: Optional[List[Dict[str, float]]] = None,
-            pinned: bool = False,
-            coverage: Optional[Tuple[int, int]] = None,
-            belief: Optional[ParameterBelief] = None,
-            reach: Optional[str] = None,
-            bounds: Optional[str] = None,
-            cut_ranges: Sequence[CutRange] = (),
+        self,
+        params: Dict[str, float],
+        version_tag: str,
+        simulator_file: str,
+        fit_result: Optional[FitResult] = None,
+        sse: float = float("nan"),
+        applied_physical: Optional[Dict[str, float]] = None,
+        sigma_points: Optional[List[Dict[str, float]]] = None,
+        pinned: bool = False,
+        coverage: Optional[Tuple[int, int]] = None,
+        belief: Optional[ParameterBelief] = None,
+        reach: Optional[str] = None,
+        bounds: Optional[str] = None,
+        cut_ranges: Sequence[CutRange] = (),
+        support: Optional[str] = None,
     ) -> None:
         """Deploy a canonical ``sim.fit`` result to the candidate probe.
 
@@ -889,7 +892,9 @@ class AgentSimLearningApproach(AgentBaseApproach):
         ``bounds`` its reminder of the parameters at a declared bound (see
         :func:`~predicators.code_sim_learning.identifiability.bound_reminder`).
         ``cut_ranges`` is what the fit found of the values taken out of the
-        declared ranges (see :meth:`cut_ranges`).
+        declared ranges (see :meth:`cut_ranges`), and ``support`` its
+        reminder of the values earlier fits supported and the ranges leave
+        out (see :meth:`note_supported_values`).
         """
         digest = None
         if os.path.isfile(simulator_file):
@@ -927,6 +932,7 @@ class AgentSimLearningApproach(AgentBaseApproach):
         state["reach"] = reach
         state["bounds"] = bounds
         state["cut_ranges"] = range_history.as_dicts(cut_ranges)
+        state["support"] = support
         # A refit of unchanged content keeps the version and digest that
         # key the cached beliefs, so drop them: the joint draws must come
         # from this fit's belief, not the last one's.
@@ -935,6 +941,25 @@ class AgentSimLearningApproach(AgentBaseApproach):
         self._tool_context.probe_param_status = format_fit_status(state)
         logger.info("Synthesis probe: deployed %d params; %s.", len(params),
                     self._tool_context.probe_param_status)
+
+    def note_supported_values(self, specs: Sequence[ParamSpec],
+                              belief: Optional[ParameterBelief],
+                              version_tag: str) -> SupportReport:
+        """What the declared ranges leave out of the values earlier fits
+        supported; nothing without ``continual_fit_support_note``.
+
+        Takes this fit into the history, which is saved with the fit
+        state, so a resumed run keeps it.
+        """
+        if not CFG.continual_fit_support_note or belief is None:
+            return SupportReport()
+        history = SupportHistory(self._probe_fit_state().setdefault(
+            "supported_values", {}))
+        draws = {
+            name: [float(v) for v in belief.draws[:, i]]
+            for i, name in enumerate(belief.names)
+        }
+        return history.take_in(specs, draws, version_tag)
 
     def _range_history(self) -> RangeHistory:
         """The widest range each parameter has had; saved with the fit state,

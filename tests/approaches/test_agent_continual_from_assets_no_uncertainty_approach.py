@@ -245,6 +245,7 @@ REFUSED_SWITCHES = (
     "belief_keep_undeclared_materials",
     "belief_segment_temperature",
     "continual_fit_bound_note",
+    "continual_fit_support_note",
     "continual_pooled_level_init",
     "continual_fit_reach_check",
 )
@@ -990,7 +991,8 @@ def test_agent_fits_and_acts_on_a_test_level_with_no_rehearsal_gate(
         assert ctx.skill_gate is not None
         for name in ("rehearsal_gate", "practise_gate", "claim_check",
                      "joint_draws_provider", "scored_features_provider",
-                     "reach_note_provider", "bound_note_provider"):
+                     "reach_note_provider", "bound_note_provider",
+                     "support_note_provider"):
             assert getattr(ctx, name) is None, name
         tools = {t.name: t for t in ctx.extra_mcp_tools}
         assert "claims_record" not in tools
