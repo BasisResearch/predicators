@@ -1380,20 +1380,9 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
                 # shifted band goes through every check again.
                 queue = list(centers)
                 shifted: Set[float] = set()
+                moved_off: Set[float] = set()
                 while queue:
                     center_z = queue.pop(0)
-                    if compose and CFG.balloons_test_hides_shown_rests:
-                        hidden = self.hidden_band_centre(
-                            center_z, half,
-                            self._shown_rests(box_color, train_racks),
-                            float(CFG.balloons_shown_rest_gap))
-                        if hidden != center_z:
-                            # Move the band off the heights that training
-                            # can show on this box, at most once.
-                            if center_z not in shifted:
-                                shifted.add(hidden)
-                                queue.insert(0, hidden)
-                            continue
                     band = (center_z - half, center_z + half)
                     in_band = [
                         subset for subset, z in reachable
@@ -1510,6 +1499,20 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
                             continue
                     if solve_level(self, state) is None:
                         continue
+                    if compose and CFG.balloons_test_hides_shown_rests:
+                        # Last, so that a level whose band already hides
+                        # the shown heights stays as it is. A band is moved
+                        # off them once, and goes through every check again.
+                        hidden = self.hidden_band_centre(
+                            center_z, half,
+                            self._shown_rests(box_color, train_racks),
+                            float(CFG.balloons_shown_rest_gap))
+                        if hidden != center_z:
+                            if center_z not in moved_off:
+                                moved_off.add(hidden)
+                                shifted.add(hidden)
+                                queue.insert(0, hidden)
+                            continue
                     rejected_levels.discard(level_key)
                     found = (state, reference, decoy)
                     break
