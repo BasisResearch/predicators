@@ -81,7 +81,7 @@ class BoilOracle(PyBulletBoilEnv):
                         heat.get(jug.name, 0.0) + cls.heating_speed)
         rate = CFG.boil_water_fill_speed * cls.water_height_to_level_ratio
         if model_state["spill"] is None:
-            model_state["spill"] = -20 * rate
+            model_state["spill"] = -CFG.boil_spill_grace_steps * rate
         for faucet in faucets:
             if (observation.get(faucet, "is_on") <= 0.5
                     or not previous.get(faucet.name, False)):
