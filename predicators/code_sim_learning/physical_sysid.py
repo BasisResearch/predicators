@@ -64,6 +64,7 @@ working:
 from __future__ import annotations
 
 import dataclasses
+import functools
 import logging
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -88,7 +89,8 @@ from predicators.code_sim_learning.rollout_env import RolloutTrajectory, \
     dispose_env, num_rollouts_run, physical_param_anchors, rollout_states
 from predicators.code_sim_learning.rollout_objective import \
     compute_rollout_residuals, compute_rollout_sse, fit_map_lm_rollout, \
-    per_trajectory_rms, rollout_sse_by_point, trajectory_terms_by_point
+    per_trajectory_rms, rollout_sse_by_point, searches_side_by_side, \
+    trajectory_terms_by_point
 from predicators.code_sim_learning.trajectory_prep import ResidualScaling, \
     compute_residual_scaling, expected_noise_sse, split_at_rest_points, \
     truncate_settled_tail
@@ -623,20 +625,8 @@ def _global_multistart(
             for s in specs
         ]
 
-    thetas = [np.asarray(incumbent[0], dtype=float)]
-    jacobians = [incumbent[1]]
-    starts = np.argsort(np.asarray(sses), kind="stable")[:config.global_starts]
-    lm_seconds = clock.lm_seconds
-    note = ""
-    for ran, index in enumerate(starts):
-        if not clock.allows(lm_seconds):
-            note = (f"The whole-box search ran the LM from {ran} of its "
-                    f"{len(starts)} best design points: another start (about "
-                    f"{lm_seconds:.0f} s) would not have ended within half "
-                    f"of the fit's {clock.budget:.0f} s budget.")
-            logger.info("Rollout sysID global multi-start cut short: %s", note)
-            break
-        start = design[int(index)]
+    def search_from(start: Dict[str, float]) -> Tuple[np.ndarray, Any, float]:
+        """The LM from ``start``: its result, Jacobian and seconds."""
         lm_t0 = time.monotonic()
         theta, jac = fit_map_lm_rollout(base_env,
                                         trajectories,
@@ -649,15 +639,44 @@ def _global_multistart(
                                         prior_centers=center_int,
                                         prior_sigmas=prior_sigma,
                                         noise_sigma=noise_sigma)
-        lm_seconds = max(lm_seconds, time.monotonic() - lm_t0)
+        seconds = time.monotonic() - lm_t0
         if any(s.discrete for s in all_specs):
             theta = _snap_discrete(
                 theta, all_specs,
                 _map_cost_fn(base_env, trajectories, all_specs, physical_names,
                              residual_features, rules, latent_init, scaling,
                              noise_sigma, center_int, prior_sigma))
-        thetas.append(np.asarray(theta, dtype=float))
-        jacobians.append(jac)
+        return np.asarray(theta, dtype=float), jac, seconds
+
+    thetas = [np.asarray(incumbent[0], dtype=float)]
+    jacobians = [incumbent[1]]
+    starts = np.argsort(np.asarray(sses), kind="stable")[:config.global_starts]
+    lm_seconds = clock.lm_seconds
+    note = ""
+    ran = 0
+    while ran < len(starts):
+        # Side by side, as many starts as would also end in time one after
+        # another.
+        group = 1
+        if config.side_by_side_starts:
+            while ran + group < len(starts) and clock.allows(
+                (group + 1) * lm_seconds):
+                group += 1
+        if not clock.allows(lm_seconds):
+            note = (f"The whole-box search ran the LM from {ran} of its "
+                    f"{len(starts)} best design points: another start (about "
+                    f"{lm_seconds:.0f} s) would not have ended within half "
+                    f"of the fit's {clock.budget:.0f} s budget.")
+            logger.info("Rollout sysID global multi-start cut short: %s", note)
+            break
+        for theta, jac, seconds in searches_side_by_side([
+                functools.partial(search_from, design[int(index)])
+                for index in starts[ran:ran + group]
+        ]):
+            thetas.append(theta)
+            jacobians.append(jac)
+            lm_seconds = max(lm_seconds, seconds)
+        ran += group
     points = [dict(zip(names, (float(v) for v in theta))) for theta in thetas]
     finals = rollout_sse_by_point(base_env, trajectories, points,
                                   residual_features, physical_names, rules,
