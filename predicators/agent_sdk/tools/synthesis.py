@@ -31,6 +31,16 @@ _TRIM_BORDERLINE_FACTOR = 1.5
 
 def _format_parameter_belief(belief: Any) -> List[str]:
     """The ``sim.fit`` report's section on the joint belief's q(theta)."""
+    if belief.samples is not None:
+        return [
+            f"Parameter belief q(theta) ({belief.num_draws} draws; "
+            f"temperature lambda = {belief.noise_scale:.3g}): the posterior "
+            "of this fit's replay loss over all parameters together, so a "
+            "draw keeps the combinations of values that the recordings "
+            "allow. Each rehearsal draw pairs one parameter draw with a draw "
+            "of the current state.",
+            *belief.describe(),
+        ]
     return [
         f"Parameter belief q(theta) ({belief.num_draws} draws; temperature "
         f"lambda = {belief.noise_scale:.3g}): the posterior of this fit's "
