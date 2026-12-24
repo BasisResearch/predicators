@@ -89,6 +89,107 @@ def test_launch_target_pad_slows_the_ball_no_more_than_the_deck():
         p.disconnect(client)
 
 
+def _general_fan_env(setting):
+    """The Fan env of one general-skills setting, with both levels made."""
+    config = next(
+        iter(
+            generate_run_configs("empiric/benchmark.yaml",
+                                 batch_seeds=True,
+                                 envs=[setting],
+                                 approaches=["from_assets_opus"])))
+    flags = {
+        key: utils.string_to_python_object(str(value))
+        for key, value in config.flags.items() if key.startswith("fan_")
+    }
+    utils.reset_config(
+        dict(flags,
+             env=config.env,
+             seed=0,
+             num_train_tasks=1,
+             num_test_tasks=1))
+    env = PyBulletFanEnv(use_gui=False)
+    return env, env.get_train_tasks()[0].init, env.get_test_tasks()[0].init
+
+
+def _features(state):
+    return {o.name: np.asarray(state[o]) for o in state}
+
+
+def test_long_training_deck_leaves_the_test_level_alone():
+    """The long-deck setting changes the training decks, ramp, ball and target,
+    inside the same fence, and nothing on the test level."""
+    old_env, old_train, old_test = _general_fan_env("fan_v3_general")
+    p.disconnect(old_env._physics_client_id)
+    env, train, test = _general_fan_env("fan_v4_general")
+    try:
+        before, after = _features(old_test), _features(test)
+        assert before.keys() == after.keys()
+        for name, values in before.items():
+            assert np.array_equal(values, after[name]), name
+        before, after = _features(old_train), _features(train)
+        moved = {n for n in before if not np.allclose(before[n], after[n])}
+        assert moved == {
+            "platform_0", "platform_1", "ramp_0", "ball", "target"
+        }
+        by_name = {o.name: o for o in train}
+
+        def _span(name):
+            x, length = (train.get(by_name[name], f) for f in ("x", "x_len"))
+            return x - length / 2, x + length / 2
+
+        first, ramp, second = map(_span,
+                                  ("platform_0", "ramp_0", "platform_1"))
+        assert np.isclose(first[1], ramp[0])
+        assert np.isclose(ramp[1], second[0])
+        assert np.isclose(first[1] - first[0], 0.16)
+        assert second[1] - second[0] > 0.8
+        target_x = train.get(by_name["target"], "x")
+        assert target_x - second[0] > 0.4
+        # A ball that leans on the far fence is a long roll from the target.
+        assert second[1] - env.ball_radius - target_x > 0.2
+    finally:
+        p.disconnect(env._physics_client_id)
+
+
+def test_short_push_ends_in_a_long_roll_on_the_long_training_deck():
+    """On the long deck a short push takes the ball over the ramp, without a
+    hop, and it then rolls freely for a long way and rests short of the
+    fence."""
+    env, _, _ = _general_fan_env("fan_v4_general")
+    client = env._physics_client_id
+    try:
+        state = env.reset("train", 0).copy()
+        ramp = next(o for o in state if o.type.name == "ramp")
+        ramp_end = state.get(ramp, "x") + state.get(ramp, "x_len") / 2
+        deck = env.table_height + env.ball_radius
+        state.set(env._switches[0], "is_on", 1.0)
+        for _ in range(28):
+            state = env.simulate(state, _noop(state))
+        state = state.copy()
+        state.set(env._switches[0], "is_on", 0.0)
+        xs = [state.get(env._ball, "x")]
+        for _ in range(330):
+            state = env.simulate(state, _noop(state))
+            xs.append(state.get(env._ball, "x"))
+            if xs[-1] > ramp_end:
+                assert abs(state.get(env._ball, "z") - deck) < 2e-4
+        assert xs[-1] - ramp_end > 0.4
+        assert abs(xs[-1] - xs[-20]) < 1e-3
+        assert max(xs) < 1.45 + env.ramp_scene_x_offset - env.ball_radius
+    finally:
+        p.disconnect(client)
+
+
+@pytest.mark.parametrize("name,value", [("fan_train_start_length", 0.16),
+                                        ("fan_train_ramp_length", 0.05),
+                                        ("fan_train_ramp_rise", 0.002)])
+def test_half_set_training_course_is_refused(name, value):
+    """The short deck and the short ramp come together or not at all."""
+    utils.reset_config({"env": "pybullet_fan", name: value})
+    with pytest.raises(ValueError):
+        PyBulletFanEnv._train_course()
+
+
 @pytest.fixture(name="env", params=[False, True], ids=["r1", "inertial"])
 def _env(request):
     utils.reset_config({
