@@ -603,3 +603,21 @@ def test_the_run_rules_speak_of_time_only_under_a_limit(advice: bool) -> None:
     assert "time" not in free.split("`GAME_OVER`")[0]
     assert "costs no environment steps or resets.\n" in free
     assert "reset availability, and any episode horizon" in free
+
+
+@pytest.mark.parametrize("kept", [False, True])
+@pytest.mark.parametrize("screened", [False, True])
+def test_material_screen_section_follows_the_flags(kept, screened):
+    """The scene contract tells the agent about the screen of the undeclared
+    materials only where it runs: under belief_undeclared_material_screen with
+    belief_keep_undeclared_materials."""
+    utils.reset_config({
+        "belief_keep_undeclared_materials": kept,
+        "belief_undeclared_material_screen": screened
+    })
+    contract = play_prompts.build_model_contract(partially_observable=False,
+                                                 scene_built=True,
+                                                 sampled_materials=True)
+    assert ("the harness tests the plan of its rehearsal against each "
+            "undeclared material" in contract) is (kept and screened)
+    utils.reset_config({})

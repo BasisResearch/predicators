@@ -295,6 +295,11 @@ Declare a material to fit it to the recordings.
 A declared material's range covers at least its plausible range: a narrower declared range is widened to it, and the model status lists each one widened.
 The recordings narrow the range only where they test the material, so put your best value in `init_value`.
 
+<!-- section: undeclared_materials_screen -->
+Before a real step runs, the harness tests the plan of its rehearsal against each undeclared material: it runs the plan again at each end of the material's plausible range, with every other value at the fit.
+If the plan's outcome changes with a material, the request is refused once, at no charge, with a note that names the material.
+Declare each material the note names before you act on that plan.
+
 <!-- section: undeclared_materials_lined -->
 Undeclared, a material is not fitted: the fit keeps the value your scene gives it, or PyBullet's default (lateral friction 0.5, spinning and rolling friction 0, restitution 0 and damping 0.04).
 Each joint draw of `sim.run` moves it only as far as the recordings allow while every other parameter stays at its fitted value, within its plausible range widened to hold your value, and `physics_sweep` tests the ends of that interval.

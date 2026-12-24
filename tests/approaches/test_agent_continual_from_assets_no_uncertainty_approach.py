@@ -236,6 +236,7 @@ REFUSED_SWITCHES = (
     "continual_rehearsal_game_over_gate",
     "continual_practise_after_reset",
     "continual_claim_check",
+    "belief_undeclared_material_screen",
     "continual_rehearsal_mean_verdict",
     "continual_rehearsal_game_over",
     "continual_rehearsal_support_note",
@@ -989,8 +990,9 @@ def test_agent_fits_and_acts_on_a_test_level_with_no_rehearsal_gate(
         # The model gate is installed; nothing that reads a rehearsal is.
         assert ctx.skill_gate is not None
         for name in ("rehearsal_gate", "practise_gate", "claim_check",
-                     "joint_draws_provider", "scored_features_provider",
-                     "reach_note_provider", "bound_note_provider"):
+                     "material_screen", "joint_draws_provider",
+                     "scored_features_provider", "reach_note_provider",
+                     "bound_note_provider"):
             assert getattr(ctx, name) is None, name
         tools = {t.name: t for t in ctx.extra_mcp_tools}
         assert "claims_record" not in tools

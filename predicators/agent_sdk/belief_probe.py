@@ -2199,7 +2199,8 @@ class _ProbeCore(_RolloutCore):
                     added_lost_lines=[
                         d.get("lost_line") for d in result.added
                     ],
-                    open_ended=open_ended))
+                    open_ended=open_ended,
+                    whole_plan=mean_text))
             del ctx.live_rehearsals[:-_LIVE_REHEARSALS_KEPT]
         return result
 

@@ -49,6 +49,9 @@ class LiveRehearsal:
     moving_lines: List[List[int]] = field(default_factory=list)
     # The notes its report ended with, without their "NOTE: " lead.
     notes: List[str] = field(default_factory=list)
+    # Whether the screen of the undeclared materials has run on its plan
+    # (see ``ToolContext.material_screen``): it runs once per rehearsal.
+    screened: bool = False
     # Per draw, the plan line at which a skill failed and stopped the draw
     # before the task's evaluator counted it solved, or None; and why.
     failed_lines: List[Optional[int]] = field(default_factory=list)
@@ -72,6 +75,9 @@ class LiveRehearsal:
     # Whether a draw ran lines beyond ``plan_text``: a plan function's draws
     # do, each its own, after the lines they share.
     open_ended: bool = False
+    # The lines of the whole plan at the planning model's values: a plan
+    # function's own there, else ``plan_text``.
+    whole_plan: str = ""
 
 
 @dataclass
@@ -204,6 +210,12 @@ class ToolContext:
     # Installed by the model arm under continual_claim_check, with how
     # many recordings a record may cite.
     claim_check: Optional[ClaimCheck] = None
+    # Installed by the from-assets arm under
+    # belief_undeclared_material_screen: given the plan of a rehearsal
+    # from the last real observation, reruns it at the ends of each
+    # undeclared material's plausible range and returns the note that
+    # names the materials its outcome changes with, or None.
+    material_screen: Optional[Callable[[str], Optional[str]]] = None
     recording_count: Optional[Callable[[], int]] = None
     # The joint-belief rehearsals run from the live observation this
     # session, newest last: what the rehearsal gate checks a request

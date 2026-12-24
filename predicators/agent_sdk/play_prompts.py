@@ -736,6 +736,12 @@ def build_model_contract(
                              plausible_ranges=plausible_materials_text())
                       if sampled_materials or fitted_materials else render(
                           "subclass_model", "undeclared_materials_kept"))
+        # Under belief_undeclared_material_screen the harness tests a
+        # rehearsed plan against the materials no draw varies.
+        if sampled_materials and CFG.belief_keep_undeclared_materials and \
+                CFG.belief_undeclared_material_screen:
+            undeclared += "\n" + render("subclass_model",
+                                        "undeclared_materials_screen")
         # Under scene_observed_sizes the base gives box and sphere bodies
         # each level's observed sizes.
         if CFG.scene_manifest_loader:

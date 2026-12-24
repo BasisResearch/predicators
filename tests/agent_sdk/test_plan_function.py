@@ -109,6 +109,7 @@ def test_each_draw_of_a_plan_function_follows_its_own_lines():
     assert isinstance(res.mean, ProbeResult)
     assert len(res.mean.steps) == 4
     assert len(rehearsal.mean_states) == 4
+    assert rehearsal.whole_plan == "\n".join([_STEP] * 4)
     utils.reset_config({})
 
 

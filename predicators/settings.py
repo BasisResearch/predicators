@@ -397,6 +397,16 @@ class GlobalSettings:
     # of a rehearsal, so the rehearsal could not see the ball run off the
     # table).
     belief_keep_undeclared_materials = False
+    # Under belief_keep_undeclared_materials, whether the harness screens
+    # the undeclared materials before a real step: it reruns the plan a
+    # rehearsal let through at each end of each one's plausible range,
+    # every other value at the fit, and a request whose outcome changes
+    # with one is refused once, at no charge, with a note that names the
+    # material and asks the agent to declare it. No draw varies an
+    # undeclared material, so without the screen a wrong scene value in a
+    # material the plan turns on gives a rehearsal that is confident and
+    # wrong. P-hat is not changed.
+    belief_undeclared_material_screen = False
     # Whether the values cut from a parameter's declared range since an
     # earlier version of simulator.py stay in the rehearsal while the
     # recordings allow them. Each fit tries the cut values and reports
