@@ -15,7 +15,6 @@ from predicators.structs import NSRT, CausalProcess, EndogenousProcess, \
     State, Task, Type
 
 if TYPE_CHECKING:  # pragma: no cover
-    from predicators.ground_truth_models.gt_policy import GroundTruthPolicy
     from predicators.ground_truth_models.skill_factories import SkillConfig
 
 
@@ -451,18 +450,6 @@ def get_gt_simulator(env_name: str) -> tuple:
                     "of RESIDUAL_RULES / PARAM_SPECS / RESIDUAL_FEATURES.")
             return rules, specs, features
     raise NotImplementedError("Ground-truth simulator not implemented for "
-                              f"env: {env_name}")
-
-
-def get_gt_policy(env_name: str) -> "GroundTruthPolicy":
-    """The ground-truth policy over the general skills for an env (see
-    ``ground_truth_models/gt_policy.py``)."""
-    # pylint: disable=import-outside-toplevel
-    from predicators.ground_truth_models.gt_policy import GroundTruthPolicy
-    for cls in utils.get_all_subclasses(GroundTruthPolicy):
-        if not cls.__abstractmethods__ and env_name in cls.get_env_names():
-            return cls()
-    raise NotImplementedError("Ground-truth policy not implemented for "
                               f"env: {env_name}")
 
 
