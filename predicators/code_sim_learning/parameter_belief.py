@@ -60,6 +60,9 @@ _MAX_INTERVAL_MASS = 0.1
 _CUT_LINE_MAX_INTERVAL_MASS = 0.75
 # Points per evaluated interval on which a line's density is stored.
 _SUBDIVISIONS = 16
+# The least kernel width of a density around drawn values, as a share of the
+# parameter's range (LinePosterior.from_samples).
+_MIN_KERNEL = 1e-3
 # A free parameter's line (see build_parameter_belief) stops after its
 # outward probes when none of them moves the likelihood by more than this
 # (in nats): the recordings do not test it, and its prior alone shapes it.
@@ -129,6 +132,33 @@ class LinePosterior:
         if not np.isfinite(mass) or mass <= 0.0:
             return cls(z[best:best + 1], np.ones(1))
         return cls(z, dens / mass)
+
+    @classmethod
+    def from_samples(cls, values: npt.ArrayLike, lo: float,
+                     hi: float) -> LinePosterior:
+        """A smooth density over ``[lo, hi]`` around drawn ``values``.
+
+        Gaussian kernels of Silverman's width, reflected at the ends so
+        that no mass leaves the range.
+        """
+        z = np.clip(np.asarray(values, dtype=float), lo, hi)
+        spread = float(np.std(z))
+        quartiles = np.percentile(z, [25, 75])
+        middle = float(quartiles[1] - quartiles[0]) / 1.34
+        if middle > 0.0:
+            spread = min(spread, middle)
+        width = max(1.06 * spread * z.size**-0.2, _MIN_KERNEL * (hi - lo))
+        if width <= 0.0:
+            return cls(z[:1], np.ones(1))
+        near = z[:, None] + width * np.linspace(-4.0, 4.0, 17)
+        grid = np.unique(
+            np.clip(np.concatenate([np.linspace(lo, hi, 257),
+                                    near.ravel()]), lo, hi))
+        density = np.zeros_like(grid)
+        for centers in (z, 2 * lo - z, 2 * hi - z):
+            gaps = (grid[:, None] - centers) / width
+            density += np.exp(-0.5 * gaps**2).sum(axis=1)
+        return cls(grid, density / float(np.trapz(density, grid)))
 
     @property
     def is_point(self) -> bool:
@@ -341,6 +371,10 @@ class ParameterBelief:
     # segment_sizes), each segment's temperature, in the fit's order;
     # empty when one temperature tempers every residual.
     segment_temperatures: Tuple[float, ...] = ()
+    # Whole parameter sets drawn from the joint posterior (joint_belief), one
+    # row each like ``draws``, which are the first of them; the lines are then
+    # their marginals. None when the factors above are independent.
+    samples: Optional[np.ndarray] = None
 
     @property
     def num_draws(self) -> int:
@@ -358,8 +392,12 @@ class ParameterBelief:
 
         Used to re-estimate a plan chosen on the stored draws, where the
         selection biases the estimate on those same draws. A mixture
-        picks a component per draw and samples it jointly.
+        picks a component per draw and samples it jointly. A belief of
+        whole parameter sets picks among its ``samples``.
         """
+        if self.samples is not None:
+            chosen = self.samples[rng.integers(len(self.samples), size=num)]
+            return [dict(zip(self.names, map(float, row))) for row in chosen]
         if self.components:
             picks = rng.choice(len(self.components), size=num, p=self.weights)
             mixed: List[Dict[str, float]] = [{} for _ in range(num)]
@@ -405,6 +443,8 @@ class ParameterBelief:
             return replace(self,
                            lines=lines,
                            draws=_transported(self, self.draws, lines),
+                           samples=(None if self.samples is None else
+                                    _transported(self, self.samples, lines)),
                            inflation=self.inflation * factor)
         parts = [c.inflated(factor) for c in self.components]
         # The draws run through the components in order (mix_beliefs),
@@ -589,6 +629,7 @@ class ParameterBelief:
             "cut_short": list(self.cut_short),
             "untraced_basins": self.untraced_basins,
             "segment_temperatures": list(self.segment_temperatures),
+            "samples": None if self.samples is None else self.samples.tolist(),
         }
 
     @classmethod
@@ -621,7 +662,9 @@ class ParameterBelief:
             cut_short=tuple(data.get("cut_short", ())),
             untraced_basins=int(data.get("untraced_basins", 0)),
             segment_temperatures=tuple(
-                float(t) for t in data.get("segment_temperatures", ())))
+                float(t) for t in data.get("segment_temperatures", ())),
+            samples=(None if data.get("samples") is None else np.asarray(
+                data["samples"], dtype=float).reshape(-1, len(data["names"]))))
 
 
 def _transported(belief: ParameterBelief, rows: np.ndarray,
@@ -745,6 +788,10 @@ def join_beliefs(first: ParameterBelief,
     if second.num_draws < num:
         raise ValueError(f"Joining {num} draws needs as many from each "
                          f"factor; got {second.num_draws}.")
+    samples: Optional[np.ndarray] = None
+    if first.samples is not None:
+        rows = np.arange(len(first.samples)) % second.num_draws
+        samples = np.hstack([first.samples, second.draws[rows]])
     if second.components:
         raise ValueError("Only the first joined belief may be a mixture.")
     return ParameterBelief(
@@ -773,7 +820,46 @@ def join_beliefs(first: ParameterBelief,
         inflation=first.inflation,
         cut_short=tuple(first.cut_short) + tuple(second.cut_short),
         untraced_basins=first.untraced_basins,
-        segment_temperatures=first.segment_temperatures)
+        segment_temperatures=first.segment_temperatures,
+        samples=samples)
+
+
+def joint_belief(specs: Sequence[ParamSpec], box: Tuple[np.ndarray,
+                                                        np.ndarray],
+                 best: Dict[str, float], samples: np.ndarray, num_draws: int,
+                 noise_scale: float, misfit: float, noise_sse: float,
+                 evaluations: int) -> ParameterBelief:
+    """``q(theta)`` as whole parameter sets: ``samples`` (external units, a row
+    per set, a column per spec) in random order, of which the first
+    ``num_draws`` are the draws.
+
+    Each parameter's factor, which the report and the sweeps read, is
+    the density of its column over ``box`` (fit space).
+    """
+    lines: Dict[str, LinePosterior] = {}
+    discrete: Dict[str, DiscretePosterior] = {}
+    for j, spec in enumerate(specs):
+        if spec.discrete:
+            values, counts = np.unique(samples[:, j], return_counts=True)
+            discrete[spec.name] = DiscretePosterior(values,
+                                                    counts / counts.sum())
+            continue
+        column = [scalar_to_fit_space(spec, float(v)) for v in samples[:, j]]
+        lines[spec.name] = LinePosterior.from_samples(column, float(box[0][j]),
+                                                      float(box[1][j]))
+    return ParameterBelief(
+        names=[s.name for s in specs],
+        scales=[s.scale for s in specs],
+        map_estimate={s.name: float(best[s.name])
+                      for s in specs},
+        lines=lines,
+        noise_scale=float(noise_scale),
+        draws=samples[:num_draws].copy(),
+        evaluations=evaluations,
+        discrete=discrete,
+        misfit=misfit,
+        noise_sse=noise_sse,
+        samples=samples)
 
 
 def redrawn(belief: ParameterBelief, num_draws: int,
