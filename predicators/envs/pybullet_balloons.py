@@ -590,7 +590,7 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
                CFG.balloons_probe_rest_tol, CFG.balloons_settle_speed,
                CFG.balloons_goal_dwell_steps, CFG.balloons_scene,
                self.box_half_extents(), tuple(self.obstacle_geometry()),
-               CFG.balloons_hatch_attach_span,
+               CFG.balloons_hatch_attach_span, CFG.balloons_centred_pull,
                CFG.skill_phase_use_motion_planning, CFG.seed,
                CFG.balloons_push_approach, CFG.balloons_push_contact_z,
                tuple(sorted(self._param_overrides.items())))
