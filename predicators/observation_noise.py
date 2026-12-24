@@ -20,7 +20,7 @@ fit maximises carries the noise it was declared with.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable, Optional
+from typing import FrozenSet, Iterable, Optional
 
 import numpy as np
 
@@ -55,6 +55,8 @@ class ObservationNoise:
     declared: bool = True
     # Whether an episode's first observation is exact.
     exact_first: bool = False
+    # Names of features that carry no noise although their class does.
+    exact_features: FrozenSet[str] = frozenset()
 
     @classmethod
     def from_cfg(cls) -> "ObservationNoise":
@@ -72,7 +74,8 @@ class ObservationNoise:
                    orientation=float(CFG.continual_obs_noise_orientation),
                    scalar=float(CFG.continual_obs_noise_scalar),
                    declared=bool(CFG.continual_obs_noise_declared),
-                   exact_first=bool(CFG.continual_exact_first_observation))
+                   exact_first=bool(CFG.continual_exact_first_observation),
+                   exact_features=frozenset(CFG.continual_obs_exact_features))
 
     @property
     def enabled(self) -> bool:
@@ -82,7 +85,7 @@ class ObservationNoise:
 
     def feature_sigma(self, obj_type: Type, feat: str) -> float:
         """The sigma of ``feat`` on an object of ``obj_type``; 0 if exact."""
-        if obj_type.name in EXACT_TYPES:
+        if obj_type.name in EXACT_TYPES or feat in self.exact_features:
             return 0.0
         if feat in POSITION_FEATURES:
             return self.position
@@ -149,13 +152,20 @@ class ObservationNoise:
             parts.append(f"orientations (rot, roll, pitch, yaw) sigma "
                          f"{self.orientation:g} rad")
         if self.scalar > 0.0:
+            names = [
+                name
+                for name in ("bubbling_level", "water_volume", "spilled_level")
+                if name not in self.exact_features
+            ]
             parts.append(
-                "scalar readings (bubbling_level, water_volume, "
-                "spilled_level and any declared sensor feature) sigma "
+                f"scalar readings ({', '.join(names)} and any declared "
+                "sensor feature) sigma "
                 f"{self.scalar:g} in the reading's own units, additive and "
                 "unclipped, so a level can read outside its nominal range")
         return ("Gaussian observation noise on every non-robot object: " +
-                "; ".join(parts) + "; discrete features, switch states and "
+                "; ".join(parts) + "; " +
+                "".join(f"{name}, " for name in sorted(self.exact_features)) +
+                "discrete features, switch states and "
                 "the robot's own state are exact; one draw per env step, so "
                 "re-reading an observation without stepping returns the "
                 "same values" + self._first_line())

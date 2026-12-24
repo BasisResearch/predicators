@@ -502,6 +502,11 @@ class GlobalSettings:
     # about 0.03, 0.07 and 0.15, swept as an axis separate from pose
     # noise.
     continual_obs_noise_scalar = 0.0
+    # Names of features that are observed without noise although their class
+    # has some. A level that is lost when a reading leaves zero needs that
+    # reading here: with noise, half of its readings are above zero, and a
+    # rehearsal from the current observation then starts as lost.
+    continual_obs_exact_features: List[str] = []
     # Whether the channel is declared: the agent's contract states the
     # sigmas and the model arm's fit folds them into its likelihood
     # (predicators/observation_noise.py). Off is the harder ablation
