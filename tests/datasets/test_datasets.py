@@ -23,6 +23,20 @@ from predicators.settings import CFG
 from predicators.structs import Dataset, GroundAtom, Task
 
 
+@pytest.fixture(name="vlm_data_dir")
+def _vlm_data_dir(tmp_path):
+    """A copy of the mock VLM data that a test can write to.
+
+    Labelling a trajectory saves a txt file in the data folder. Its name
+    is the same as a checked-in file that other tests read.
+    """
+    data_dir = tmp_path / "mock_vlm_datasets"
+    shutil.copytree("tests/datasets/mock_vlm_datasets",
+                    data_dir,
+                    ignore=shutil.ignore_patterns("cache"))
+    return str(data_dir)
+
+
 class _DummyVLM(VisionLanguageModel):
 
     def get_id(self):
@@ -738,19 +752,18 @@ def test_empty_dataset():
         _ = dataset.annotations
 
 
-def test_loading_saved_vlm_img_demos_folder_non_dummy_goal():
+def test_loading_saved_vlm_img_demos_folder_non_dummy_goal(vlm_data_dir):
     """Test loading a dataset from img demo files."""
     utils.reset_config({
         "env": "cover",
         "num_train_tasks": 1,
         "offline_data_method": "saved_vlm_img_demos_folder",
-        "data_dir": "tests/datasets/mock_vlm_datasets",
+        "data_dir": vlm_data_dir,
         "seed": 456,
         "vlm_trajs_folder_name": "cover__vlm_demos__456__1",
         "grammar_search_vlm_atom_proposal_prompt_type": "naive_each_step",
         "grammar_search_vlm_atom_label_prompt_type": "per_scene_naive",
-        "pretrained_model_prompt_cache_dir":
-        "tests/datasets/mock_vlm_datasets/cache",
+        "pretrained_model_prompt_cache_dir": f"{vlm_data_dir}/cache",
         "cover_num_blocks": 1,
         "cover_num_targets": 1,
         "cover_block_widths": [0.1],
@@ -766,23 +779,17 @@ def test_loading_saved_vlm_img_demos_folder_non_dummy_goal():
     assert len(loaded_dataset.trajectories) == 1
     assert len(loaded_dataset.annotations) == 1
     assert "DummyGoal" not in str(loaded_dataset.annotations[0][-1])
-    for dirpath, _, filenames in os.walk(
-            CFG.pretrained_model_prompt_cache_dir):
-        # Remove regular files, ignore directories
-        for filename in filenames:
-            os.unlink(os.path.join(dirpath, filename))
     # Coverage for code path where VLM trajectory labeling is not parallelized
     utils.reset_config({
         "env": "cover",
         "num_train_tasks": 1,
         "offline_data_method": "saved_vlm_img_demos_folder",
-        "data_dir": "tests/datasets/mock_vlm_datasets",
+        "data_dir": vlm_data_dir,
         "seed": 456,
         "vlm_trajs_folder_name": "cover__vlm_demos__456__1",
         "grammar_search_vlm_atom_proposal_prompt_type": "naive_each_step",
         "grammar_search_vlm_atom_label_prompt_type": "per_scene_naive",
-        "pretrained_model_prompt_cache_dir":
-        "tests/datasets/mock_vlm_datasets/cache",
+        "pretrained_model_prompt_cache_dir": f"{vlm_data_dir}/cache",
         "cover_num_blocks": 1,
         "cover_num_targets": 1,
         "cover_block_widths": [0.1],
@@ -799,11 +806,6 @@ def test_loading_saved_vlm_img_demos_folder_non_dummy_goal():
     assert len(loaded_dataset.trajectories) == 1
     assert len(loaded_dataset.annotations) == 1
     assert "DummyGoal" not in str(loaded_dataset.annotations[0][-1])
-    for dirpath, _, filenames in os.walk(
-            CFG.pretrained_model_prompt_cache_dir):
-        # Remove regular files, ignore directories
-        for filename in filenames:
-            os.unlink(os.path.join(dirpath, filename))
 
 
 @pytest.mark.parametrize(
@@ -816,21 +818,20 @@ def test_loading_saved_vlm_img_demos_folder_non_dummy_goal():
      ("options_labels_whole_traj_diverse", "img_option_diffs"),
      ("options_labels_whole_traj_diverse", "img_option_diffs_label_history")])
 def test_loading_saved_vlm_img_demos_folder_dummy_goal(
-        atom_proposal_prompt_type, atom_labelling_prompt_type):
+        atom_proposal_prompt_type, atom_labelling_prompt_type, vlm_data_dir):
     """Test loading a dataset from img demo files."""
     utils.reset_config({
         "env": "ice_tea_making",
         "num_train_tasks": 1,
         "offline_data_method": "saved_vlm_img_demos_folder",
-        "data_dir": "tests/datasets/mock_vlm_datasets",
+        "data_dir": vlm_data_dir,
         "seed": 456,
         "vlm_trajs_folder_name": "ice_tea_making__vlm_demos__456__1",
         "grammar_search_vlm_atom_proposal_prompt_type":
         atom_proposal_prompt_type,
         "grammar_search_vlm_atom_label_prompt_type":
         atom_labelling_prompt_type,
-        "pretrained_model_prompt_cache_dir":
-        "tests/datasets/mock_vlm_datasets/cache",
+        "pretrained_model_prompt_cache_dir": f"{vlm_data_dir}/cache",
         "vlm_double_check_output": True
     })
     env = IceTeaMakingEnv()
@@ -852,21 +853,16 @@ def test_loading_saved_vlm_img_demos_folder_dummy_goal(
                 env, train_tasks, predicates, get_gt_options(env.get_name()),
                 vlm)
         assert "Unknown" in str(e)
-    for dirpath, _, filenames in os.walk(
-            CFG.pretrained_model_prompt_cache_dir):
-        # Remove regular files, ignore directories
-        for filename in filenames:
-            os.unlink(os.path.join(dirpath, filename))
 
 
-def test_env_debug_grammar():
+def test_env_debug_grammar(vlm_data_dir):
     """Test loading a dataset from img demo files when the debug grammar is
     turned on."""
     utils.reset_config({
         "env": "ice_tea_making",
         "num_train_tasks": 1,
         "offline_data_method": "saved_vlm_img_demos_folder",
-        "data_dir": "tests/datasets/mock_vlm_datasets",
+        "data_dir": vlm_data_dir,
         "seed": 456,
         "vlm_trajs_folder_name": "ice_tea_making__vlm_demos__456__1",
         "grammar_search_vlm_atom_proposal_prompt_type":
@@ -969,7 +965,7 @@ def test_create_ground_atom_data_from_generated_demos(config):
     assert len(vlm_dataset.annotations) == 1
 
 
-def test_vlm_include_cropped_images():
+def test_vlm_include_cropped_images(vlm_data_dir):
     """Tests creating a ground atom data with cropped images."""
     utils.reset_config({
         "env": "cover",
@@ -1000,15 +996,14 @@ def test_vlm_include_cropped_images():
         "env": "ice_tea_making",
         "num_train_tasks": 1,
         "offline_data_method": "saved_vlm_img_demos_folder",
-        "data_dir": "tests/datasets/mock_vlm_datasets",
+        "data_dir": vlm_data_dir,
         "seed": 456,
         "vlm_trajs_folder_name": "ice_tea_making__vlm_demos__456__1",
         "grammar_search_vlm_atom_proposal_prompt_type":
         "options_labels_whole_traj_diverse",
         "grammar_search_vlm_atom_label_prompt_type":
         "img_option_diffs_label_history",
-        "pretrained_model_prompt_cache_dir":
-        "tests/datasets/mock_vlm_datasets/cache",
+        "pretrained_model_prompt_cache_dir": f"{vlm_data_dir}/cache",
         "vlm_include_cropped_images": True
     })
     env = IceTeaMakingEnv()
@@ -1019,8 +1014,3 @@ def test_vlm_include_cropped_images():
         _ = create_ground_atom_data_from_saved_img_trajs(
             env, train_tasks, predicates, get_gt_options(env.get_name()), vlm)
     assert "Cropped images not implemented for ice_tea_making." in str(e)
-    for dirpath, _, filenames in os.walk(
-            CFG.pretrained_model_prompt_cache_dir):
-        # Remove regular files, ignore directories
-        for filename in filenames:
-            os.unlink(os.path.join(dirpath, filename))
