@@ -1563,6 +1563,17 @@ class GlobalSettings:
     # its near end. At 0 the deck ends at a fixed far edge, so its length
     # varies with the start row.
     fan_test_deck_length = 0.0
+    # The training course with a short first deck, a short ramp and a long
+    # second deck, inside the same fence: the lengths of the first deck and
+    # of the ramp, in metres. The second deck fills the rest, and the target
+    # stands near its middle. Set both, or leave both at 0 for the course with a
+    # 0.32 m first deck, a 0.40 m ramp and a 0.38 m second deck. The test
+    # course does not depend on them.
+    fan_train_start_length = 0.0
+    fan_train_ramp_length = 0.0
+    # The drop of that short training ramp, in metres. At 0 it drops by
+    # fan_ramp_rise, like the ramps of the test course.
+    fan_train_ramp_rise = 0.0
     # Mirror the test course left to right: its first ramp then descends
     # toward -x, the opposite of the training level's ramp.
     fan_test_mirror_x = False
