@@ -178,6 +178,56 @@ def test_centred_pull_lifts_the_box_straight():
     assert shifts[True] < 0.001
 
 
+def test_training_racks_whose_rests_identify_the_pulls():
+    """Rest heights identify every pull and weight only when a colour links the
+    two boxes and takes part in enough hanging sets."""
+    red, blue, green, gold = range(4)
+    pine, oak = 0, 1
+    _, env = _make_env(balloons_centred_pull=True)
+    try:
+        # Too weak alone; hangs; bursts in every order.
+        assert not env._hangs(pine, (blue, ))
+        assert env._hangs(pine, (green, ))
+        assert not env._hangs(pine, (green, gold))
+        oak_rack = (oak, (red, green, gold))
+        assert env.rests_identify_pulls([oak_rack, (pine, (blue, green))])
+        # No shared colour: nothing links the boxes.
+        assert not env.rests_identify_pulls([(oak, (red, gold)),
+                                             (pine, (blue, green))])
+        # Red is shared, but lifts pine in too few sets.
+        assert not env.rests_identify_pulls([oak_rack, (pine, (red, blue))])
+        # Gold is never shown.
+        assert not env.rests_identify_pulls([(oak, (red, blue, green)),
+                                             (pine, (blue, green))])
+        # The oak box is never shown.
+        assert not env.rests_identify_pulls([(pine, (red, blue, green)),
+                                             (pine, (blue, green, gold))])
+    finally:
+        env.dispose()
+
+
+def test_training_levels_are_redrawn_until_they_identify_the_pulls(
+        monkeypatch):
+    """The generator keeps the first draw that identifies the pulls, and gives
+    up with an error when none does."""
+    _, env = _make_env(balloons_train_rests_identify_pulls=True)
+    try:
+        good = [(1, (0, 2, 3)), (0, (1, 2))]
+        bad = [(1, (0, 3)), (0, (1, 2))]
+        draws = iter([bad, bad, good, bad])
+        monkeypatch.setattr(env, "_make_tasks", lambda **_: next(draws))
+        monkeypatch.setattr(env, "_racks_of", lambda tasks: tasks)
+        assert env._generate_train_tasks() == good
+        assert next(draws) == bad
+        monkeypatch.setattr(env, "_make_tasks", lambda **_: bad)
+        with pytest.raises(RuntimeError):
+            env._generate_train_tasks()
+        utils.update_config({"balloons_train_rests_identify_pulls": False})
+        assert env._generate_train_tasks() == bad
+    finally:
+        env.dispose()
+
+
 def test_reaching_the_ceiling_bursts_and_loses(env_module):
     """A box lifted to the ceiling bursts a balloon; the evaluator ends the
     episode without certifying it."""

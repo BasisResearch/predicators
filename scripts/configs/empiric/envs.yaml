@@ -552,8 +552,9 @@ ENVS:
       continual_obs_noise_scalar: 0.0
       continual_steps_per_level: 5000
       num_train_tasks: 2
-  # balloons_general with every balloon attached at the centre of the box, so
-  # the box rises straight.
+  # balloons_general with two changes. Every balloon attaches at the centre of
+  # the box, so the box rises straight. The training racks share a colour, so
+  # that rest heights pin down every pull and weight.
   balloons_v2_general:
     NAME: pybullet_balloons
     SKIP: true
@@ -571,6 +572,7 @@ ENVS:
       continual_steps_per_level: 5000
       num_train_tasks: 2
       balloons_centred_pull: true
+      balloons_train_rests_identify_pulls: true
   boil_v4_general:
     NAME: pybullet_boil
     SKIP: true
