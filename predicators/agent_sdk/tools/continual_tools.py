@@ -14,18 +14,21 @@ import dataclasses
 import json
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, \
-    NamedTuple, Optional, Sequence, Set, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Iterator, \
+    List, NamedTuple, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
 from predicators import utils
-from predicators.agent_sdk import training_check
+from predicators.agent_sdk import last_try, training_check
+from predicators.agent_sdk.plan_function import PlanRun, PlanView
 from predicators.agent_sdk.predictive_check import check_prediction, \
     point_predicts
 from predicators.agent_sdk.primitive_policy import primitive_action, \
     primitive_observation
+from predicators.agent_sdk.rollout_probe import _grounded_steps
 from predicators.agent_sdk.sketch_parsing import parse_sketch_from_text
+from predicators.agent_sdk.sketch_types import SketchStep
 from predicators.agent_sdk.tools.context import LiveRehearsal, ToolContext, \
     kept_draws_needed, unrunnable_share
 from predicators.agent_sdk.tools.digests import render_options_digest
@@ -368,20 +371,25 @@ def _atoms_change_line(before: Set[GroundAtom], after: Set[GroundAtom]) -> str:
 
 
 def parse_plan_lines(
-        text: str, ctx: ToolContext,
-        task: Task) -> List[Tuple[_Option, Set[GroundAtom], Set[GroundAtom]]]:
+    text: str,
+    ctx: ToolContext,
+    task: Task,
+    predicates: Optional[Set[Predicate]] = None
+) -> List[Tuple[_Option, Set[GroundAtom], Set[GroundAtom]]]:
     """Parse plan text into grounded options with expected outcomes.
 
-    Raises ``ValueError`` naming the first line that does not parse or a
+    ``predicates`` replaces the ones the arm has now. Raises
+    ``ValueError`` naming the first line that does not parse or a
     parametrised skill given no exact parameters.
     """
-    steps = parse_sketch_from_text(text,
-                                   task,
-                                   predicates=set(ctx.predicates),
-                                   options=set(ctx.options),
-                                   types=set(ctx.types),
-                                   parse_continuous_params=True,
-                                   strict=True)
+    steps = parse_sketch_from_text(
+        text,
+        task,
+        predicates=set(ctx.predicates if predicates is None else predicates),
+        options=set(ctx.options),
+        types=set(ctx.types),
+        parse_continuous_params=True,
+        strict=True)
     if not steps:
         raise ValueError("no skill line parsed. " + plan_grammar())
     out = []
@@ -409,17 +417,21 @@ def parse_plan_lines(
     return out
 
 
-def parse_plan_conditions(text: str, ctx: ToolContext,
-                          task: Task) -> List[Conditions]:
+def parse_plan_conditions(
+        text: str,
+        ctx: ToolContext,
+        task: Task,
+        predicates: Optional[Set[Predicate]] = None) -> List[Conditions]:
     """The start and during conditions of each line of plan text, parallel to
     :func:`parse_plan_lines`'s lines."""
-    steps = parse_sketch_from_text(text,
-                                   task,
-                                   predicates=set(ctx.predicates),
-                                   options=set(ctx.options),
-                                   types=set(ctx.types),
-                                   parse_continuous_params=True,
-                                   strict=True)
+    steps = parse_sketch_from_text(
+        text,
+        task,
+        predicates=set(ctx.predicates if predicates is None else predicates),
+        options=set(ctx.options),
+        types=set(ctx.types),
+        parse_continuous_params=True,
+        strict=True)
     return [
         Conditions(frozenset(step.start_atoms or ()),
                    frozenset(step.start_neg_atoms or ()),
@@ -1889,6 +1901,120 @@ def build_continual_tools(
         except Exception as e:  # pylint: disable=broad-except
             return _protocol_error(e)
 
+    async def _play_last_try(plan: last_try.KeptPlan, note: str) -> str:
+        """Play ``plan`` in the real level as it was rehearsed, and return how
+        the level stands: "won", "lost" or "neither".
+
+        The scorecard records the try before its first step, so a run
+        that is cut off in it does not try again.
+        """
+
+        def parse(text: str, frame: State) -> List[SketchStep]:
+            return parse_sketch_from_text(text,
+                                          dataclasses.replace(_level_task(),
+                                                              init=frame),
+                                          predicates=plan.predicates,
+                                          options=set(ctx.options),
+                                          types=set(ctx.types),
+                                          parse_continuous_params=True,
+                                          strict=True)
+
+        def chunks(view: PlanView) -> Iterator[str]:
+            if plan.function is None:
+                yield plan.text
+            else:
+                yield from plan.function(view)
+
+        def next_skills(frame: State) -> List[ExecuteSkill]:
+            """The plan's next lines from ``frame``; none once it ends."""
+            first = len(source.lines)
+            if not source.more(frame):
+                return []
+            text = "\n".join(source.lines[first:])
+            task = _level_task()
+            own = parse_plan_conditions(text, ctx, task, plan.predicates)
+            return [
+                ExecuteSkill(
+                    option,
+                    last_try.reliable_outcome(plan, line, expected, False),
+                    note, last_try.reliable_outcome(plan, line, absent, True),
+                    last_try.reliable_conditions(plan, line,
+                                                 own[line - first]))
+                for line, (option, expected, absent) in enumerate(
+                    parse_plan_lines(text, ctx, task, plan.predicates), first)
+            ]
+
+        def standing() -> str:
+            card = session.level_card()
+            return "won" if card.won else "lost" if card.lost else "neither"
+
+        def record(end: str, stop: str = "") -> None:
+            session.record_last_try({
+                **plan.summary(), "end":
+                end,
+                "stop":
+                stop,
+                "lines":
+                ran,
+                "steps":
+                session.level_card().steps - before
+            })
+
+        before, ran, stop = session.level_card().steps, 0, ""
+        # The bound on a function's lines is not one on a text's.
+        most = max(int(CFG.continual_plan_function_max_lines),
+                   len(plan.text.splitlines()))
+        source = PlanRun(chunks, parse,
+                         lambda step: _grounded_steps([step])[0],
+                         plan.predicates, most)
+        plan_cursor.clear()
+        record("started")
+        try:
+            while not stop:
+                obs = session.observe()
+                belief = obs.belief.frame if obs.belief is not None else None
+                try:
+                    skills = next_skills(
+                        last_try.decision_frame(obs.frame, belief))
+                except ValueError as e:
+                    # A plan function's error is one too. What ran stands.
+                    stop = f"no next line: {e}"
+                    break
+                if not skills:
+                    stop = "finished"
+                    break
+                progress = ExecutionProgress()
+                try:
+                    await _execute(ExecutePlan(tuple(skills)), progress)
+                finally:
+                    ran += len(progress.skills)
+                stop = progress.stop_reason
+        finally:
+            source.close()
+            record(standing(), stop)
+        return standing()
+
+    async def _last_try(note: str) -> Optional[Dict[str, Any]]:
+        """Under ``continual_last_try``, the answer to a give-up that a try of
+        the best rehearsed plan comes before; None when none does."""
+        standing = (ctx.last_try_state()
+                    if ctx.last_try_state is not None else None)
+        plan = (last_try.best(ctx.last_try_plans, standing[0])
+                if standing is not None else None)
+        if plan is None:
+            return None
+        logging.info(
+            "[Continual] last try before a give-up: %d of %d draws won, %d "
+            "lost", plan.wins, plan.draws, plan.lost)
+        try:
+            end = await _play_last_try(plan, note)
+            tag = f"last_try_{state.charged_calls:04d}"
+            return _text_result(
+                "\n".join([last_try.report(plan, end), *_image_lines(tag)]) +
+                _footer())
+        except Exception as e:  # pylint: disable=broad-except
+            return _protocol_error(e)
+
     give_up_refused = (" Refused on a training level, which can always be "
                        "reset."
                        if CFG.continual_refuse_training_give_up else "")
@@ -1929,8 +2055,11 @@ def build_continual_tools(
                 "the test levels included. Reset and try another approach; "
                 "the run ends by itself when its steps or time run out." +
                 _footer())
-        state.pending_give_up = GiveUp(
-            str(args.get("note", "")) or "agent gave up")
+        note = str(args.get("note", "")) or "agent gave up"
+        tried = await _last_try(note)
+        if tried is not None:
+            return tried
+        state.pending_give_up = GiveUp(note)
         return _text_result("Give-up recorded. It takes effect when you "
                             "stop and forfeits every remaining level: "
                             "write your notes and stop.")
