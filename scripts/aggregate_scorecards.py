@@ -51,8 +51,8 @@ LEVEL_COLUMNS = [
     "divergences", "wall_clock", "wall_clock_env", "steps_before_first_win",
     "resets_before_first_win", "preemptions", "resumes", "downtime",
     "harness_resets", "interrupted_invocations", "held", "held_steps",
-    "held_resets", "held_wall_clock", "opened_unproven", "episodes",
-    "llm_cost_usd", "sim_rollouts", "fits", "rounds"
+    "held_resets", "held_wall_clock", "opened_unproven", "last_try",
+    "episodes", "llm_cost_usd", "sim_rollouts", "fits", "rounds"
 ]
 
 ACCOUNT_COLUMNS = [
@@ -193,6 +193,7 @@ def level_rows(cards: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 lv.get("held_wall_clock", 0.0),
                 "opened_unproven":
                 lv.get("opened_unproven", ""),
+                "last_try": (lv.get("last_try") or {}).get("end", ""),
                 "harness_resets":
                 lv.get("harness_resets", 0),
                 "interrupted_invocations":

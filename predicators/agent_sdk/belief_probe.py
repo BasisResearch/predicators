@@ -36,7 +36,7 @@ import time
 from typing import TYPE_CHECKING, Any, Callable, ContextManager, Dict, \
     FrozenSet, List, Optional, Sequence, Set, Tuple, Union
 
-from predicators.agent_sdk import training_check
+from predicators.agent_sdk import last_try, training_check
 from predicators.agent_sdk.config import RefinementConfig
 from predicators.agent_sdk.parallel_rollouts import prefetch_parallel
 from predicators.agent_sdk.plan_function import PlanRun, PlanView, \
@@ -57,7 +57,8 @@ from predicators.agent_sdk.tools.verdicts import ConditionKey, \
 from predicators.code_sim_learning.model_state import memory_written_note
 from predicators.code_sim_learning.range_history import losses_note
 from predicators.run.branch_view import BranchObserver
-from predicators.structs import State, Task, excluded_object_type_names
+from predicators.structs import Predicate, State, Task, \
+    excluded_object_type_names
 
 if TYPE_CHECKING:
     from predicators.agent_sdk.tools import ToolContext
@@ -530,6 +531,9 @@ class ProbeJointResult(_StrLikeResult):
     # recordings allow (``added_draws_provider``), like ``draws`` with the
     # ``change`` each made; ``p_hat`` leaves them out.
     added: List[Dict[str, Any]] = dataclasses.field(default_factory=list)
+    # For a plan function: per draw, the frames it was given and its answers.
+    choices: List[Tuple[List[State], List[Optional[str]]]] = \
+        dataclasses.field(default_factory=list)
 
     @property
     def successes(self) -> int:
@@ -1815,13 +1819,15 @@ class _ProbeCore(_RolloutCore):
         undeclared = set(undeclared_provider() if undeclared_provider else ())
         leads = ([] if points is not None or _separating_ranges(results) else
                  _outcome_leads(results, undeclared))
-        return ProbeJointResult(results,
-                                p_hat,
-                                stderr,
-                                from_observation,
-                                notes=notices,
-                                leads=leads,
-                                added=added)
+        return ProbeJointResult(
+            results,
+            p_hat,
+            stderr,
+            from_observation,
+            notes=notices,
+            leads=leads,
+            added=added,
+            choices=(choices if plan_function is not None else []))
 
     def _at_level_start(self) -> bool:
         """Whether the probe sits on the unchanged start of the level in
@@ -1841,6 +1847,31 @@ class _ProbeCore(_RolloutCore):
         for state in starts:
             state.latent = copy.deepcopy(self._require_state().latent)
         return starts
+
+    def _keep_for_last_try(self, plan: Union[str, Callable[[PlanView], Any]],
+                           plan_text: str, predicates: Set[Predicate],
+                           result: ProbeJointResult) -> None:
+        """Keep a rehearsal from the live observation for the try that comes
+        before a give-up (``continual_last_try``)."""
+        ctx = self._ctx
+        state = (ctx.last_try_state()
+                 if ctx.last_try_state is not None else None)
+        if state is None or not result.from_observation:
+            return
+        position, model = state
+        last_try.keep(
+            ctx.last_try_plans,
+            last_try.KeptPlan(
+                position=position,
+                model=model,
+                text=plan_text,
+                function=plan if callable(plan) else None,
+                choices=result.choices,
+                predicates=set(predicates),
+                wins=result.successes,
+                lost=sum(bool(d.get("lost")) for d in result.draws),
+                draws=len(result.draws),
+                unreliable=last_try.unreliable_conditions(result.draws)))
 
     def _keep_start_rehearsal(self, plan_text: str,
                               result: ProbeJointResult) -> None:
@@ -2110,6 +2141,7 @@ class _ProbeCore(_RolloutCore):
                                            changes=changes)
         # Before the rollout below moves the probe on.
         self._keep_start_rehearsal(plan_text, result)
+        self._keep_for_last_try(plan, plan_text, all_predicates, result)
         # The step-by-step rollout starts from the belief mean when the
         # probe sits on the current observation (run moves it there).
         if mean_text:
