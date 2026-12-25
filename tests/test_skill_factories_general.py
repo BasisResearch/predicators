@@ -203,3 +203,65 @@ def test_push_moved_from_start(env: PyBulletBoilEnv, moved: float,
     # sits that close to its bound.
     assert general._push_moved_from_start(  # pylint: disable=protected-access
         state, [robot], params, None) is done  # type: ignore[arg-type]
+
+
+def _press_twice(at_home_joints: bool) -> Any:
+    """Push a Fan switch on, off, then on again, with the given setting.
+
+    Returns the steps each push took to flip the switch, and how far the
+    arm's joints ended from the level's start after each.
+    """
+    utils.reset_config({
+        "env": "pybullet_fan",
+        "seed": 0,
+        "num_train_tasks": 1,
+        "num_test_tasks": 1,
+        "skill_library": "general",
+        "skill_phase_use_motion_planning": True,
+        "pybullet_ik_validate": False,
+        "pybullet_birrt_path_subsample_ratio": 2,
+        "skill_push_end_at_home_joints": at_home_joints,
+    })
+    env = create_new_env("pybullet_fan", do_cache=False, use_gui=False)
+    push = {o.name: o for o in get_gt_options("pybullet_fan")}["Push"]
+    state = env.reset("train", 0)
+    assert isinstance(state, utils.PyBulletState)
+    robot = next(o for o in state if o.type.name == "robot")
+    switch = min((o for o in state if o.type.name == "switch"),
+                 key=lambda o: float(state.get(o, "x")))
+    x, y, z = (float(state.get(switch, f)) for f in "xyz")
+    start = np.array(state.joint_positions)
+    flips, gaps = [], []
+    for dy, yaw in ((-0.08, 0.0), (0.07, np.pi), (-0.08, 0.0)):
+        params = np.array([x, y + dy, z + 0.1, yaw, z + 0.2, 0.1],
+                          dtype=np.float32)
+        grounded = push.ground([robot], params)
+        assert grounded.initiable(state)
+        was_on = state.get(switch, "is_on")
+        flip = None
+        for step in range(150):
+            if step > 0 and grounded.terminal(state):
+                break
+            state = env.step(grounded.policy(state))
+            if flip is None and state.get(switch, "is_on") != was_on:
+                flip = step + 1
+        assert isinstance(state, utils.PyBulletState)
+        flips.append(flip)
+        gaps.append(
+            float(np.abs(np.array(state.joint_positions) - start).max()))
+    p.disconnect(env._physics_client_id)  # type: ignore[attr-defined]
+    return flips, gaps
+
+
+def test_push_ends_at_home_joints() -> None:
+    """With the setting, a press leaves the arm in the level's start posture,
+    so the same press takes as long the second time.
+
+    Without it the hand comes back but the joints do not.
+    """
+    flips, gaps = _press_twice(True)
+    assert None not in flips
+    assert max(gaps) < 0.02
+    assert abs(flips[0] - flips[2]) <= 1
+    _, plain_gaps = _press_twice(False)
+    assert max(plain_gaps) > 0.5

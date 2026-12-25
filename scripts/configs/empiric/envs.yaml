@@ -588,6 +588,8 @@ ENVS:
     SKIP: true
     FLAGS:
       skill_library: general
+      # Every Push ends in one arm posture, so the same press takes the same time.
+      skill_push_end_at_home_joints: true
       max_initial_demos: 0
       terminate_on_goal_reached: true
       process_planning_heuristic_weight: 10.0
@@ -718,6 +720,8 @@ ENVS:
     SKIP: true
     FLAGS:
       skill_library: general
+      # Every Push ends in one arm posture, so the same press takes the same time.
+      skill_push_end_at_home_joints: true
       max_initial_demos: 0
       horizon: 3000
       skill_place_settle_preload_force: 3.0

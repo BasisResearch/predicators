@@ -1184,6 +1184,12 @@ class GlobalSettings:
     # EE yaw relative to the pushed object's yaw during Push. None (the
     # default) takes it from the robot.
     skill_push_ee_yaw_offset = None
+    # Whether a Push ends with the arm in one fixed joint posture, the one
+    # it has when a level starts. The retreat alone brings back the hand's
+    # position, not the seven joints, so how long the next skill takes
+    # depends on what the arm did before. It only acts when skills plan
+    # their motion.
+    skill_push_end_at_home_joints = False
     # Place settle-stroke preload (N): when > 0, the guarded settle ends
     # at this much support normal force instead of first touch, pressing
     # the arm's position-control sag out against the support before the

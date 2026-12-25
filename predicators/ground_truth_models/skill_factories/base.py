@@ -482,6 +482,16 @@ class Phase:
     # no retry, and a stalled stroke that meets it is still a stall.
     outcome_error_fn: Optional[Callable[[State], Optional[Tuple[str,
                                                                 str]]]] = None
+    # For a motion-planned MOVE_TO_POSE phase: end in these joint positions,
+    # not in whichever arm posture IK finds for the hand's target. The phase
+    # is over at once if the arm is there already. ``target_fn`` still gives
+    # the hand's end pose, which the phase steps to by incremental IK when it
+    # has no path (with ``expect_contact``).
+    goal_joints_fn: Optional[Callable[[SkillConfig], JointPositions]] = None
+    # How it gets there: False plans a collision-free path. True moves the
+    # hand straight to its end pose and turns the arm on the way, unchecked,
+    # as a retreat out of contact does (see ``_glide_to_joints``).
+    glide: bool = False
 
 
 class PhaseSkill:
@@ -595,6 +605,14 @@ class PhaseSkill:
                 phase_idx = len(self._phases) - 1
                 memory["phase_idx"] = phase_idx
             phase = self._phases[phase_idx]
+            if phase.goal_joints_fn is not None and \
+                    phase_idx < len(self._phases) - 1 and \
+                    self._phase_is_terminal(phase, state, memory, objects,
+                                            params):
+                # The arm is in the posture already: spend no step on it.
+                phase_idx += 1
+                memory["phase_idx"] = phase_idx
+                phase = self._phases[phase_idx]
             logging.debug("[%s] Advanced to phase %d: %s", self._name,
                           phase_idx, phase.name)
 
@@ -702,8 +720,14 @@ class PhaseSkill:
         step_key = _BIRRT_STEP_KEY.format(pid)
 
         if traj_key not in memory:
-            # Trajectory not yet computed — not terminal.
-            return False
+            # Trajectory not yet computed — not terminal, unless the arm
+            # is in the phase's goal posture already.
+            if phase.goal_joints_fn is None:
+                return False
+            gap, _ = self._arm_joint_gap(
+                phase.goal_joints_fn(self._config),
+                cast(utils.PyBulletState, state).joint_positions)
+            return gap <= self._goal_joints_tol
 
         traj = memory[traj_key]
         if traj is None:
@@ -717,6 +741,15 @@ class PhaseSkill:
         # and IK inaccuracy means the final waypoint may not exactly match
         # the target Cartesian pose).
         if memory[step_key] >= len(traj):
+            if phase.goal_joints_fn is not None:
+                # The posture is the goal, so the hand's position alone
+                # does not end the phase. The holds bound the settling.
+                pb_state = cast(utils.PyBulletState, state)
+                gap, _ = self._arm_joint_gap(traj[-1],
+                                             pb_state.joint_positions)
+                holds = memory.get(_BIRRT_HOLD_KEY.format(pid), 0)
+                return gap <= self._goal_joints_tol or \
+                    holds >= CFG.pybullet_birrt_replay_max_hold_steps
             return self._ik_phase_is_terminal(phase, state, memory, objects,
                                               params)
         return False
@@ -1086,6 +1119,14 @@ class PhaseSkill:
     # re-commanded until every arm joint is within this (radians) of it,
     # a tighter settle than the mid-path tracking gate.
     _birrt_final_track_tol: ClassVar[float] = 0.005
+    # How close (radians) every arm joint has to be at the end of a phase
+    # with ``goal_joints_fn``.
+    _goal_joints_tol: ClassVar[float] = 0.02
+    # A glide to such joints (see _glide_to_joints): the most an arm joint
+    # turns in a step (radians, the speed of a replayed path) and in all.
+    # Joints further apart than that are of another arm branch.
+    _glide_joint_step: ClassVar[float] = 0.2
+    _glide_max_turn: ClassVar[float] = 4.0
     # Fresh plans a phase may make, per entry, when its target moved
     # after its path was planned (see _converge_or_replan).
     _tail_replan_budget: ClassVar[int] = 1
@@ -1233,14 +1274,18 @@ class PhaseSkill:
 
             self._last_plan_diagnostics = []
             self._last_plan_used_detour = False
-            if self._config.simulator is not None:
+            traj: Optional[Sequence[JointPositions]]
+            if phase.glide and phase.goal_joints_fn is not None:
+                traj = self._glide_to_joints(
+                    pb_state, phase.goal_joints_fn(self._config))
+            elif self._config.simulator is not None:
                 traj = self._plan_with_simulator(pb_state, target_pose,
                                                  phase.name,
                                                  phase.expect_contact, objects,
                                                  phase)
             else:
                 traj = self._plan_without_simulator(pb_state, target_pose,
-                                                    phase.name)
+                                                    phase.name, phase)
             memory[_BIRRT_DETOUR_KEY.format(pid)] = self._last_plan_used_detour
 
             if traj is None:
@@ -1664,21 +1709,97 @@ class PhaseSkill:
         obj_map[sim._robot.name] = sim._robot  # pylint: disable=protected-access
         return obj_map
 
+    def _glide_to_joints(
+            self, pb_state: utils.PyBulletState,
+            goal: JointPositions) -> Optional[Sequence[JointPositions]]:
+        """Joint positions, one per step, that bring the arm to ``goal`` while
+        the hand moves straight to where ``goal`` puts it.
+
+        The same hand pose can go with many arm postures. IK stepped
+        from the current joints ends in one that depends on where the
+        arm came from. Here each step's IK starts from a blend of the
+        current joints and ``goal``, so the arm turns to the goal
+        posture while the hand travels. It takes as many steps as the
+        hand's travel or the largest joint move needs, whichever is
+        more. None if the postures are too far apart, or no such path is
+        smooth.
+        """
+        robot = self._config.robot
+        fingers = (robot.left_finger_joint_idx, robot.right_finger_joint_idx)
+        start = np.array(pb_state.joint_positions)
+        end = np.array(goal)
+        end[list(fingers)] = start[list(fingers)]
+        start_pose = robot.forward_kinematics(start.tolist())
+        end_pose = robot.forward_kinematics(end.tolist())
+        turn, _ = self._arm_joint_gap(start, end)
+        if turn > self._glide_max_turn:
+            return None
+        travel = np.linalg.norm(
+            np.subtract(end_pose.position, start_pose.position))
+        least = max(1, int(np.ceil(travel / self._config.max_vel_norm)),
+                    int(np.ceil(turn / self._glide_joint_step)))
+        # The hand's turn, about one axis. It has two ways round, and takes the
+        # one that the joints take.
+        _, back = p.invertTransform((0, 0, 0), start_pose.orientation)
+        _, turned = p.multiplyTransforms((0, 0, 0), end_pose.orientation,
+                                         (0, 0, 0), back)
+        axis, angle = p.getAxisAngleFromQuaternion(turned)
+
+        def _orientation(part: float, total: float) -> Any:
+            return p.multiplyTransforms(
+                (0, 0, 0), p.getQuaternionFromAxisAngle(axis, part * total),
+                (0, 0, 0), start_pose.orientation)[1]
+
+        halfway = robot.forward_kinematics(
+            ((start + end) / 2).tolist()).orientation
+        angle = max(
+            (angle, angle - 2 * np.pi),
+            key=lambda total: abs(np.dot(_orientation(0.5, total), halfway)))
+        traj: List[JointPositions] = []
+        for num_steps in range(least, 2 * least + 1):
+            traj = [start.tolist()]
+            for i in range(1, num_steps):
+                part = i / num_steps
+                position = (1 - part) * np.array(start_pose.position) + \
+                    part * np.array(end_pose.position)
+                robot.set_joints(((1 - part) * start + part * end).tolist())
+                try:
+                    joints = robot.inverse_kinematics(Pose(
+                        tuple(position), _orientation(part, angle)),
+                                                      validate=False,
+                                                      set_joints=False)
+                except InverseKinematicsError:
+                    break
+                traj.append(joints)
+            else:
+                traj.append(end.tolist())
+                if max(
+                        self._arm_joint_gap(a, b)[0] for a, b in zip(
+                            traj, traj[1:])) <= 1.5 * self._glide_joint_step:
+                    return traj
+        logging.debug("[%s] no smooth way to the goal posture.", self._name)
+        return None
+
     def _plan_without_simulator(
         self,
         pb_state: utils.PyBulletState,
         target_pose: Pose,
         phase_name: str,
+        phase: Optional[Phase] = None,
     ) -> Optional[Sequence[JointPositions]]:
         """Plan using the config robot's physics client (no collision
         bodies)."""
         robot = self._config.robot
         robot.set_joints(pb_state.joint_positions)
         try:
-            target_joints: JointPositions = robot.inverse_kinematics(
-                target_pose,
-                validate=self._config.ik_validate,
-                set_joints=True)
+            if phase is not None and phase.goal_joints_fn is not None:
+                target_joints: JointPositions = phase.goal_joints_fn(
+                    self._config)
+            else:
+                target_joints = robot.inverse_kinematics(
+                    target_pose,
+                    validate=self._config.ik_validate,
+                    set_joints=True)
         except InverseKinematicsError:
             pos = target_pose.position
             logging.warning(
@@ -1928,11 +2049,18 @@ class PhaseSkill:
         validate_goal_ik = self._config.ik_validate or (phase is not None
                                                         and phase.validate_ik)
         goal_candidates: List[JointPositions] = []
+        # Each solve of the goal: whether to validate, and the restarts.
+        solves: List[Tuple[bool, Optional[int]]] = [
+            (validate_goal_ik, None),
+            (True, self._goal_ik_escalated_num_restarts),
+        ]
+        if phase is not None and phase.goal_joints_fn is not None:
+            # The goal is an arm posture already, so nothing is solved.
+            goal_candidates = [phase.goal_joints_fn(self._config)]
+            solves = []
         # A contact phase has incremental IK to fall back on. Any other
         # phase fails without a goal, so it starts from more places first.
-        for validate, num_restarts in ((validate_goal_ik, None),
-                                       (True,
-                                        self._goal_ik_escalated_num_restarts)):
+        for validate, num_restarts in solves:
             try:
                 goal_candidates = self._solve_goal_ik_candidates(
                     planning_robot,
@@ -2050,7 +2178,8 @@ class PhaseSkill:
 
         traj = _plan(goal_candidates)
 
-        if traj is None and not validate_goal_ik:
+        if traj is None and not validate_goal_ik and \
+                (phase is None or phase.goal_joints_fn is None):
             # The unvalidated goal solve may have accepted a one-shot IK
             # branch whose carried object is in collision. Before declaring
             # the option infeasible, retry with the fully validated goal-IK
