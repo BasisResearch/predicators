@@ -43,6 +43,12 @@ from predicators.agent_sdk import held_appends
 
 logger = logging.getLogger(__name__)
 
+# The longest single wait for a result, in seconds. The operating system's
+# poll takes at most 2^31 - 1 milliseconds (about 24.8 days) and raises
+# "timeout is too large" above that, and a wave's deadline grows with its
+# jobs: a recording of many segments, scored at many points, passes it.
+_LONGEST_POLL = 86400.0
+
 # Records that a forked child carries back beside its result, by name:
 # (read, merge). The parent passes each child's read() to its own merge. A
 # child's record starts as a copy of the parent's, so merge must give the
@@ -141,8 +147,14 @@ class _ResultChannel:
             self._writer.send(obj)
 
     def wait(self, timeout: float) -> bool:
-        """Whether a result arrived within ``timeout`` seconds."""
-        return bool(self._reader.poll(timeout))
+        """Whether a result arrived within ``timeout`` seconds, however many
+        (:data:`_LONGEST_POLL` at a time)."""
+        end = time.monotonic() + timeout
+        while timeout > _LONGEST_POLL:
+            if self._reader.poll(_LONGEST_POLL):
+                return True
+            timeout = end - time.monotonic()
+        return bool(self._reader.poll(max(0.0, timeout)))
 
     def get(self) -> Any:
         """The next result (call after :meth:`wait` said one arrived)."""
