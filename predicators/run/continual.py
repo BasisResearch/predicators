@@ -605,6 +605,12 @@ class ProtocolSession:
         and how it ended (``continual_last_try``)."""
         self._run.record_last_try(record)
 
+    def record_plan_play(self, record: Dict[str, Any], new: bool) -> None:
+        """Keep on the scorecard a real play of a plan that passed its
+        rehearsal (``continual_training_play_passed_plan``): a ``new`` one, or
+        how the last one ended."""
+        self._run.record_plan_play(record, new)
+
     def last_try_used(self) -> bool:
         """Whether the run has had its try before a give-up, on any level."""
         return any(lv.last_try is not None for lv in self._run.card.levels)
@@ -1163,6 +1169,22 @@ class ContinualRun:
         lv.last_try = dict(record)
         self._index({
             "event": "last_try",
+            "episode": self._episode_index(),
+            "level_steps": lv.steps,
+            **record,
+        })
+        self._flush()
+
+    def record_plan_play(self, record: Dict[str, Any], new: bool) -> None:
+        """Add to the level's ``plan_plays``, or replace the last of them, and
+        write the scorecard."""
+        _, lv = self._require_level()
+        if new:
+            lv.plan_plays.append(dict(record))
+        else:
+            lv.plan_plays[-1] = dict(record)
+        self._index({
+            "event": "plan_play",
             "episode": self._episode_index(),
             "level_steps": lv.steps,
             **record,

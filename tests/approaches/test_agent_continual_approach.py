@@ -1126,6 +1126,191 @@ class _SecondStepWins(TaskEvaluator):
         return len(states) == 3
 
 
+class _AnyStepWins(TaskEvaluator):
+    """A model that is wrong about the level: any plan wins in it."""
+
+    def terminated_trajectory(self, states: Sequence[State]) -> bool:
+        return len(states) >= 2
+
+
+_PLAYED: Dict[str, Any] = {
+    "continual_training_play_passed_plan": True,
+    "belief_joint_draws": 4,
+    "continual_max_idle_rounds": 8,
+}
+
+
+def _rehearse_for_real(run: _HeldRun, plan: str, before: str = "") -> str:
+    """The report of ``plan``, a Python expression, rehearsed from the start of
+    the level in progress.
+
+    A Wait moves nothing here, so an episode that has run looks like its
+    start: a reset tells them apart.
+    """
+    episode = run.run.card.levels[run.run.level_index].current_episode
+    if episode is None or episode.steps:
+        run.call("env_reset", note="rehearse")
+    return run.call("run_python",
+                    code=f"{before}\nprint(sim.reset().run({plan}))")
+
+
+def _refit(run: _HeldRun) -> None:
+    """Stand in for a fit that read every recording so far."""
+    # pylint: disable=protected-access
+    fit = {
+        "digest": run.approach._current_simulator_digest(),
+        "recorded_steps": run.run.card.total_steps
+    }
+    run.approach._probe_fit_state = lambda: fit
+
+
+@pytest.mark.slow
+def test_a_passed_plan_must_win_for_real(tmp_path: Any,
+                                         monkeypatch: Any) -> None:
+    """Under continual_training_play_passed_plan each of two won training
+    levels stays open until a plan that passed its rehearsal wins for real from
+    the start.
+
+    A plan that passes and does not win sends the agent back to its
+    model.
+    """
+    plans = ["'Wait(robot:robot)[1]'", "'Wait(robot:robot)[2]'"]
+    monkeypatch.setattr(belief_probe, "task_evaluator",
+                        lambda task: _AnyStepWins(set(task.goal)))
+
+    def passes_and_loses(run: _HeldRun) -> None:
+        run.win()
+        assert "Rehearse a whole plan" in run.call("play_passed_plan")
+        out = _rehearse_for_real(run, plans[0])
+        assert "stays open until the plan wins for real" in out, out
+        assert "`play_passed_plan` resets the level" in out
+
+    def plays(run: _HeldRun) -> None:
+        # The rehearsal alone opens nothing.
+        assert "[level] 1/3" in run.messages[-1]
+        assert "was not played" not in run.messages[-1]
+        assert "Now play it for real" in run.messages[-1]
+        out = run.call("play_passed_plan", note="try it")
+        assert "(4 of 4 draws won) was played for real" in out, out
+        assert "It did not win" in out and "the model is wrong" in out
+        # Nothing passes on this model any more.
+        out = _rehearse_for_real(run, plans[1])
+        assert "did not win when it was played for real" in out
+        assert run.call("play_passed_plan").startswith("ERROR: Refused")
+
+    def learns(run: _HeldRun) -> None:
+        assert "[level] 1/3" in run.messages[-1]
+        _refit(run)
+        out = _rehearse_for_real(run, plans[1])
+        assert "stays open until the plan wins for real" in out, out
+        out = run.call("play_passed_plan")
+        assert "It won." in out and "the next level opens" in out, out
+        assert "already won for real" in run.call("play_passed_plan")
+
+    def plays_before_any_win(run: _HeldRun) -> None:
+        assert "[level] 2/3" in run.messages[-1]
+        out = _rehearse_for_real(run, plans[1])
+        assert "opens only after such a plan wins for real" in out, out
+        assert "It won." in run.call("play_passed_plan")
+
+    def tests(run: _HeldRun) -> None:
+        assert "[level] 3/3" in run.messages[-1]
+        assert "this is a test level" in run.call("play_passed_plan")
+        run.call("give_up", note="done")
+
+    run = _HeldRun(
+        tmp_path,
+        [passes_and_loses, plays, learns, plays_before_any_win, tests],
+        num_train_tasks=2,
+        **_PLAYED)
+    card = run.run.run()
+    assert card.end_note == "done"
+    first, second = card.levels[:2]
+    assert [p["end"] for p in first.plan_plays] == ["neither", "won"]
+    assert [p["steps"] for p in first.plan_plays] == [1, 2]
+    assert first.plan_plays[1]["plan"] == "Wait(robot:robot)[2]"
+    assert not first.opened_unproven and not first.held
+    # The win, a reset and one step, a reset and two steps.
+    assert (first.steps, first.held_steps, first.held_resets) == (7, 5, 2)
+    # Played from an untouched start, it needs no reset.
+    assert [p["end"] for p in second.plan_plays] == ["won"]
+    assert (second.steps, second.resets) == (2, 0)
+    assert not card.levels[2].plan_plays
+
+
+@pytest.mark.slow
+def test_a_plan_that_already_won_is_not_played_again(tmp_path: Any,
+                                                     monkeypatch: Any) -> None:
+    """A plan whose lines won an episode from its first step, in one request or
+    in several, opens the level once it passes, also after a restart; a plan
+    function counts after its own play, and other lines do not."""
+    monkeypatch.setattr(belief_probe, "task_evaluator",
+                        lambda task: _AnyStepWins(set(task.goal)))
+    joined = "'Wait(robot:robot)[1]\\nWait(robot:robot)[1]'"
+
+    def wins_in_pieces(run: _HeldRun) -> None:
+        for _ in range(2):
+            run.call("skills_invoke", skill="Wait(robot:robot)[1]")
+        assert run.run.card.levels[0].held
+        # Another plan, though it would end the same.
+        out = _rehearse_for_real(run, "'Wait(robot:robot)[2]'")
+        assert "stays open until the plan wins for real" in out, out
+        raise _Killed()
+
+    first = _HeldRun(tmp_path / "text", [wins_in_pieces], **_PLAYED)
+    with pytest.raises(_Killed):
+        first.run.run()
+
+    def rehearses(run: _HeldRun) -> None:
+        assert "[level] 1/2" in run.messages[-1]
+        out = _rehearse_for_real(run, joined)
+        assert "stop, and the next level opens" in out, out
+
+    second = _HeldRun(tmp_path / "text", [rehearses],
+                      auto_resume=True,
+                      **_PLAYED)
+    card = second.run.run()
+    assert "[level] 2/2" in second.messages[-1]
+    assert card.levels[0].steps == 3 and not card.levels[0].plan_plays
+
+    function = ("def plan(view):\n"
+                "    yield 'Wait(robot:robot)[1]'\n"
+                "    yield 'Wait(robot:robot)[1]'\n")
+
+    def plays_a_function(run: _HeldRun) -> None:
+        run.win()
+        assert "wins for real" in _rehearse_for_real(run, "plan", function)
+        assert "It won." in run.call("play_passed_plan")
+        # The model changes, and the same function passes on the new one.
+        _refit(run)
+        assert "stays open" in run.call("give_up", note="x")
+        out = _rehearse_for_real(run, "plan")
+        assert "stop, and the next level opens" in out, out
+
+    third = _HeldRun(tmp_path / "function", [plays_a_function],
+                     continual_plan_function=True,
+                     **_PLAYED)
+    card = third.run.run()
+    assert "[level] 2/2" in third.messages[-1]
+    assert [p["end"] for p in card.levels[0].plan_plays] == ["won"]
+
+
+def test_an_unplayed_plan_does_not_outlast_the_hold(tmp_path: Any) -> None:
+    """The hold still ends after its share of the steps, and the scorecard says
+    that the passing plan was not played."""
+
+    def passes(run: _HeldRun) -> None:
+        run.win()
+        run.rehearse(16)
+
+    run = _HeldRun(tmp_path, [passes],
+                   continual_training_play_passed_plan=True,
+                   continual_training_hold_step_share=1e-6)
+    card = run.run.run()
+    assert "[level] 2/2" in run.messages[-1]
+    assert "was not played for real" in card.levels[0].opened_unproven
+
+
 @pytest.mark.slow
 def test_a_give_up_first_plays_the_best_rehearsed_plan(
         tmp_path: Any, monkeypatch: Any) -> None:

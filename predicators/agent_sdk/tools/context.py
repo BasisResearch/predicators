@@ -4,7 +4,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, Iterator, List, Optional, \
-    Set, Tuple
+    Sequence, Set, Tuple
 
 from predicators import utils
 from predicators.agent_sdk.goal_conditions import Report as ConditionsReport
@@ -84,6 +84,26 @@ class StartRehearsal:
     plan_text: str
     wins: List[bool]
     lost: int = 0
+    # What playing it for real needs (continual_training_play_passed_plan):
+    # the plan, and for plan text the keys of its lines
+    # (``training_check.line_key``); None for a plan function.
+    plan: Optional[KeptPlan] = None
+    lines: Optional[List[Any]] = None
+    # Whether it was played for real and stopped short of a win.
+    failed_for_real: bool = False
+
+
+@dataclass
+class StartPlay:
+    """One real play of a passing plan from the level's start
+    (``continual_training_play_passed_plan``): the model it passed on, whether
+    it won, whether it speaks against that model, the keys of a plan text's
+    lines, and the frames a plan function chose from with its answers."""
+    knowledge: Any
+    won: bool
+    refutes: bool
+    lines: Optional[List[Any]]
+    choices: Tuple[Sequence[State], Sequence[Optional[str]]]
 
 
 def unrunnable_share(stopped: int, draws: int) -> bool:
@@ -190,6 +210,10 @@ class ToolContext:
     start_rehearsals: List[StartRehearsal] = field(default_factory=list)
     knowledge_provider: Optional[Callable[[], Any]] = None
     level_held: Optional[Callable[[], bool]] = None
+    # Under continual_training_play_passed_plan: whether a rehearsed plan has
+    # won the level in progress for real, and the plays of this session.
+    won_for_real_provider: Optional[Callable[[StartRehearsal], bool]] = None
+    start_plays: List[StartPlay] = field(default_factory=list)
     # Why the model could not act on a test level now, with the repair.
     model_problem_provider: Optional[Callable[[], Optional[str]]] = None
     # Under ``continual_goal_conditions_check``, on the last training level:

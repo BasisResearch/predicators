@@ -29,8 +29,8 @@ from predicators.agent_sdk.primitive_policy import primitive_action, \
 from predicators.agent_sdk.rollout_probe import _grounded_steps
 from predicators.agent_sdk.sketch_parsing import parse_sketch_from_text
 from predicators.agent_sdk.sketch_types import SketchStep
-from predicators.agent_sdk.tools.context import LiveRehearsal, ToolContext, \
-    kept_draws_needed, unrunnable_share
+from predicators.agent_sdk.tools.context import LiveRehearsal, StartPlay, \
+    ToolContext, kept_draws_needed, unrunnable_share
 from predicators.agent_sdk.tools.digests import render_options_digest
 from predicators.agent_sdk.tools.python_exec import _resolve_sandbox_file
 from predicators.agent_sdk.tools.results import _error_result, _text_result
@@ -67,8 +67,10 @@ CONTINUAL_TOOL_NAMES = [
 CLAIM_TOOL_NAMES = ["claims_record", "claims_resolve"]
 # The tool of continual_provide_reward_model on an arm with no run_python.
 REWARD_MODEL_TOOL_NAMES = ["evaluate_trajectory"]
-ALL_CONTINUAL_TOOL_NAMES = (CONTINUAL_TOOL_NAMES + CLAIM_TOOL_NAMES +
-                            REWARD_MODEL_TOOL_NAMES)
+# The tool of continual_training_play_passed_plan.
+PLAY_PASSED_TOOL_NAMES = ["play_passed_plan"]
+ALL_CONTINUAL_TOOL_NAMES = (CONTINUAL_TOOL_NAMES + PLAY_PASSED_TOOL_NAMES +
+                            CLAIM_TOOL_NAMES + REWARD_MODEL_TOOL_NAMES)
 # The tool that drives the robot below the skill library.
 RAW_CONTROL_TOOL_NAMES = ("env_step", )
 
@@ -83,6 +85,9 @@ def play_tool_names(names: Sequence[str]) -> List[str]:
 
 # How many draws a refusal names with their parameter values.
 _DRAWS_NAMED = 4
+
+# How the reason of a kept plan that gave no next line opens.
+NO_NEXT_LINE = "no next line"
 
 # How a refusal opens on a reset training level.
 PRACTISE_HEAD = "This training level has been reset without a win:"
@@ -254,7 +259,9 @@ def format_observation(obs: "ProtocolObservation",
                          "plan, the lines you ran joined together or another "
                          "plan, wins in a rehearsal from this level's start "
                          f"on your current model: in {share} of the draws, "
-                         "losing none. " +
+                         "losing none" +
+                         (", and then wins for real from this level's start. "
+                          if training_check.plays_passed_plan() else ". ") +
                          (waits or "One passed: write your notes and stop."))
     elif obs.state is EpisodeState.WIN:
         lines.append("[episode] WIN: the level is won. Write your notes "
@@ -1906,12 +1913,18 @@ def build_continual_tools(
         except Exception as e:  # pylint: disable=broad-except
             return _protocol_error(e)
 
-    async def _play_last_try(plan: last_try.KeptPlan, note: str) -> str:
+    async def _play_kept_plan(
+        plan: last_try.KeptPlan,
+        note: str,
+        keep: Callable[[Dict[str, Any]], None],
+        observer: Optional[ExecutionObserver] = None
+    ) -> Tuple[str, str, PlanRun]:
         """Play ``plan`` in the real level as it was rehearsed, and return how
-        the level stands: "won", "lost" or "neither".
+        its episode stands ("won", "lost" or "neither"), why the plan stopped,
+        and the run of its lines.
 
-        The scorecard records the try before its first step, so a run
-        that is cut off in it does not try again.
+        ``keep`` records the play before its first step and at its end,
+        so a run that is cut off in it knows of it.
         """
 
         def parse(text: str, frame: State) -> List[SketchStep]:
@@ -1951,18 +1964,19 @@ def build_continual_tools(
 
         def standing() -> str:
             card = session.level_card()
+            if card.split == "train":
+                # A training level can be won already, and is never lost.
+                episode = session.observe().state
+                return ("won" if episode is EpisodeState.WIN else "lost"
+                        if episode is EpisodeState.GAME_OVER else "neither")
             return "won" if card.won else "lost" if card.lost else "neither"
 
         def record(end: str, stop: str = "") -> None:
-            session.record_last_try({
-                **plan.summary(), "end":
-                end,
-                "stop":
-                stop,
-                "lines":
-                ran,
-                "steps":
-                session.level_card().steps - before
+            keep({
+                **plan.summary(), "end": end,
+                "stop": stop,
+                "lines": ran,
+                "steps": session.level_card().steps - before
             })
 
         before, ran, stop = session.level_card().steps, 0, ""
@@ -1983,21 +1997,22 @@ def build_continual_tools(
                         last_try.decision_frame(obs.frame, belief))
                 except ValueError as e:
                     # A plan function's error is one too. What ran stands.
-                    stop = f"no next line: {e}"
+                    stop = f"{NO_NEXT_LINE}: {e}"
                     break
                 if not skills:
                     stop = "finished"
                     break
                 progress = ExecutionProgress()
                 try:
-                    await _execute(ExecutePlan(tuple(skills)), progress)
+                    await _execute(ExecutePlan(tuple(skills)), progress,
+                                   observer)
                 finally:
                     ran += len(progress.skills)
                 stop = progress.stop_reason
         finally:
             source.close()
             record(standing(), stop)
-        return standing()
+        return standing(), stop, source
 
     async def _last_try(note: str) -> Optional[Dict[str, Any]]:
         """Under ``continual_last_try``, the answer to a give-up that a try of
@@ -2012,11 +2027,92 @@ def build_continual_tools(
             "[Continual] last try before a give-up: %d of %d draws won, %d "
             "lost", plan.wins, plan.draws, plan.lost)
         try:
-            end = await _play_last_try(plan, note)
+            end, _, _ = await _play_kept_plan(plan, note,
+                                              session.record_last_try)
             tag = f"last_try_{state.charged_calls:04d}"
             return _text_result(
                 "\n".join([last_try.report(plan, end), *_image_lines(tag)]) +
                 _footer())
+        except Exception as e:  # pylint: disable=broad-except
+            return _protocol_error(e)
+
+    @tool(
+        "play_passed_plan",
+        "Training levels only: reset the level and play for real, from its "
+        "start, the latest whole plan that passed its rehearsal, as it was "
+        "rehearsed. Counts the reset and the steps taken.", {
+            "type": "object",
+            "properties": {
+                "note": {
+                    "type": "string",
+                    "description": "what this play tests (recorded)"
+                }
+            },
+        })
+    async def play_passed_plan(args: Dict[str, Any]) -> Dict[str, Any]:
+        ended = _ended() or _hold_over()
+        if ended is not None:
+            return ended
+        if ctx.won_for_real_provider is None:
+            return _error_result(
+                "Refused: this tool plays a plan on a training level, and "
+                "this is a test level. Nothing was charged." + _footer())
+        gated = _gated()
+        if gated is not None:
+            return gated
+        if session.level_card().held and \
+                training_check.plan_that_won(ctx) is not None:
+            return _text_result(
+                "A plan that passed its rehearsal has already won for real "
+                "from this level's start, so it is not played again. " +
+                (training_check.missing(ctx) or "Write your notes and stop, "
+                 "and the next level opens.") + _footer())
+        done = training_check.plan_to_play(ctx)
+        if done is None or done.plan is None:
+            return _error_result("Refused: no plan to play. " + (
+                training_check.play_missing(ctx)
+                or "Rehearse a whole plan from this level's start first: "
+                "print(sim.reset().run(plan)) in run_python.") +
+                                 " Nothing was charged." + _footer())
+        plan = done.plan
+        if not plan.runs_as_rehearsed():
+            return _error_result(
+                "Refused: the plan function no longer gives the lines of its "
+                "rehearsal, so something it reads has changed. Rehearse it "
+                "again. Nothing was charged." + _footer())
+        note = str(args.get("note", "")) or "the plan that passed"
+        lines: List[str] = []
+        began = False
+
+        def keep(record: Dict[str, Any]) -> None:
+            nonlocal began
+            session.record_plan_play(record, new=not began)
+            began = True
+
+        try:
+            episode = session.level_card().current_episode
+            if episode is None or episode.steps > 0:
+                await _execute(RequestReset(note), ExecutionProgress())
+            end, stop, source = await _play_kept_plan(plan, note, keep,
+                                                      _skill_reporter(lines))
+            done.failed_for_real = end != "won"
+            ctx.start_plays.append(
+                StartPlay(
+                    done.knowledge,
+                    won=end == "won",
+                    # An error in a plan function says nothing of the model.
+                    refutes=(end != "won"
+                             and not stop.startswith(NO_NEXT_LINE)),
+                    lines=done.lines,
+                    choices=(source.frames, source.yields)))
+            logging.info("[Continual] a plan that passed was played: %s (%s)",
+                         end, stop)
+            lines.append(last_try.play_report(plan, end, stop))
+            waits = training_check.missing(ctx)
+            lines.append(waits or "Write your notes and stop, and the next "
+                         "level opens.")
+            lines.extend(_image_lines(f"played_{state.charged_calls:04d}"))
+            return _text_result("\n".join(lines) + _footer())
         except Exception as e:  # pylint: disable=broad-except
             return _protocol_error(e)
 
@@ -2518,6 +2614,7 @@ def build_continual_tools(
         "evaluate_trajectory": evaluate_trajectory,
         "claims_record": claims_record,
         "claims_resolve": claims_resolve,
+        "play_passed_plan": play_passed_plan,
         "env_observe": env_observe,
         "env_step": env_step,
         "env_reset": env_reset,

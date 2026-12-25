@@ -102,6 +102,9 @@ class LevelCard:
     # rehearsal's wins and losses, and how it ended ("won", "lost", "neither",
     # or "started" when the run was cut off in it); None without a try.
     last_try: Optional[Dict[str, Any]] = None
+    # Under continual_training_play_passed_plan: each real play of a plan that
+    # passed its rehearsal, with the fields of ``last_try``.
+    plan_plays: List[Dict[str, Any]] = field(default_factory=list)
 
     @property
     def current_episode(self) -> Optional[EpisodeRecord]:

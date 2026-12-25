@@ -7,6 +7,10 @@ can be reached, not that its model can plan the way there, and a test
 level needs such a plan from its start. So a won level is held until one
 whole plan wins on the joint draws from the level's start state, on the
 model as it is.
+
+Under ``continual_training_play_passed_plan`` that plan must also win in the
+real level, played from its start (``play_passed_plan``,
+``tools/continual_tools.py``).
 """
 from __future__ import annotations
 
@@ -163,6 +167,109 @@ def passing_plan(ctx: ToolContext) -> Optional[StartRehearsal]:
                  if done.knowledge == now and passes(done)), None)
 
 
+def line_key(step: Any, option: Any) -> Tuple[str, Tuple[float, ...], Any]:
+    """What a plan line runs: its skill, its parameters, and for a Wait the
+    outcome that ends it."""
+    ends = ([
+        sorted(str(a) for a in step.subgoal_atoms or ()),
+        sorted(str(a) for a in step.subgoal_neg_atoms or ())
+    ] if option.name == "Wait" else None)
+    return (option.simple_str(), tuple(float(v) for v in option.params), ends)
+
+
+def _entry_key(entry: Dict[str, Any]) -> Tuple[str, Tuple[float, ...], Any]:
+    """:func:`line_key` of a skill call in the recording index."""
+    skill = str(entry["skill"])
+    ends = ([
+        sorted(entry.get("expected") or ()),
+        sorted(entry.get("expected_absent") or ())
+    ] if skill.startswith("Wait(") else None)
+    return skill, tuple(float(v) for v in entry["params"]), ends
+
+
+def won_with_lines(lines: Sequence[Any], entries: Sequence[Dict[str, Any]],
+                   episode_steps: Dict[int, int]) -> bool:
+    """Whether an episode of the level was won from its first step by the plan
+    whose line keys are ``lines``, in one request or in several.
+
+    ``entries`` is the level's recording index and ``episode_steps`` the
+    steps of each won episode. The win may come before the plan's last
+    line. An episode with raw control, or with a skill that failed or
+    stopped before the win, ran something else than the plan.
+    """
+    for episode, steps in episode_steps.items():
+        ran = [
+            e for e in entries
+            if e.get("event") == "invoke" and e.get("episode") == episode
+        ]
+        if (ran and sum(int(e["steps"]) for e in ran) == steps
+                and all(e["status"] == "succeeded" for e in ran[:-1])
+                and [_entry_key(e) for e in ran] == list(lines[:len(ran)])):
+            return True
+    return False
+
+
+def plays_passed_plan() -> bool:
+    """Whether a passing plan must also win in the real level
+    (``continual_training_play_passed_plan``)."""
+    return bool(CFG.continual_training_play_passed_plan)
+
+
+def plan_that_won(ctx: ToolContext) -> Optional[StartRehearsal]:
+    """The latest plan that passes on the model as it is now and has won the
+    level for real, or None."""
+    now = ctx.knowledge_provider() if ctx.knowledge_provider else None
+    won = ctx.won_for_real_provider
+    if won is None:
+        return None
+    return next((done for done in reversed(ctx.start_rehearsals)
+                 if done.knowledge == now and passes(done) and won(done)),
+                None)
+
+
+def _refuted(ctx: ToolContext) -> bool:
+    """Whether a plan that passed on the model as it is now did not win for
+    real."""
+    now = ctx.knowledge_provider() if ctx.knowledge_provider else None
+    return any(play.refutes and play.knowledge == now
+               for play in ctx.start_plays)
+
+
+def plan_to_play(ctx: ToolContext) -> Optional[StartRehearsal]:
+    """The latest passing plan that is still to be played for real, or None:
+
+    none passes, or one that passed on this model did not win.
+    """
+    if _refuted(ctx):
+        return None
+    now = ctx.knowledge_provider() if ctx.knowledge_provider else None
+    return next(
+        (done for done in reversed(ctx.start_rehearsals)
+         if done.knowledge == now and passes(done) and not done.failed_for_real
+         ), None)
+
+
+_REFUTED = ("A plan that passed its rehearsal on this model did not win when "
+            "it was played for real.")
+PLAY_IT = ("Now play it for real: `play_passed_plan` resets the level and "
+           "runs the plan from the start.")
+
+
+def play_missing(ctx: ToolContext) -> Optional[str]:
+    """Under ``continual_training_play_passed_plan``, what stands between the
+    passing plans and a real win; None when one has won, or when none
+    passes."""
+    if not plays_passed_plan() or plan_that_won(ctx) is not None:
+        return None
+    if _refuted(ctx):
+        return (f"{_REFUTED} So the model is wrong about that plan, and the "
+                "recording is kept: find what differed, update and fit your "
+                "model, and rehearse a whole plan again.")
+    if plan_to_play(ctx) is None:
+        return None
+    return "A whole plan passed its rehearsal. " + PLAY_IT
+
+
 def hold_can_end() -> bool:
     """Whether a hold can end without a passing plan
     (``continual_training_hold_step_share``)."""
@@ -199,6 +306,9 @@ def shortfall(ctx: ToolContext) -> Optional[str]:
     if ctx.model_problem_provider is not None and \
             ctx.model_problem_provider() is not None:
         return "The model could not be used on a test level."
+    if play_missing(ctx) is not None:
+        return _REFUTED if _refuted(ctx) else (
+            "A whole plan passed its rehearsal and was not played for real.")
     return _best(ctx) or ("No whole plan was rehearsed from the start on the "
                           "current model.")
 
@@ -232,7 +342,13 @@ def _plan_missing(ctx: ToolContext) -> Optional[str]:
                if ctx.model_problem_provider is not None else None)
     if problem is not None:
         return problem
-    if passing_plan(ctx) is not None:
+    if plays_passed_plan():
+        if plan_that_won(ctx) is not None:
+            return None
+        play = play_missing(ctx)
+        if play is not None:
+            return play
+    elif passing_plan(ctx) is not None:
         return None
     text = _best(ctx) or (
         "Your model or its values changed after the last rehearsal from the "
