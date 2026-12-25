@@ -46,10 +46,11 @@ from predicators.agent_sdk.sandbox_setup import ReferenceFiles
 from predicators.agent_sdk.speed_support import RecordedSpeeds, \
     SwitchFeatures, recorded_speeds, scored_bodies, switch_features
 from predicators.agent_sdk.tools.claim_check import ClaimCheck
-from predicators.agent_sdk.tools.context import mark_notes_shown
+from predicators.agent_sdk.tools.context import StartRehearsal, \
+    mark_notes_shown
 from predicators.agent_sdk.tools.continual_tools import CLAIM_TOOL_NAMES, \
-    CONTINUAL_TOOL_NAMES, PRACTISE_HEAD, REWARD_MODEL_TOOL_NAMES, \
-    play_tool_names
+    CONTINUAL_TOOL_NAMES, PLAY_PASSED_TOOL_NAMES, PRACTISE_HEAD, \
+    REWARD_MODEL_TOOL_NAMES, play_tool_names
 from predicators.agent_sdk.tools.exploration import ProbeSurface
 from predicators.agent_sdk.tools.sandbox_guard import \
     _screen_text_for_sandbox_escape
@@ -168,7 +169,10 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
 
     def _continual_tool_names(self) -> List[str]:
         claims = CLAIM_TOOL_NAMES if CFG.continual_claim_check else []
-        return ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES) + claims
+        plays = (PLAY_PASSED_TOOL_NAMES if self.holds_won_training_levels()
+                 and training_check.plays_passed_plan() else [])
+        return ["run_python"
+                ] + play_tool_names(CONTINUAL_TOOL_NAMES) + plays + claims
 
     def _resolve_kept_names(self) -> Optional[FrozenSet[str]]:
         """No env predicate by default under the protocol; the CFG allowlist
@@ -712,6 +716,9 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
         ctx.start_draws_provider = session.start_draws
         ctx.knowledge_provider = lambda: self._knowledge(level)
         ctx.level_held = lambda: session.level_card().held
+        if training_check.plays_passed_plan():
+            ctx.won_for_real_provider = \
+                lambda done: self._won_for_real(session, done)
         simulator_file = self._resolve_synthesis_paths().simulator_file
         ctx.model_problem_provider = lambda: self._model_readiness(
             simulator_file, self._get_all_trajectories(), "Won training level:"
@@ -729,9 +736,36 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
         ctx.start_draws_provider = None
         ctx.knowledge_provider = None
         ctx.level_held = None
+        ctx.won_for_real_provider = None
         ctx.model_problem_provider = None
         ctx.param_ranges_provider = None
         ctx.goal_conditions_provider = None
+
+    def _won_for_real(self, session: ProtocolSession,
+                      done: StartRehearsal) -> bool:
+        """Whether the rehearsed plan has won an episode of the level in
+        progress from its first step.
+
+        Plan text is also looked up in the recordings, which holds the
+        requests the agent joined into it. A plan function counts when
+        it answers as the one that was played and won.
+        """
+        won_plays = [
+            play for play in self._tool_context.start_plays
+            if play.won and play.knowledge[0] == done.knowledge[0]
+        ]
+        if done.lines is not None:
+            if any(play.lines == done.lines for play in won_plays):
+                return True
+            won = {
+                ep.index: ep.steps
+                for ep in session.level_card().episodes if ep.end == "win"
+            }
+            return training_check.won_with_lines(done.lines,
+                                                 session.index_entries(), won)
+        plan = done.plan
+        return plan is not None and any(
+            plan.answers_as([play.choices]) for play in won_plays)
 
     def _last_try_state(
         self, session: ProtocolSession

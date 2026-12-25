@@ -494,15 +494,19 @@ def build_play_system_prompt(
                            otherwise=_ready_share_text()).rstrip())
             if CFG.continual_training_whole_plan_check:
                 sections.append(
-                    render("play_system",
-                           "training_whole_plan_check",
-                           win=f"{CFG.continual_training_win_share:.0%}",
-                           draws_vary=render(
-                               "play_system", "start_draws_exact" if
-                               exact_start else "start_draws_noisy").strip(),
-                           only=("" if CFG.continual_training_learn_prompt else
-                                 "only "),
-                           otherwise=_hold_end_text()))
+                    render(
+                        "play_system",
+                        "training_whole_plan_check",
+                        win=f"{CFG.continual_training_win_share:.0%}",
+                        draws_vary=render(
+                            "play_system", "start_draws_exact"
+                            if exact_start else "start_draws_noisy").strip(),
+                        only=("" if CFG.continual_training_learn_prompt else
+                              "only "),
+                        play=(render("play_system",
+                                     "training_play_passed").strip() + "\n" if
+                              CFG.continual_training_play_passed_plan else ""),
+                        otherwise=_hold_end_text()))
                 if CFG.continual_goal_conditions_check:
                     sections.append(render("play_system", "goal_conditions"))
         if CFG.pybullet_wrist_wrench:

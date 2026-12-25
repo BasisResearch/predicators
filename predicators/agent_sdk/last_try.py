@@ -57,10 +57,18 @@ class KeptPlan:
         Text does. A function can read names that the agent has changed
         since, so it must give its answers again on the same frames.
         """
+        return self.function is None or self.answers_as(self.choices)
+
+    def answers_as(
+        self, choices: Sequence[Tuple[Sequence[State],
+                                      Sequence[Optional[str]]]]
+    ) -> bool:
+        """Whether the plan function gives the answers of ``choices`` on their
+        frames; False for plan text."""
         if self.function is None:
-            return True
+            return False
         try:
-            check_choices(self.function, self.choices, self.predicates)
+            check_choices(self.function, choices, self.predicates)
         except Exception as e:  # pylint: disable=broad-except
             logging.info("Last try: a plan function changed: %s", e)
             return False
@@ -138,6 +146,18 @@ def decision_frame(frame: State, belief: Optional[State]) -> State:
     seen = belief.copy()
     seen.latent = frame.latent
     return seen
+
+
+def play_report(plan: KeptPlan, end: str, stop: str) -> str:
+    """What the agent is told once a plan that passed its rehearsal has been
+    played for real on a training level (``play_passed_plan``)."""
+    head = (f"The plan that passed its rehearsal ({plan.wins} of {plan.draws} "
+            "draws won) was played for real from this level's start. ")
+    if end == "won":
+        return head + "It won."
+    if end == "lost":
+        return head + "It ended in GAME_OVER."
+    return head + f"It did not win ({stop})."
 
 
 def report(plan: KeptPlan, end: str) -> str:

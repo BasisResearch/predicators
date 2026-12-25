@@ -1858,25 +1858,38 @@ class _ProbeCore(_RolloutCore):
                  if ctx.last_try_state is not None else None)
         if state is None or not result.from_observation:
             return
-        position, model = state
         last_try.keep(
             ctx.last_try_plans,
-            last_try.KeptPlan(
-                position=position,
-                model=model,
-                text=plan_text,
-                function=plan if callable(plan) else None,
-                choices=result.choices,
-                predicates=set(predicates),
-                wins=result.successes,
-                lost=sum(bool(d.get("lost")) for d in result.draws),
-                draws=len(result.draws),
-                unreliable=last_try.unreliable_conditions(result.draws)))
+            self._kept_plan(plan, plan_text, predicates, result, *state))
 
-    def _keep_start_rehearsal(self, plan_text: str,
+    @staticmethod
+    def _kept_plan(plan: Union[str, Callable[[PlanView], Any]], plan_text: str,
+                   predicates: Set[Predicate], result: ProbeJointResult,
+                   position: last_try.Position,
+                   model: Optional[str]) -> last_try.KeptPlan:
+        """What playing a rehearsed plan for real needs."""
+        return last_try.KeptPlan(
+            position=position,
+            model=model,
+            text=plan_text,
+            function=plan if callable(plan) else None,
+            choices=result.choices,
+            predicates=set(predicates),
+            wins=result.successes,
+            lost=sum(bool(d.get("lost")) for d in result.draws),
+            draws=len(result.draws),
+            unreliable=last_try.unreliable_conditions(result.draws))
+
+    def _keep_start_rehearsal(self, plan: Union[str, Callable[[PlanView],
+                                                              Any]],
+                              plan_text: str, predicates: Set[Predicate],
+                              lines: Optional[List[Any]],
                               result: ProbeJointResult) -> None:
         """Record a rehearsal from the level's start, staged or observed before
-        the episode's first step, and say what it means for the level."""
+        the episode's first step, and say what it means for the level.
+
+        ``lines`` has the keys of a plan text's lines.
+        """
         ctx = self._ctx
         if ctx.start_draws_provider is None:
             return
@@ -1887,9 +1900,16 @@ class _ProbeCore(_RolloutCore):
         elif not self._at_level_start():
             return
         knowledge = ctx.knowledge_provider
-        done = StartRehearsal(knowledge() if knowledge else None, plan_text,
+        done = StartRehearsal(knowledge() if knowledge else None,
+                              plan_text,
                               [bool(d["success"]) for d in result.draws],
-                              sum(bool(d.get("lost")) for d in result.draws))
+                              sum(bool(d.get("lost")) for d in result.draws),
+                              lines=lines)
+        if training_check.plays_passed_plan():
+            # The start of an episode of the level: any will do.
+            level = done.knowledge[0] if done.knowledge else 0
+            done.plan = self._kept_plan(plan, plan_text, predicates, result,
+                                        (level, 0, 0), None)
         ctx.start_rehearsals.append(done)
         passed = training_check.passes(done)
         if ctx.level_held is not None and ctx.level_held():
@@ -1901,10 +1921,23 @@ class _ProbeCore(_RolloutCore):
             elif wait is None:
                 text = ("This whole plan passes the check of the level you "
                         "have won: stop, and the next level opens.")
+            elif wait == training_check.play_missing(ctx) and \
+                    training_check.plan_to_play(ctx) is done:
+                text = ("This whole plan passes its rehearsal, but the level "
+                        "stays open until the plan wins for real. " +
+                        training_check.PLAY_IT)
             else:
                 text = ("This whole plan wins in enough draws, but the level "
                         f"you have won stays open: {wait}")
             result.notes.append(text)
+        elif passed and training_check.plan_to_play(ctx) is done and \
+                training_check.plays_passed_plan():
+            result.notes.append(
+                "This whole plan passes its rehearsal. The next level opens "
+                "only after such a plan wins for real. " +
+                training_check.PLAY_IT)
+        elif passed and training_check.play_missing(ctx) is not None:
+            result.notes.append(training_check.play_missing(ctx) or "")
         note = training_check.experiment_note(
             training_check.untested_effects(
                 ctx, self, plan_text, [d.get("params") for d in result.draws]),
@@ -2127,12 +2160,18 @@ class _ProbeCore(_RolloutCore):
             result.paths = path_lines(
                 paths, [bool(d["success"]) for d in result.draws])
             mean_text = "\n".join(self._plan_function_lines(plan, seed))
+            keys = None
         else:
             plan_text = mean_text = plan
             probe_task, sketch_steps, all_predicates, notices = \
                 self._parse_sketch(plan)
+            grounded = _grounded_steps(sketch_steps)
+            keys = [
+                training_check.line_key(step, option)
+                for step, option in zip(sketch_steps, grounded)
+            ]
             result = self._run_joint_draws(probe_task,
-                                           _grounded_steps(sketch_steps),
+                                           grounded,
                                            sketch_steps,
                                            all_predicates,
                                            num_draws,
@@ -2140,7 +2179,8 @@ class _ProbeCore(_RolloutCore):
                                            notices,
                                            changes=changes)
         # Before the rollout below moves the probe on.
-        self._keep_start_rehearsal(plan_text, result)
+        self._keep_start_rehearsal(plan, plan_text, all_predicates, keys,
+                                   result)
         self._keep_for_last_try(plan, plan_text, all_predicates, result)
         # The step-by-step rollout starts from the belief mean when the
         # probe sits on the current observation (run moves it there).
