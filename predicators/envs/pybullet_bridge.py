@@ -1163,6 +1163,21 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
             return False
         return self._end_adjacent(state, left, "end_b", right)
 
+    def _butted_end_to_end(self, state: State, blk_a: Object,
+                           blk_b: Object) -> bool:
+        """The two lying blocks butt end to end, whichever ends meet.
+
+        Each block's end faces are tried, as the curing law does: the
+        gap is measured along the block whose face it is, so between two
+        slightly turned blocks only one side may read inside the window.
+        """
+        if self._stands(state, blk_a) or self._stands(state, blk_b):
+            return False
+        return any(
+            self._end_adjacent(state, first, face, second)
+            for first, second in ((blk_a, blk_b), (blk_b, blk_a))
+            for face in ("end_a", "end_b"))
+
     def _SeatedOn_holds(self, state: State, objects: Sequence[Object]) -> bool:
         """The span block rests on the leg block's top, with the leg under the
         span's footprint."""
@@ -1213,11 +1228,11 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
         standing at each site.
 
         Role-free: any standing block serves as either leg and the
-        lying blocks may form the row in any order, butted in either
-        direction (``NextToEnd`` is directional, right against the
-        left's end_b face, and a row built right-to-left or from a
-        turned block reads the other way round). Symmetric in the two
-        sites.
+        lying blocks may form the row in any order and with either end
+        of a block at each joint. ``NextToEnd`` is not used here: it
+        only reads the left block's end_b face, so it misses a joint
+        where two end_a faces meet, which cures and welds like any
+        other. Symmetric in the two sites.
         """
         site_a, site_b = objects
         if site_a == site_b:
@@ -1230,8 +1245,7 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
         lying = [b for b in blocks if not self._stands(state, b)]
         for chain in itertools.permutations(lying, len(blocks) - self.n_legs):
             if not all(
-                    self._NextToEnd_holds(state, [right, left])
-                    or self._NextToEnd_holds(state, [left, right])
+                    self._butted_end_to_end(state, left, right)
                     for left, right in zip(chain, chain[1:])):
                 continue
             for leg_a in legs_a:

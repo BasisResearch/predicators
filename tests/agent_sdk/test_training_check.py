@@ -8,7 +8,7 @@ from predicators import utils
 from predicators.agent_sdk.belief_probe import BeliefProbe
 from predicators.agent_sdk.tools.context import StartRehearsal
 from predicators.agent_sdk.training_check import ParamRange, WideParam, \
-    effects, passes, wide_params
+    effects, learn_reminder, passes, wide_params
 from tests.agent_sdk.test_belief_probe_joint import _joint_ctx
 from tests.agent_sdk.test_belief_probe_physics_sweep import _block
 
@@ -83,6 +83,40 @@ def test_a_staged_rehearsal_from_the_start_is_what_the_check_reads() -> None:
     ctx.start_rehearsals.clear()
     probe.reset().run(_PLAN, render=False)
     assert not ctx.start_rehearsals
+    utils.reset_config({})
+
+
+def test_a_failing_rehearsal_ends_with_the_reminder_to_learn() -> None:
+    """Under continual_training_learn_prompt a rehearsal from a training
+    level's start that some draws fail ends with what to do about it; one that
+    passes does not, nor does one from a later state."""
+    reminder = "test it in a training experiment, and update the model."
+    fails, wins = (0.3, 0.5, 0.6, 0.495), (0.3, 0.6, 0.7, 0.8)
+    _, probe = _held_probe(fails, [0.1])
+    assert reminder not in probe.reset().run(_PLAN, render=False).text
+    ctx, probe = _held_probe(fails, [0.1])
+    utils.update_config({"continual_training_learn_prompt": True})
+    result = probe.reset().run(_PLAN, render=False)
+    assert result.notes[-1].startswith("2 of 4 draws won, below the bar")
+    assert result.notes[-1].endswith(reminder) and reminder in result.text
+    # A test level keeps no rehearsal from its start, and says nothing.
+    ctx.start_draws_provider = None
+    assert reminder not in probe.reset().run(_PLAN, render=False).text
+    ctx, probe = _held_probe(wins, [0.1])
+    utils.update_config({"continual_training_learn_prompt": True})
+    assert reminder not in probe.reset().run(_PLAN, render=False).text
+
+    def of(won: int, lost: int = 0, num: int = 4, held: bool = True) -> Any:
+        return learn_reminder(
+            StartRehearsal(None, "", [k < won for k in range(num)], lost),
+            held)
+
+    assert "stops the plan" in of(0) and of(0, held=False) is None
+    assert "the won ones" in of(1, held=False)
+    assert of(4, lost=1).startswith("1 of 4 draws lost")
+    # Too few draws to pass, but none that fails.
+    utils.update_config({"belief_joint_draws": 16})
+    assert of(4) is None and of(15, num=16) is None
     utils.reset_config({})
 
 

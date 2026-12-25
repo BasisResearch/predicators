@@ -174,13 +174,32 @@ def joint_order(tool_names: Iterable[str]) -> str:
 
 
 def _hold_end_text() -> str:
-    """What ends the hold of a won training level other than a passing plan
+    """What a won training level without a passing plan calls for: under
+    ``continual_training_learn_prompt`` more learning, else what ends the hold
     (``continual_training_hold_step_share``)."""
     share = float(CFG.continual_training_hold_step_share)
     if share >= 1.0:
-        return render("play_system", "training_hold_to_the_end").strip()
+        text = render("play_system", "training_hold_to_the_end").strip()
+        if CFG.continual_training_learn_prompt:
+            text = render("play_system",
+                          "training_hold_learn").strip() + " " + text
+        return text
+    if CFG.continual_training_learn_prompt:
+        return render("play_system", "training_hold_learn").strip()
     return render("play_system", "training_hold_share",
                   spent=f"{share:.0%}").strip()
+
+
+def _ready_share_text() -> str:
+    """When the gate of a plan that wins in too few draws ends
+    (``continual_training_ready_step_share``); empty under
+    ``continual_training_learn_prompt``."""
+    if CFG.continual_training_learn_prompt:
+        return ""
+    return render(
+        "play_system",
+        "training_ready_share",
+        spent=f"{CFG.continual_training_ready_step_share:.0%}").strip()
 
 
 def render_grammar(tool_names: Iterable[str]) -> str:
@@ -469,12 +488,10 @@ def build_play_system_prompt(
                            lines=str(CFG.continual_plan_function_max_lines)))
             if CFG.continual_training_ready_gate:
                 sections.append(
-                    render(
-                        "play_system",
-                        "training_ready_gate",
-                        win=f"{CFG.continual_training_win_share:.0%}",
-                        spent=f"{CFG.continual_training_ready_step_share:.0%}")
-                )
+                    render("play_system",
+                           "training_ready_gate",
+                           win=f"{CFG.continual_training_win_share:.0%}",
+                           otherwise=_ready_share_text()).rstrip())
             if CFG.continual_training_whole_plan_check:
                 sections.append(
                     render("play_system",
@@ -483,6 +500,8 @@ def build_play_system_prompt(
                            draws_vary=render(
                                "play_system", "start_draws_exact" if
                                exact_start else "start_draws_noisy").strip(),
+                           only=("" if CFG.continual_training_learn_prompt else
+                                 "only "),
                            otherwise=_hold_end_text()))
                 if CFG.continual_goal_conditions_check:
                     sections.append(render("play_system", "goal_conditions"))

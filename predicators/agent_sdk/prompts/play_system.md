@@ -397,6 +397,9 @@ The draws that do not win are worlds your data still allow: read what separates 
 A plan that no draw wins is an experiment and passes.
 Then update the model and rehearse the winning plan again.
 The test level is harder than the training level, so a plan that barely passes here will not pass there.
+__OTHERWISE__
+
+<!-- section: training_ready_share -->
 After __SPENT__ of the run's steps any plan passes.
 
 <!-- section: training_whole_plan_check -->
@@ -404,7 +407,7 @@ After __SPENT__ of the run's steps any plan passes.
 
 You may reach a training level's goal with short requests, one after another, and with experiments between them.
 The test level needs more: a plan that works from its start.
-So after a training win the next level opens only when one whole plan wins in a rehearsal from that training level's start, on your model as it is then: in __WIN__ of the draws, with no draw lost.
+So after a training win the next level opens __ONLY__when one whole plan wins in a rehearsal from that training level's start, on your model as it is then: in __WIN__ of the draws, with no draw lost.
 The plan can be the lines you ran, joined together, or another plan, or a plan function.
 Rehearse it with `print(sim.reset().run(plan))`; its draws vary __DRAWS_VARY__.
 When no plan passes, the level stays open and the win stays recorded: reset it, run experiments, improve your model and rehearse again.
@@ -446,6 +449,11 @@ So keep enough of it for the test level.
 When no plan has passed after __SPENT__ of the run's steps, no more real steps are possible on this level, and the next level opens once you stop.
 That is a last way out: you then take a model to the test level that has not shown it can plan the way there, and no experiment there can repair it.
 The checks of the test level stay the same.
+
+<!-- section: training_hold_learn -->
+If no plan passes, your model is still wrong or unsure about something the plan needs.
+Find what makes the failed draws differ from the won ones, run a training experiment that tells them apart, and update the model.
+Raise the share of won draws with new recordings, not by narrowing ranges without evidence.
 
 <!-- section: wait_check -->
 On a test level the harness rehearses a `Wait` request of __STEPS__ steps or more on your model when you did not, and checks the real outcome against that rehearsal in the same way.
