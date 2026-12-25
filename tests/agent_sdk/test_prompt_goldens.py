@@ -502,7 +502,9 @@ def test_golden_continual_system_ablation(arm):
         shared = render("play_system",
                         "rehearsal_reliability",
                         state_rehearsal=render("play_system",
-                                               "state_rehearsal_joint"))
+                                               "state_rehearsal_joint",
+                                               states="plausible starting "
+                                               "states"))
         assert shared in text
         assert shared in play_prompts.build_play_system_prompt(tools)
         restriction = ("do not fit, edit, or substitute a hand-built "
@@ -551,6 +553,7 @@ def test_the_prompt_says_when_the_first_observation_is_exact(
         "belief_joint_draws": 16,
         "continual_rehearsal_gate": True,
         "continual_rehearsal_safe_plan": True,
+        "continual_training_whole_plan_check": True,
         "continual_exact_first_observation": exact,
     })
     tools = play_tool_names(CONTINUAL_TOOL_NAMES)
@@ -575,6 +578,17 @@ def test_the_prompt_says_when_the_first_observation_is_exact(
             (not exact)
         assert ("are exact in the first observation only" in text) == \
             (exact and bool(scalar))
+        # What the draws of a rehearsal vary: never where the bodies of an
+        # exact start stand.
+        assert ("where the bodies start" in text) == (not exact)
+        assert ("every draw starts from the exact first observation"
+                in text) == exact
+        assert ("starting state" in text) == (not exact)
+        assert text.count("at a level's start)") == 2 * int(exact)
+        frozen = play_prompts.build_play_system_prompt(
+            tools, frozen_section="The model is fixed.")
+        assert ("plausible starting poses" in frozen) == (not exact)
+        assert ("plausible poses of what has moved" in frozen) == exact
     utils.reset_config({})
 
 

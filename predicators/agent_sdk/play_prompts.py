@@ -318,6 +318,8 @@ def build_play_system_prompt(
         observations,
     ]
     noise = ObservationNoise.from_cfg()
+    # Rehearsals from a level's start then all begin in the same state.
+    exact_start = noise.enabled and noise.exact_first
     if noise.enabled and noise.declared:
         sections.append(
             render(
@@ -373,6 +375,8 @@ def build_play_system_prompt(
         sections.append(
             render("play_system",
                    "workflow_frozen",
+                   poses=("poses of what has moved"
+                          if exact_start else "starting poses"),
                    final_rehearsal=final_rehearsal))
     elif point_estimate:
         declared = CFG.agent_sim_learn_declared_params_only
@@ -417,8 +421,12 @@ def build_play_system_prompt(
                 render("play_system",
                        "rehearsal_reliability",
                        state_rehearsal=render(
-                           "play_system", "state_rehearsal_joint"
-                           if joint else "state_rehearsal_legacy")))
+                           "play_system",
+                           "state_rehearsal_joint",
+                           states=("plausible current states (the exact one "
+                                   "at a level's start)" if exact_start else
+                                   "plausible starting states")) if joint else
+                       render("play_system", "state_rehearsal_legacy")))
         if oracle_dynamics:
             sections.append(render("play_system", "oracle_discrepancies"))
         if CFG.continual_require_model_on_test:
@@ -490,6 +498,9 @@ def build_play_system_prompt(
                         "play_system",
                         "training_whole_plan_check",
                         win=f"{CFG.continual_training_win_share:.0%}",
+                        draws_vary=render(
+                            "play_system", "start_draws_exact"
+                            if exact_start else "start_draws_noisy").strip(),
                         only=("" if CFG.continual_training_learn_prompt else
                               "only "),
                         play=(render("play_system",
@@ -592,9 +603,16 @@ def build_play_system_prompt(
             _loaded(_built("scene_refs"), "scene_refs_loaded") if scene_built
             else "twin_scene_refs" if scene_package else "base_sim_refs",
             ref_listing="\n".join(f"- `{r}`" for r in base_sim_refs)))
-        robustness = render(
-            "play_system", "robustness_point_estimate" if point_estimate else
-            "robustness_joint" if joint else "robustness_uncertainty")
+        if joint and not point_estimate:
+            robustness = render(
+                "play_system",
+                "robustness_joint",
+                state=("current state (exact at a level's start)"
+                       if exact_start else "starting state"))
+        else:
+            robustness = render(
+                "play_system", "robustness_point_estimate"
+                if point_estimate else "robustness_uncertainty")
         # The probe refuses physics_sweep without uncertainty decisions.
         if point_estimate:
             sweep_verdict = ""
