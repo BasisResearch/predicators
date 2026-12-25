@@ -219,6 +219,7 @@ The protocol namespace, offered to every arm:
 - `env.reset(note=None)`: restart the current level. One step plus one reset.
   Refused on a level without resets (`ResetUnavailable`); nothing is charged then.
 - `give_up(note)`: give up: end the run for this env and forfeit every remaining level.
+  Under `continual_last_try` (off by default) the first give-up on a test level plays the best rehearsed plan once (`agent_sdk/last_try.py`), and the scorecard's `last_try` says how it ended.
 
 The skill library, offered to our agent and to the skill-using baselines.
 The names follow the paper's usage: a skill controller is invoked, a plan is executed by invoking its skills in order, and a primitive action is stepped.

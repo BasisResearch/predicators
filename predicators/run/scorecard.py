@@ -98,6 +98,10 @@ class LevelCard:
     # The agent's conditions its recordings had not tested by then
     # (continual_goal_conditions_check); empty otherwise.
     opened_untested: str = ""
+    # Under continual_last_try: the plan played when the agent gave up, its
+    # rehearsal's wins and losses, and how it ended ("won", "lost", "neither",
+    # or "started" when the run was cut off in it); None without a try.
+    last_try: Optional[Dict[str, Any]] = None
 
     @property
     def current_episode(self) -> Optional[EpisodeRecord]:

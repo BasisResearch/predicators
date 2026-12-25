@@ -600,6 +600,15 @@ class ProtocolSession:
         agent's conditions that still held it."""
         self._run.release_level(unproven, untested)
 
+    def record_last_try(self, record: Dict[str, Any]) -> None:
+        """Keep on the scorecard, at once, what the try before a give-up played
+        and how it ended (``continual_last_try``)."""
+        self._run.record_last_try(record)
+
+    def last_try_used(self) -> bool:
+        """Whether the run has had its try before a give-up, on any level."""
+        return any(lv.last_try is not None for lv in self._run.card.levels)
+
     def check_caps(self) -> None:
         """End the run when its steps or its time are used up, for a player
         that works on without an environment step."""
@@ -1145,6 +1154,19 @@ class ContinualRun:
         if untested:
             logging.info("[Continual] won level %d: conditions untested: %s",
                          lv.index + 1, untested)
+        self._flush()
+
+    def record_last_try(self, record: Dict[str, Any]) -> None:
+        """Set the level's ``last_try`` record and write the scorecard."""
+        # The level may have ended in the try, so its card is read directly.
+        _, lv = self._require_level()
+        lv.last_try = dict(record)
+        self._index({
+            "event": "last_try",
+            "episode": self._episode_index(),
+            "level_steps": lv.steps,
+            **record,
+        })
         self._flush()
 
     def _raw_step_problem(self, runner: EpisodeRunner,
