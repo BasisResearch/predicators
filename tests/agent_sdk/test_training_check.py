@@ -8,7 +8,7 @@ from predicators import utils
 from predicators.agent_sdk.belief_probe import BeliefProbe
 from predicators.agent_sdk.tools.context import StartRehearsal
 from predicators.agent_sdk.training_check import ParamRange, WideParam, \
-    effects, learn_reminder, passes, wide_params
+    effects, learn_reminder, passes, wide_params, won_with_lines
 from tests.agent_sdk.test_belief_probe_joint import _joint_ctx
 from tests.agent_sdk.test_belief_probe_physics_sweep import _block
 
@@ -84,6 +84,38 @@ def test_a_staged_rehearsal_from_the_start_is_what_the_check_reads() -> None:
     probe.reset().run(_PLAN, render=False)
     assert not ctx.start_rehearsals
     utils.reset_config({})
+
+
+def test_only_the_plan_s_own_lines_count_as_its_win() -> None:
+    """An episode won with a plan's lines from its first step counts, also when
+    the win comes before the last line; one with raw steps, a failed skill,
+    other values or another end of a Wait does not."""
+
+    def ran(skill: str, value: float, steps: int, **other: Any) -> Any:
+        return {
+            "event": "invoke",
+            "episode": 3,
+            "skill": skill,
+            "params": [value],
+            "steps": steps,
+            "status": "succeeded",
+            "expected": [],
+            **other
+        }
+
+    plan = [("Push(a)", (0.5, ), None), ("Wait(r)", (9.0, ), [["Up(a)"], []]),
+            ("Push(b)", (0.1, ), None)]
+    push = ran("Push(a)", 0.5, 10)
+    wait = ran("Wait(r)", 9.0, 4, expected=["Up(a)"], status="interrupted")
+    assert won_with_lines(plan, [push, wait], {3: 14})
+    assert not won_with_lines(plan, [push, wait], {})
+    assert not won_with_lines(plan, [push, wait], {4: 14})
+    assert not won_with_lines(plan, [push, wait], {3: 15})
+    assert not won_with_lines(plan, [wait], {3: 4})
+    for wrong in (ran("Push(a)", 0.6,
+                      10), ran("Push(a)", 0.5, 10, status="failed")):
+        assert not won_with_lines(plan, [wrong, wait], {3: 14})
+    assert not won_with_lines(plan, [push, ran("Wait(r)", 9.0, 4)], {3: 14})
 
 
 def test_a_failing_rehearsal_ends_with_the_reminder_to_learn() -> None:

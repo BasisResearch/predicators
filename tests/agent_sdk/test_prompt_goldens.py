@@ -606,6 +606,37 @@ def test_the_run_rules_speak_of_time_only_under_a_limit(advice: bool) -> None:
     assert "reset availability, and any episode horizon" in free
 
 
+def test_the_prompt_says_a_passed_plan_must_win_for_real() -> None:
+    """Under continual_training_play_passed_plan the section on won training
+    levels adds the real play, and nothing else changes."""
+    config = {
+        "approach": "agent_continual_from_assets",
+        "continual_rehearsal_gate": True,
+        "continual_obs_noise_position": 0.005,
+        "belief_joint_draws": 16,
+        "continual_uncertainty_decisions": True,
+        "continual_training_whole_plan_check": True,
+        "continual_training_learn_prompt": True,
+    }
+    tools = ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES)
+
+    def prompt(play: bool) -> str:
+        utils.reset_config({
+            **config, "continual_training_play_passed_plan":
+            play
+        })
+        return play_prompts.build_play_system_prompt(tools)
+
+    without, told = prompt(False), prompt(True)
+    start = told.index("That plan must then also win for real")
+    last = "is not played again."
+    end = told.index(last, start) + len(last) + 1
+    assert "`play_passed_plan` resets the level" in told[start:end]
+    assert " ".join((told[:start] + told[end:]).split()) == \
+        " ".join(without.split())
+    utils.reset_config({})
+
+
 def test_the_learn_prompt_names_no_share_of_the_steps() -> None:
     """Under continual_training_learn_prompt the agent hears what a failing
     plan calls for, and of no share of the run's steps that lets one pass or

@@ -408,7 +408,7 @@ After __SPENT__ of the run's steps any plan passes.
 You may reach a training level's goal with short requests, one after another, and with experiments between them.
 The test level needs more: a plan that works from its start.
 So after a training win the next level opens __ONLY__when one whole plan wins in a rehearsal from that training level's start, on your model as it is then: in __WIN__ of the draws, with no draw lost.
-The plan can be the lines you ran, joined together, or another plan, or a plan function.
+__PLAY__The plan can be the lines you ran, joined together, or another plan, or a plan function.
 Rehearse it with `print(sim.reset().run(plan))`; its draws vary the parameters and where the bodies start.
 When no plan passes, the level stays open and the win stays recorded: reset it, run experiments, improve your model and rehearse again.
 Each step still counts against the run's budget.
@@ -434,6 +434,11 @@ You may lose on purpose there, and your win stays recorded.
 When you cannot test a condition, say why, and how far your tests went, in a dict `REASONS = {"<condition>": "<why>"}` in the same file.
 That a milder test did not show it is not a reason.
 The conditions must also agree with how your episodes ended.
+
+<!-- section: training_play_passed -->
+That plan must then also win for real: `play_passed_plan` resets the level and plays it from the start.
+If it does not win, your model is wrong about that plan: the recording is kept, so update your model with it and rehearse again.
+A plan that has already won for real from the start is not played again.
 
 <!-- section: training_hold_to_the_end -->
 No other way leads to the next level: when the run's budget runs out first, the run ends here.

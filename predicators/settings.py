@@ -272,6 +272,17 @@ class GlobalSettings:
     # Bridge seed 0 won training at step 949, had no plan that passed, and
     # sent 71 Waits of 120 steps to open the test level.
     continual_training_learn_prompt = False
+    # Whether the plan that passes such a rehearsal must also win in the real
+    # level, from its start, before the next level opens. The agent calls
+    # play_passed_plan, which resets the level and plays the plan as it was
+    # rehearsed. A plan whose lines already won an episode from its first step
+    # is not played again. When the plan does not win, its recording is kept
+    # and no plan counts until the model or its fit changes. The share of the
+    # steps above still ends the hold. Needs
+    # continual_training_whole_plan_check. Round es3's Fan seed 2 won training
+    # by correcting as it went, then left with a plan that won 15 of 16 draws
+    # of its model and none of 16 with the real physics.
+    continual_training_play_passed_plan = False
     # Whether the agent also writes the conditions for winning and losing as
     # predicates (goal_conditions.py), and the last won training level is held
     # until its recordings show each of them both true and false, or the agent
