@@ -128,6 +128,13 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
     # Where the target stands on the long training deck, against its place on
     # the other training course.
     train_long_deck_target_shift: ClassVar[float] = -0.06
+    # Without its fence the training course keeps clear of the fan housings
+    # by more than a ball's width. Closer than that, a housing beside a deck
+    # stops the ball like a fence. The course moves along x by this shift, and
+    # its decks end at this x and begin at this y.
+    train_open_shift: ClassVar[float] = 0.08
+    train_open_end_x: ClassVar[float] = 1.47
+    train_open_near_y: ClassVar[float] = 1.35
 
     # =========================================================================
     # DERIVED/CALCULATED VALUES
@@ -1002,6 +1009,9 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
         deck, ramp and second deck, and the ramp's drop, in metres."""
         start, ramp = CFG.fan_train_start_length, CFG.fan_train_ramp_length
         if start == ramp == CFG.fan_train_ramp_rise == 0:
+            if CFG.fan_train_open_edges:
+                raise ValueError("Open training edges require a fan train "
+                                 "start length and ramp length")
             return [(0.51, 0.32), (0.87, 0.40),
                     (1.26, 0.38)], CFG.fan_ramp_rise
         if not 0.14 <= start <= 0.32:
@@ -1012,7 +1022,11 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
         if not 0.0 < rise <= 0.004:
             raise ValueError("Fan train ramp rise must be in (0, 0.004]")
         # The fence stands at x = 0.35 and 1.45, as around the other course.
-        edges = [0.35, 0.35 + start, 0.35 + start + ramp, 1.45]
+        lo_x, hi_x = 0.35, 1.45
+        if CFG.fan_train_open_edges:
+            lo_x += PyBulletFanEnv.train_open_shift
+            hi_x = PyBulletFanEnv.train_open_end_x
+        edges = [lo_x, lo_x + start, lo_x + start + ramp, hi_x]
         return [((lo + hi) / 2, hi - lo)
                 for lo, hi in zip(edges, edges[1:])], rise
 
@@ -1140,10 +1154,14 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
             else:
                 (first, ramp, second), rise = self._train_course()
                 top = self.table_height + rise
-                initial[self._platforms[0]] = slab(first[0], 1.65, first[1],
-                                                   0.70, top, top / 2)
-                initial[self._platforms[1]] = slab(second[0], 1.65, second[1],
-                                                   0.70, self.table_height,
+                near_y = (self.train_open_near_y
+                          if CFG.fan_train_open_edges else 1.30)
+                ramp_y, ramp_width = (near_y + 2.00) / 2, 2.00 - near_y
+                initial[self._platforms[0]] = slab(first[0], ramp_y, first[1],
+                                                   ramp_width, top, top / 2)
+                initial[self._platforms[1]] = slab(second[0], ramp_y,
+                                                   second[1], ramp_width,
+                                                   self.table_height,
                                                    self.table_height / 2)
                 initial[self._boundaries[1]] = slab(
                     1.45, 1.65, 0.002, 0.70, self.boundary_wall_height,
@@ -1152,15 +1170,19 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
                     initial[self._boundaries[i]] = slab(
                         0.90, y, 1.10, 0.002, self.boundary_wall_height,
                         self.table_height + self.boundary_wall_height / 2)
-                ramp_width = 0.70
+                if CFG.fan_train_open_edges:
+                    for boundary in self._boundaries:
+                        del initial[boundary]
                 if CFG.fan_train_start_length > 0:
                     # The ball starts in the middle of the short deck. The
                     # target stands far from both the ramp and the fence, so
                     # that a ball from either side needs a long free roll.
                     initial[self._ball]["x"] = first[0]
                     turn_x += self.train_long_deck_target_shift
+                    if CFG.fan_train_open_edges:
+                        turn_x += self.train_open_shift
             initial[self._platforms[3]] = dict(slab(
-                ramp[0], start_y if transfer else 1.65, ramp[1], ramp_width,
+                ramp[0], start_y if transfer else ramp_y, ramp[1], ramp_width,
                 top, top / 2),
                                                rise=rise)
             initial[self._ball]["z"] += rise * (2 if ramp2 > 0 else 1)

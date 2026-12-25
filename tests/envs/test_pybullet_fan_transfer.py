@@ -180,6 +180,80 @@ def test_short_push_ends_in_a_long_roll_on_the_long_training_deck():
         p.disconnect(client)
 
 
+def test_open_training_edges_leave_the_test_level_alone():
+    """Without its fence the training course keeps its ball, ramp and target at
+    the same distances, and nothing changes on the test level."""
+    old_env, old_train, old_test = _general_fan_env("fan_v4_general")
+    p.disconnect(old_env._physics_client_id)
+    env, train, test = _general_fan_env("fan_v5_general")
+    try:
+        before, after = _features(old_test), _features(test)
+        assert before.keys() == after.keys()
+        for name, values in before.items():
+            assert np.array_equal(values, after[name]), name
+        before, after = _features(old_train), _features(train)
+        assert not [n for n in after if n.startswith("boundary")]
+        assert {n
+                for n in before if n not in after} == {
+                    "boundary_left", "boundary_right", "boundary_down",
+                    "boundary_up"
+                }
+        old, new = ({o.name: o for o in s} for s in (old_train, train))
+        for name in ("ball", "platform_0", "ramp_0", "target"):
+            assert np.isclose(
+                train.get(new[name], "x") - old_train.get(old[name], "x"),
+                env.train_open_shift)
+        for name in ("ball", "target"):
+            assert train.get(new[name], "y") == old_train.get(old[name], "y")
+    finally:
+        p.disconnect(env._physics_client_id)
+
+
+@pytest.mark.parametrize("side", range(4))
+def test_ball_falls_off_every_open_training_edge(side):
+    """No fan housing beside a deck stops the ball, and a fall ends the episode
+    as a loss."""
+    env, _, _ = _general_fan_env("fan_v5_general")
+    evaluator = env.get_train_tasks()[0].evaluator
+    assert evaluator is not None
+    dx, dy = [(1, 0), (-1, 0), (0, 1), (0, -1)][side]
+    try:
+        start = env.reset("train", 0).copy()
+        decks = [o for o in start if o.type.name == "platform"]
+        spans = {}
+        for axis in "xy":
+            ends = [(start.get(o, axis) - start.get(o, axis + "_len") / 2,
+                     start.get(o, axis) + start.get(o, axis + "_len") / 2)
+                    for o in decks]
+            spans[axis] = min(e[0] for e in ends), max(e[1] for e in ends)
+        inset = env.ball_radius
+        along = "y" if dx else "x"
+        low, high = spans[along]
+        for place in np.linspace(low + inset, high - inset, 5):
+            state = start.copy()
+            axis, sign = ("x", dx) if dx else ("y", dy)
+            edge = spans[axis][1 if sign > 0 else 0]
+            state.set(env._ball, axis, edge - sign * inset)
+            state.set(env._ball, along, place)
+            state.set(env._ball, "z", 0.442)
+            state.set(env._switches[side], "is_on", 1.0)
+            for _ in range(120):
+                state = env.simulate(state, _noop(state))
+                if evaluator.lost(state):
+                    break
+            assert evaluator.lost(state), (axis, sign, place)
+            assert evaluator.terminated(state)
+    finally:
+        p.disconnect(env._physics_client_id)
+
+
+def test_open_training_edges_need_the_short_course():
+    """The open course is laid out for the short deck and ramp only."""
+    utils.reset_config({"env": "pybullet_fan", "fan_train_open_edges": True})
+    with pytest.raises(ValueError):
+        PyBulletFanEnv._train_course()
+
+
 @pytest.mark.parametrize("name,value", [("fan_train_start_length", 0.16),
                                         ("fan_train_ramp_length", 0.05),
                                         ("fan_train_ramp_rise", 0.002)])
