@@ -1615,9 +1615,13 @@ def build_continual_tools(
                  if len(rehearsal.mean_states) >= line else None)
         if ctx.supplied_simulator:
             # The draws differ in their start state and planner seed alone,
-            # and nothing changes the simulator.
+            # and nothing changes the simulator. At a level's exact first
+            # observation the start state is the same in every draw.
+            varied = ("the planner seed and, once something has moved, the "
+                      "start state" if noise.exact_first else
+                      "the start state and the planner seed")
             return text + (
-                " The draws vary the start state and the planner seed, and "
+                f" The draws vary {varied}, and "
                 "they stay as they are: the simulator did not predict this "
                 "step, so weigh that before you rely on its rehearsal of a "
                 "step like it.")

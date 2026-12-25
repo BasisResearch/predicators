@@ -200,7 +200,7 @@ Rehearse at the current state estimate and the declared parameter values.
 3. Rehearse candidate actions in `sim` before spending real steps.
    `sim` runs the real skill controllers on the model, so whether a grasp pose is reachable, a path is collision-free or a lift holds is checkable before acting.
    A skill that fails in `sim` reports the controller's diagnostic; the real environment withholds it.
-   Rehearse plausible starting poses and declared parameter ranges where supported.
+   Rehearse plausible __POSES__ and declared parameter ranges where supported.
    __FINAL_REHEARSAL__
 4. Act with explicit expected outcomes when your predicate vocabulary supports them.
    Inspect the result and divergences, then update your plan, predicates and journal from that evidence; the model itself does not change.
@@ -409,10 +409,16 @@ You may reach a training level's goal with short requests, one after another, an
 The test level needs more: a plan that works from its start.
 So after a training win the next level opens __ONLY__when one whole plan wins in a rehearsal from that training level's start, on your model as it is then: in __WIN__ of the draws, with no draw lost.
 The plan can be the lines you ran, joined together, or another plan, or a plan function.
-Rehearse it with `print(sim.reset().run(plan))`; its draws vary the parameters and where the bodies start.
+Rehearse it with `print(sim.reset().run(plan))`; its draws vary __DRAWS_VARY__.
 When no plan passes, the level stays open and the win stays recorded: reset it, run experiments, improve your model and rehearse again.
 Each step still counts against the run's budget.
 __OTHERWISE__
+
+<!-- section: start_draws_noisy -->
+the parameters and where the bodies start
+
+<!-- section: start_draws_exact -->
+the parameters, the randomness of the motion planner and, where a plan function reads positions as it runs, the noise of those readings, while every draw starts from the exact first observation
 
 <!-- section: goal_conditions -->
 ### Conditions for winning and losing
@@ -1150,7 +1156,7 @@ Rehearse plausible starting states with `belief_draws` and controller variabilit
 Use parameter sweeps only when the model has a supported uncertainty range; they cannot detect an omitted mechanism or an incorrect scene.
 
 <!-- section: state_rehearsal_joint -->
-`sim.run(plan)` covers plausible starting states, controller variability and uncertain parameter values, with the model memory they imply, in one estimate.
+`sim.run(plan)` covers __STATES__, controller variability and uncertain parameter values, with the model memory they imply, in one estimate.
 `sim.run(plan, physics_sweep=True)` stress-tests each parameter at the ends of its 95% interval: it locates failure boundaries, carries no probability, and cannot detect an omitted mechanism or an incorrect scene.
 
 <!-- section: refine_cell_legacy -->
@@ -1160,7 +1166,7 @@ Use parameter sweeps only when the model has a supported uncertainty range; they
 `sim.refine(plan, require_goal=True)` searches skill parameters from the belief mean, scores up to __REFINE_CANDIDATES__ proposals on the joint draws, and returns the best with its P-hat on fresh draws; `sim.run(plan)` rehearses a plan on the joint draws, and `sim.run(plan, draws=0)` runs it once from the belief mean.
 
 <!-- section: robustness_joint -->
-| Check robustness | `sim.run(plan)` reports P-hat over the joint draws of the belief: parameters, starting state and model memory. `sim.run(plan, physics_sweep=True)` stress-tests the ends of each parameter's interval. With declared observation noise, `sim.belief()` reports the pose belief. These checks are conditional on the model. |
+| Check robustness | `sim.run(plan)` reports P-hat over the joint draws of the belief: parameters, __STATE__ and model memory. `sim.run(plan, physics_sweep=True)` stress-tests the ends of each parameter's interval. With declared observation noise, `sim.belief()` reports the pose belief. These checks are conditional on the model. |
 
 <!-- section: robustness_oracle_joint -->
 | Check robustness | Physical parameters are supplied and fixed; do not request `physics_sweep=True` or invent parameter ranges. `sim.run(plan)` reports P-hat over draws of the state belief, with controller variability. With declared observation noise, `sim.belief()` reports the pose belief. These checks remain conditional on scene and state reconstruction. |
