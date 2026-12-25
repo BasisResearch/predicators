@@ -1643,6 +1643,9 @@ class GlobalSettings:
     # The drop of that short training ramp, in metres. At 0 it drops by
     # fan_ramp_rise, like the ramps of the test course.
     fan_train_ramp_rise = 0.0
+    # Leave out the fence around the training course, so a ball that overshoots
+    # falls, as on the test course. The test course does not depend on it.
+    fan_train_open_edges = False
     # Mirror the test course left to right: its first ramp then descends
     # toward -x, the opposite of the training level's ramp.
     fan_test_mirror_x = False
