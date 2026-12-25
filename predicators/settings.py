@@ -2573,6 +2573,16 @@ class GlobalSettings:
     # second. A finished bridge keeps creeping in idle play, so the
     # settle is a fixed time and never a wait for rest.
     bridge_goal_settle_substeps = 60
+    # Test level only: the two legs already stand on the site pads.
+    bridge_test_legs_at_sites = False
+    # Test level only: a cabinet hangs over one site, drawn per task, and
+    # the gap between the sites, so that at the seat the hand has room only
+    # over the block at the other end of the row. Training keeps the open
+    # table.
+    bridge_test_cabinet = False
+    # A glued row that is dropped breaks at every joint, on training and test
+    # levels; on a test level that also loses the level.
+    bridge_drop_breaks = False
 
     # Balance2 (the bridge scene with one narrow fixed leg): span counts
     # for the train/test task distributions; the body pool is their max.

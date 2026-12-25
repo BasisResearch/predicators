@@ -140,6 +140,23 @@ class PyBulletBridgeBaseEnv(PyBulletEnv):
     site_half_extents: ClassVar[Tuple[float, float,
                                       float]] = (0.045, 0.045, 0.0001)
 
+    # The cabinet of CFG.bridge_test_cabinet: a cupboard above the seat and
+    # the back panel that carries it, both fixed. It covers the gap between
+    # the sites and one of the two sites, drawn per task, so only the block
+    # over the other site has room for the hand. (x_len, y_len, z_len) of
+    # each part; y and z are part centres, and x is cabinet_x_offset from
+    # the middle of the two sites, towards the covered one.
+    cabinet_top_dims: ClassVar[Tuple[float, float, float]] = (0.30, 0.21, 0.12)
+    cabinet_x_offset: ClassVar[float] = 0.06
+    cabinet_top_y: ClassVar[float] = 1.365
+    cabinet_top_z: ClassVar[float] = 0.67
+    cabinet_back_dims: ClassVar[Tuple[float, float,
+                                      float]] = (0.30, 0.02, 0.21)
+    cabinet_back_y: ClassVar[float] = 1.46
+    cabinet_back_z: ClassVar[float] = 0.505
+    cabinet_color: ClassVar[Tuple[float, float, float,
+                                  float]] = (0.55, 0.60, 0.58, 1.0)
+
     # Colors
     # Fixed muted slate for the site pads (reads as a "marked spot" on
     # the pale wood table without shouting).
@@ -208,6 +225,9 @@ class PyBulletBridgeBaseEnv(PyBulletEnv):
                         sim_features=["id"],
                         angular_features=["rot"])
     _site_type = Type("site", ["x", "y", "z"], sim_features=["id"])
+    _cabinet_type = Type("cabinet",
+                         ["x", "y", "z", "x_len", "y_len", "z_len"],
+                         sim_features=["id"])
 
     @classmethod
     def _span_pool_size(cls) -> int:
@@ -246,6 +266,11 @@ class PyBulletBridgeBaseEnv(PyBulletEnv):
         # Glue bottle and the two leg sites.
         self._bottle = Object("bottle", self._bottle_type)
         self._sites = [Object(f"site{i}", self._site_type) for i in range(2)]
+        # The cabinet's two parts; only a test state holds them.
+        self._cabinet_parts: List[Object] = [
+            Object("cabinet_top", self._cabinet_type),
+            Object("cabinet_back", self._cabinet_type)
+        ] if CFG.bridge_test_cabinet else []
 
         # Glue-patch visual bodies: block name -> face -> body id.
         self._glue_patch_ids: Dict[str, Dict[str, int]] = {}
@@ -254,10 +279,13 @@ class PyBulletBridgeBaseEnv(PyBulletEnv):
 
     @property
     def types(self) -> Set[Type]:
-        return {
+        types = {
             self._robot_type, self._block_type, self._bottle_type,
             self._site_type
         }
+        if CFG.bridge_test_cabinet:
+            types.add(self._cabinet_type)
+        return types
 
     # -------------------------------------------------------------------------
     # PyBullet Initialization
@@ -319,6 +347,21 @@ class PyBulletBridgeBaseEnv(PyBulletEnv):
             site_ids.append(site_id)
         bodies["site_ids"] = site_ids
 
+        # The cabinet's parts, parked out of view until a state holds them.
+        if CFG.bridge_test_cabinet:
+            bodies["cabinet_ids"] = [
+                create_pybullet_block(
+                    color=cls.cabinet_color,
+                    half_extents=(dims[0] / 2, dims[1] / 2, dims[2] / 2),
+                    mass=0,
+                    friction=0.5,
+                    position=(cls._out_of_view_xy[0], cls._out_of_view_xy[1],
+                              -2.0 - i),
+                    physics_client_id=physics_client_id)
+                for i, dims in enumerate((cls.cabinet_top_dims,
+                                          cls.cabinet_back_dims))
+            ]
+
         # Wet-glue visual patches: one per block face, collision-free
         # (baseCollisionShapeIndex=-1), parked out of view when dry.
         # PyBullet can't tint one face of a single-shape body, so these
@@ -357,6 +400,8 @@ class PyBulletBridgeBaseEnv(PyBulletEnv):
         self._bottle.id = pybullet_bodies["bottle_id"]
         for i, site in enumerate(self._sites):
             site.id = pybullet_bodies["site_ids"][i]
+        for i, part in enumerate(self._cabinet_parts):
+            part.id = pybullet_bodies["cabinet_ids"][i]
         self._glue_patch_ids = {
             blk.name:
             dict(zip(GLUE_FACES, pybullet_bodies["glue_patch_ids"][i]))
@@ -485,6 +530,10 @@ class PyBulletBridgeBaseEnv(PyBulletEnv):
                 return self.block_half_extents[1]
             if feature == "half_z":
                 return self.block_half_extents[2]
+        if obj.type == self._cabinet_type:
+            dims = (self.cabinet_top_dims if obj.name == "cabinet_top" else
+                    self.cabinet_back_dims)
+            return dims[("x_len", "y_len", "z_len").index(feature)]
         raise ValueError(f"Unknown feature {feature} for object {obj}.")
 
     def _is_block(self, obj: Object) -> bool:
@@ -588,8 +637,13 @@ class PyBulletBridgeBaseEnv(PyBulletEnv):
         # Wet-glue patch visuals.
         self._update_glue_patches(state)
 
-        # Move irrelevant blocks out of view.
+        # Move irrelevant blocks and cabinet parts out of view.
         oov_x, oov_y = self._out_of_view_xy
+        for i, part in enumerate(self._cabinet_parts):
+            if part not in state.data and part.id is not None:
+                update_object(part.id,
+                              position=(oov_x, oov_y, -2.0 - i),
+                              physics_client_id=self._physics_client_id)
         in_state = set(blocks)
         for i, blk in enumerate(self._blocks):
             if blk not in in_state and blk.id is not None:

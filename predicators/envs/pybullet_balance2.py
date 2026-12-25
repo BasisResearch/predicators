@@ -395,29 +395,6 @@ class PyBulletBalance2Env(PyBulletBalance2BaseEnv, PyBulletBridgeEnv):
         super()._domain_specific_step()
         self._break_fallen_assemblies()
 
-    def _weld_components(self) -> List[Set[int]]:
-        """The glued assemblies, as sets of body ids."""
-        adjacency: Dict[int, Set[int]] = {}
-        for key in self._weld_constraints:
-            body_a, body_b = tuple(key)
-            adjacency.setdefault(body_a, set()).add(body_b)
-            adjacency.setdefault(body_b, set()).add(body_a)
-        components: List[Set[int]] = []
-        seen: Set[int] = set()
-        for root in adjacency:
-            if root in seen:
-                continue
-            component = {root}
-            frontier = [root]
-            while frontier:
-                for nxt in adjacency[frontier.pop()]:
-                    if nxt not in component:
-                        component.add(nxt)
-                        frontier.append(nxt)
-            seen |= component
-            components.append(component)
-        return components
-
     def _break_fallen_assemblies(self) -> None:
         """Break every joint of a glued assembly that has a falling block (see
         ``fallen_blocks``; none counts while the robot holds a block).
@@ -431,28 +408,9 @@ class PyBulletBalance2Env(PyBulletBalance2BaseEnv, PyBulletBridgeEnv):
         fallen = set(fallen_blocks(state))
         if not fallen:
             return
-        by_id = {blk.id: blk for blk in state.get_objects(self._block_type)}
         for component in self._weld_components():
-            members = [by_id[body] for body in component if body in by_id]
-            if not any(blk in fallen for blk in members):
-                continue
-            for key in list(self._weld_constraints):
-                if key <= component:
-                    self._remove_weld(key)
-            for tack_key in list(self._tack_constraints):
-                if tack_key & component:
-                    self._drop_tack(tack_key)
-            indices = {self._block_index[blk.name] for blk in members}
-            for blk in members:
-                for slot in ATTACH_SLOTS:
-                    partner = int(
-                        round(self._attr(blk, f"attached_{slot}", -1.0)))
-                    if partner not in indices:
-                        continue
-                    self._set_attr(blk, f"attached_{slot}", -1.0)
-                    if slot in GLUE_FACES:
-                        self._set_attr(blk, f"glue_{slot}", 0.0)
-                        self._set_attr(blk, f"cure_{slot}", 0.0)
+            if any(blk.id in component for blk in fallen):
+                self._break_assembly(component)
 
     # -------------------------------------------------------------------------
     # Goal
