@@ -186,9 +186,9 @@ def test_training_racks_whose_rests_identify_the_pulls():
     _, env = _make_env(balloons_centred_pull=True)
     try:
         # Too weak alone; hangs; bursts in every order.
-        assert not env._hangs(pine, (blue, ))
-        assert env._hangs(pine, (green, ))
-        assert not env._hangs(pine, (green, gold))
+        assert env._hang_height(pine, (blue, )) is None
+        assert env._hang_height(pine, (green, )) is not None
+        assert env._hang_height(pine, (green, gold)) is None
         oak_rack = (oak, (red, green, gold))
         assert env.rests_identify_pulls([oak_rack, (pine, (blue, green))])
         # No shared colour: nothing links the boxes.
@@ -202,6 +202,29 @@ def test_training_racks_whose_rests_identify_the_pulls():
         # The oak box is never shown.
         assert not env.rests_identify_pulls([(pine, (red, blue, green)),
                                              (pine, (blue, green, gold))])
+    finally:
+        env.dispose()
+
+
+def test_a_test_band_moves_off_the_heights_that_training_shows():
+    """Gold plus blue hangs pine inside a band that the float law says it
+    misses, so the shown heights must come from the simulator."""
+    red, blue, green, gold = range(4)
+    pine, oak = 0, 1
+    _, env = _make_env(balloons_centred_pull=True)
+    try:
+        band = (0.836, 0.886)
+        law = env.hover_height(pine, [blue, gold])
+        shown = env._shown_rests(pine, [(pine, (blue, gold)),
+                                        (oak, (red, green, gold))])
+        # Blue alone does not lift the box, and the oak rack does not count.
+        assert len(shown) == 2
+        assert law > band[1] > max(shown) > band[0]
+        centre = env.hidden_band_centre(0.861, 0.025, shown, 0.005)
+        assert 0.861 - 0.02 < centre < 0.861
+        assert all(abs(z - centre) > 0.03 for z in shown)
+        assert env.hidden_band_centre(centre, 0.025, shown, 0.005) == centre
+        assert env.hidden_band_centre(0.861, 0.025, [], 0.005) == 0.861
     finally:
         env.dispose()
 

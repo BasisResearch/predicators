@@ -83,7 +83,7 @@ falls back to a level without, recorded as ``bundle_tempting_clip``
 import logging
 from collections import Counter
 from dataclasses import dataclass, replace
-from itertools import combinations, permutations
+from itertools import combinations, permutations, product
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
@@ -214,8 +214,9 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
                 "Original task generation requires balloons_scene=chute")
         self._original_solution_cache: Dict[Tuple[Any, ...],
                                             Optional[Tuple[int, ...]]] = {}
-        # Whether a box hangs from a set of balloons, by box and colours.
-        self._hang_cache: Dict[Tuple[int, Tuple[int, ...]], bool] = {}
+        # The height at which a box hangs, by box and colours.
+        self._hang_cache: Dict[Tuple[int, Tuple[int, ...]],
+                               Optional[float]] = {}
         self._candidate_cache: Dict[Tuple[Any, ...],
                                     Dict[Tuple[int, ...],
                                          List[BalloonsProbeOutcome]]] = {}
@@ -716,22 +717,63 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
         """(box material, sorted balloon colours) of every train level."""
         return self._racks_of(self.get_train_tasks())
 
-    def _hangs(self, box_color: int, colors: Tuple[int, ...]) -> bool:
-        """Whether some release order, with or without settling between the
-        releases, leaves the box hanging from all of ``colors``."""
+    def _hang_height(self, box_color: int,
+                     colors: Tuple[int, ...]) -> Optional[float]:
+        """The height at which the box hangs from all of ``colors`` in the
+        simulator, or None when no release order, with or without settling
+        between the releases, gets it there.
+
+        ``hover_height`` puts the box 6 to 13 mm higher than this.
+        """
         z = self.hover_height(box_color, colors)
         if z is None or z > self.burst_height(len(colors)):
-            return False
+            return None
         key = (box_color, colors)
         if key not in self._hang_cache:
             # A band out of reach: the probe then ends when the box rests.
             state = self.level_state(box_color, colors, (2.0, 2.1))
-            self._hang_cache[key] = any(
-                self._run_release_sequence(
-                    state, order, settled=settled).status == "resting_outside"
-                for settled in (True, False)
-                for order in permutations(range(len(colors))))
+            self._hang_cache[key] = None
+            for settled, order in product((True, False),
+                                          permutations(range(len(colors)))):
+                outcome = self._run_release_sequence(state,
+                                                     order,
+                                                     settled=settled)
+                if outcome.status == "resting_outside":
+                    self._hang_cache[key] = outcome.height
+                    break
         return self._hang_cache[key]
+
+    def _shown_rests(
+            self, box_color: int,
+            racks: Sequence[Tuple[int, Tuple[int, ...]]]) -> List[float]:
+        """Every height at which this box can hang on ``racks``."""
+        shown = {
+            colors
+            for box, rack in racks if box == box_color
+            for size in range(1,
+                              len(rack) + 1)
+            for colors in combinations(rack, size)
+        }
+        heights = [self._hang_height(box_color, c) for c in sorted(shown)]
+        return [z for z in heights if z is not None]
+
+    @staticmethod
+    def hidden_band_centre(center: float, half: float, rests: Sequence[float],
+                           gap: float) -> float:
+        """The band centre nearest ``center`` at which every height in
+        ``rests`` lies more than ``gap`` outside the band."""
+
+        def hidden(c: float) -> bool:
+            return all(abs(z - c) > half + gap for z in rests)
+
+        if hidden(center):
+            return center
+        # Aim a millimetre past the gap: the box still creeps when the
+        # probe declares its rest.
+        reach = half + gap + 0.001
+        options = [z + side * reach for z in rests for side in (-1, 1)]
+        return min((c for c in options if hidden(c)),
+                   key=lambda c: abs(c - center))
 
     def rests_identify_pulls(
             self, racks: Sequence[Tuple[int, Tuple[int, ...]]]) -> bool:
@@ -760,7 +802,7 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
         for box, rack in racks:
             for size in range(1, len(rack) + 1):
                 for colors in combinations(rack, size):
-                    if not self._hangs(box, colors):
+                    if self._hang_height(box, colors) is None:
                         continue
                     z = self.hover_height(box, colors)
                     assert z is not None
@@ -1338,6 +1380,7 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
                 # shifted band goes through every check again.
                 queue = list(centers)
                 shifted: Set[float] = set()
+                moved_off: Set[float] = set()
                 while queue:
                     center_z = queue.pop(0)
                     band = (center_z - half, center_z + half)
@@ -1456,6 +1499,20 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
                             continue
                     if solve_level(self, state) is None:
                         continue
+                    if compose and CFG.balloons_test_hides_shown_rests:
+                        # Last, so that a level whose band already hides
+                        # the shown heights stays as it is. A band is moved
+                        # off them once, and goes through every check again.
+                        hidden = self.hidden_band_centre(
+                            center_z, half,
+                            self._shown_rests(box_color, train_racks),
+                            float(CFG.balloons_shown_rest_gap))
+                        if hidden != center_z:
+                            if center_z not in moved_off:
+                                moved_off.add(hidden)
+                                shifted.add(hidden)
+                                queue.insert(0, hidden)
+                            continue
                     rejected_levels.discard(level_key)
                     found = (state, reference, decoy)
                     break
