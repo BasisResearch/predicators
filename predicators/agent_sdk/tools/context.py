@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, FrozenSet, Iterator, List, Optional, \
 
 from predicators import utils
 from predicators.agent_sdk.goal_conditions import Report as ConditionsReport
+from predicators.agent_sdk.last_try import KeptPlan, Position
 from predicators.agent_sdk.speed_support import RecordedSpeeds, SwitchFeatures
 from predicators.agent_sdk.tools.claim_check import ClaimCheck
 from predicators.option_model import _OptionModelBase
@@ -209,6 +210,14 @@ class ToolContext:
     # session, newest last: what the rehearsal gate checks a request
     # against, and what the predictive check scores its outcome on.
     live_rehearsals: List["LiveRehearsal"] = field(default_factory=list)
+    # Installed by the model arm under continual_last_try: where the run
+    # stands and the digest of its model file, or None on a level that gets
+    # no last try; and the plans kept for one, best first. They outlive a
+    # round, unlike the list above.
+    last_try_state: Optional[Callable[[],
+                                      Optional[Tuple[Position,
+                                                     Optional[str]]]]] = None
+    last_try_plans: List[KeptPlan] = field(default_factory=list)
     # The rehearsal notes an output given to the agent has shown in full
     # this session (see continual_rehearsal_notes_gate).
     shown_notes: Set[str] = field(default_factory=set)

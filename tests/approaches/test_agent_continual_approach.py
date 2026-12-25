@@ -6,12 +6,13 @@ import json
 import os
 import pickle
 from types import SimpleNamespace
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Sequence
 
 import numpy as np
 import pytest
 
 from predicators import utils
+from predicators.agent_sdk import belief_probe
 from predicators.agent_sdk.arms import ARM_SETTINGS, JOINT_BELIEF
 from predicators.agent_sdk.belief_probe import BeliefProbe
 from predicators.agent_sdk.sandbox_setup import trajectories_path
@@ -27,7 +28,7 @@ from predicators.ground_truth_models import get_gt_options
 from predicators.run.continual import HELD_NOTE, ContinualRun
 from predicators.run.level_players import create_level_player
 from predicators.settings import GlobalSettings
-from predicators.structs import Dataset, Predicate
+from predicators.structs import Dataset, Predicate, State, TaskEvaluator
 from scripts.cluster_utils import generate_run_configs
 from tests.code_sim_learning.test_subclass_model_state import _MemoryModel
 
@@ -1116,6 +1117,69 @@ LEARNED_PREDICATES = []
 GOAL = [Predicate("Started", [robot_type], lambda s, o: True)]
 LOSING = []
 """
+
+
+class _SecondStepWins(TaskEvaluator):
+    """The win of a :class:`_HeldRun`, for the draws of a rehearsal."""
+
+    def terminated_trajectory(self, states: Sequence[State]) -> bool:
+        return len(states) == 3
+
+
+@pytest.mark.slow
+def test_a_give_up_first_plays_the_best_rehearsed_plan(
+        tmp_path: Any, monkeypatch: Any) -> None:
+    """Under continual_last_try a plan rehearsed through ``sim.run`` in one
+    round is played by a give-up in a later one, and its win is the level's.
+
+    The run gets one try, so a give-up on the next level ends it.
+
+    Every episode is won at its second step.
+    """
+    monkeypatch.setattr(belief_probe, "task_evaluator",
+                        lambda task: _SecondStepWins(set(task.goal)))
+
+    def rehearses(run: _HeldRun) -> None:
+        out = run.call(
+            "run_python",
+            code="sim.reset(current=True).run('Wait(robot:robot)[1]')\n"
+            "sim.reset(current=True).run('Wait(robot:robot)[2]')\n"
+            "print('rehearsed')")
+        assert "rehearsed" in out, out
+
+    def looks(run: _HeldRun) -> None:
+        # The rehearsals of the last round are gone, the kept plans are not.
+        # pylint: disable=protected-access
+        ctx = run.approach._tool_context
+        assert not ctx.live_rehearsals and len(ctx.last_try_plans) == 1
+        assert run.run.card.levels[1].steps == 0
+
+    def gives_up(run: _HeldRun) -> None:
+        out = run.call("give_up", note="stuck")
+        assert "4 of 4 draws won, 0 lost" in out, out
+        assert "It won the level" in out
+
+    def has_no_second_try(run: _HeldRun) -> None:
+        rehearses(run)
+        assert "Give-up recorded" in run.call("give_up", note="stuck again")
+
+    run = _HeldRun(
+        tmp_path,
+        [_HeldRun.win, rehearses, looks, gives_up, has_no_second_try],
+        num_test_tasks=2,
+        continual_training_whole_plan_check=False,
+        belief_joint_draws=4,
+        continual_last_try=True,
+        continual_max_idle_rounds=5)
+    card = run.run.run()
+    # The run has one try, on whichever test level it is used.
+    assert card.end_note == "stuck again"
+    assert card.levels[2].last_try is None and card.levels[2].steps == 0
+    level = card.levels[1]
+    assert level.won and level.steps == 2 and level.last_try is not None
+    assert level.last_try["plan"] == "Wait(robot:robot)[2]"
+    assert level.last_try["end"] == "won"
+    assert card.levels[0].last_try is None
 
 
 def _write_conditions(run: _HeldRun, code: str) -> None:

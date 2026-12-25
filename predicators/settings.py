@@ -78,6 +78,14 @@ class GlobalSettings:
     # 1, sure that its switches could only turn fans on, with 8,575 steps
     # and 45 hours left, while seed 1 turned the same switches off.
     continual_refuse_training_give_up = False
+    # Whether giving up on a test level first plays, once per run, the plan
+    # that won the most draws of a rehearsal from where the level stands
+    # (agent_sdk/last_try.py). The plan's own conditions stay on; the rules
+    # that refuse a request do not apply. A win or a loss settles the level.
+    # Otherwise the give-up is dropped and the agent goes on, and its next
+    # give-up ends the run. The agent is not told before it gives up, and
+    # the scorecard keeps the try (LevelCard.last_try).
+    continual_last_try = False
     # Pooled step cap per run: this many low-level steps per level,
     # summed over the run's levels (4.8). A guard, not a scoring term.
     continual_steps_per_level = 5000

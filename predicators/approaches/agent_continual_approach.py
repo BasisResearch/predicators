@@ -399,6 +399,9 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
                                                 trajectories)
                           if CFG.continual_require_model_on_test else None)
         ctx.live_rehearsals.clear()
+        # Its plans stay: they are kept for the level, not the round.
+        ctx.last_try_state = ((lambda: self._last_try_state(session))
+                              if CFG.continual_last_try else None)
         ctx.model_doubt = None
         ctx.loss_seen = False
         ctx.practise_gate = (self._make_practise_gate(session)
@@ -729,6 +732,19 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
         ctx.model_problem_provider = None
         ctx.param_ranges_provider = None
         ctx.goal_conditions_provider = None
+
+    def _last_try_state(
+        self, session: ProtocolSession
+    ) -> Optional[Tuple[Tuple[int, int, int], Optional[str]]]:
+        """Where the run stands and the digest of its model file, for the try
+        before a give-up; None on a level that gets none."""
+        card = session.level_card()
+        if card.split != "test" or card.won or card.lost or \
+                session.last_try_used():
+            return None
+        ledger = session.observe().ledger
+        return ((ledger.level_index, ledger.run_steps, ledger.run_resets),
+                self._current_simulator_digest())
 
     def _knowledge(self,
                    level: int) -> Tuple[int, Optional[str], Optional[int]]:
