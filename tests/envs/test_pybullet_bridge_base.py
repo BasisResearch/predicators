@@ -31,6 +31,7 @@ _HIDDEN_IDENTIFIERS = (
     "_find_mate",
     "_rests_on_top",
     "_end_adjacent",
+    "_butted_end_to_end",
     "_mate_slot_for",
     "_SLOT_AXES",
     "_latch_joint",
