@@ -9,6 +9,8 @@ attachment latch.
 # pylint: disable=protected-access
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 import pybullet as p
 import pytest
@@ -740,6 +742,156 @@ def test_bridged_is_role_free(env_and_task):
     s = _layout(("leg1", "leg0"), ("span2", "span0", "span1"))
     s.set(by_name["leg0"], "x", sx1 + 0.3)
     assert not bridged.holds(s, [site0, site1])
+
+
+def _bridge_state(env, state, yaws, welded, gap=0.0):
+    """A finished bridge: legs on the sites and one span per entry of ``yaws``
+    in a row across them, ``gap`` metres apart at the first joint.
+
+    At yaw 0 a span's end_b face points along the row (+x); at yaw pi
+    its end_a face does.
+    """
+    blocks = {b.name: b for b in state.get_objects(env._block_type)}
+    spans = [blocks[f"span{i}"] for i in range(len(yaws))]
+    xs = [state.get(site, "x") for site in env._sites]
+    y = state.get(env._sites[0], "y")
+    s = state.copy()
+    for name, x in zip(("leg0", "leg1"), xs):
+        s.set(blocks[name], "x", x)
+        s.set(blocks[name], "y", y)
+    first_x = sum(xs) / 2 - (len(yaws) - 1) * env.span_half_extents[0]
+    top_z = env.table_height + 2 * env.leg_half_extents[2] + \
+        env.span_half_extents[2]
+    for i, (span, yaw) in enumerate(zip(spans, yaws)):
+        x = first_x + i * 2 * env.span_half_extents[0]
+        s.set(span, "x", x - gap if i == 0 else x)
+        s.set(span, "y", y)
+        s.set(span, "z", top_z)
+        s.set(span, "roll", 0.0)
+        s.set(span, "pitch", 0.0)
+        s.set(span, "yaw", yaw)
+    if welded:
+        for left, right, yaw_l, yaw_r in zip(spans, spans[1:], yaws, yaws[1:]):
+            s.set(left, "attached_end_a" if yaw_l else "attached_end_b",
+                  float(env._block_index[right.name]))
+            s.set(right, "attached_end_b" if yaw_r else "attached_end_a",
+                  float(env._block_index[left.name]))
+    return s
+
+
+@pytest.mark.parametrize("n_spans", [3, 4])
+def test_bridged_counts_any_pair_of_ends(n_spans):
+    """A welded row is a bridge whichever ends meet at its joints, and it
+    survives the settle check; an unglued one is still rejected, and so is a
+    row with a gap.
+
+    Regression: a joint between two end_a faces cured and welded, but
+    Bridged only read end_b faces and never counted it.
+    """
+    utils.reset_config({
+        "env": "pybullet_bridge",
+        "seed": 0,
+        "num_train_tasks": 0,
+        "num_test_tasks": 1,
+        "bridge_train_span_blocks": 3,
+        "bridge_test_span_blocks": n_spans,
+    })
+    from predicators.envs.pybullet_bridge import \
+        PyBulletBridgeEnv  # pylint: disable=import-outside-toplevel
+    env = PyBulletBridgeEnv(use_gui=False)
+    try:
+        init = env._generate_test_tasks()[0].init
+        goal = {GroundAtom(env._Bridged, list(env._sites))}
+
+        def _bridged_and_certified(yaws, welded):
+            # Drop the previous layout's welds before building the next.
+            env._set_state(init)
+            env._set_state(_bridge_state(env, init, yaws, welded))
+            cur = env._get_state()
+            env._current_task = EnvironmentTask(cur, goal)
+            bridged = all(atom.holds(cur) for atom in goal)
+            return bridged, env.check_episode_trajectory([cur], [])
+
+        # Every pattern of turned spans, so all four pairings of ends
+        # (end_a or end_b on either side) occur at every joint.
+        for yaws in itertools.product((0.0, np.pi), repeat=n_spans):
+            bridged, (ok, reason) = _bridged_and_certified(yaws, True)
+            assert bridged, yaws
+            assert ok, (yaws, reason)
+            assert len(env._weld_constraints) == n_spans - 1
+
+        # The first joint is end_a to end_a, but nothing is glued.
+        turned_first = (np.pi, ) + (0.0, ) * (n_spans - 1)
+        bridged, (ok, reason) = _bridged_and_certified(turned_first, False)
+        assert bridged
+        assert not ok
+        assert "did not survive settling" in reason
+
+        # A row with a gap is not a bridge, whichever ends face it.
+        for yaws in itertools.product((0.0, np.pi), repeat=n_spans):
+            gap = env.lateral_proj_tol_hi + 0.003
+            gapped = _bridge_state(env, init, yaws, False, gap=gap)
+            assert not env._Bridged_holds(gapped, env._sites), yaws
+    finally:
+        env.dispose()
+
+
+@pytest.mark.parametrize("yaw_left,yaw_right",
+                         list(itertools.product((0.0, np.pi), repeat=2)))
+def test_any_pair_of_ends_cures_and_butts(env_and_task, yaw_left, yaw_right):
+    """One wet face joins two spans whichever ends meet, and the joint reads as
+    butted end to end; NextToEnd stays directional."""
+    env, task = env_and_task
+    span0, span1 = _stage_flush_pair(env, task)
+    s = env._get_state().copy()
+    s.set(span0, "yaw", yaw_left)
+    s.set(span1, "yaw", yaw_right)
+    env._set_state(s)
+    env._set_attr(span0, "glue_end_a", 0.0)
+    env._set_attr(span0, "glue_end_b", 0.0)
+    env._set_attr(span0, "glue_end_a" if yaw_left else "glue_end_b", 1.0)
+    for _ in range(env.cure_threshold + 5):
+        env.step(_hold_action(env))
+    final = env._get_state()
+    assert env._Attached_holds(final, [span0, span1])
+    assert env._butted_end_to_end(final, span0, span1)
+    assert env._butted_end_to_end(final, span1, span0)
+    assert env._NextToEnd_holds(final, [span1, span0]) == (yaw_left == 0.0)
+    assert env._NextToEnd_holds(final, [span0, span1]) == (yaw_right != 0.0)
+
+
+def test_wide_skewed_joint_cures_and_butts(env_and_task):
+    """The gap of a joint is measured along the block whose face it is, so
+    between two slightly turned blocks one side can read just inside the window
+    and the other just outside.
+
+    Such a joint cures from the side that is inside, and it counts as
+    butted, although NextToEnd reads the other side and does not hold.
+    """
+    env, task = env_and_task
+    span0, span1 = _stage_flush_pair(env, task)
+    s = env._get_state().copy()
+    yaw = np.radians(3.6)
+    # span1's end_a face, along its own axis, sees span0 11.9 mm away and
+    # 7 mm off its axis; along span0's axis the gap is 12.1 mm.
+    away = 2 * env.span_half_extents[0] + env.lateral_proj_tol_hi - 1e-4
+    off = 0.007
+    s.set(span1, "x",
+          s.get(span0, "x") + away * np.cos(yaw) + off * np.sin(yaw))
+    s.set(span1, "y",
+          s.get(span0, "y") + away * np.sin(yaw) - off * np.cos(yaw))
+    s.set(span1, "yaw", yaw)
+    env._set_state(s)
+    env._set_attr(span0, "glue_end_b", 0.0)
+    env._set_attr(span1, "glue_end_a", 1.0)
+    state = env._get_state()
+    assert env._end_adjacent(state, span1, "end_a", span0)
+    assert not env._end_adjacent(state, span0, "end_b", span1)
+    assert env._find_mate(state, span1, "end_a") == span0
+    assert not env._NextToEnd_holds(state, [span1, span0])
+    assert not env._NextToEnd_holds(state, [span0, span1])
+    assert env._butted_end_to_end(state, span0, span1)
+    assert env._butted_end_to_end(state, span1, span0)
 
 
 def test_settle_certificate_rejects_dry_row(env_and_task):
