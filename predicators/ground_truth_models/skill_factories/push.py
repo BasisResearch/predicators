@@ -50,11 +50,13 @@ Example::
 from typing import Callable, List, Optional, Sequence, Tuple
 
 import numpy as np
+import pybullet as p
 
 from predicators.ground_truth_models.skill_factories.base import Phase, \
     PhaseAction, PhaseSkill, SkillConfig, TargetPoseFn, build_params_space
 from predicators.ground_truth_models.skill_factories.move_to import \
     make_move_to_phase
+from predicators.pybullet_helpers.joint import JointPositions
 from predicators.settings import CFG
 from predicators.structs import Array, Object, ParameterizedOption, State, Type
 
@@ -91,6 +93,65 @@ def resolve_ee_yaw_offset(config: SkillConfig) -> float:
     return float(CFG.skill_push_ee_yaw_offset)
 
 
+# Where the search for a home posture inside the joint limits starts from.
+_HOME_NUM_STARTS = 200
+_HOME_POSITION_TOL = 0.005  # metres
+_HOME_ORIENTATION_TOL = 0.05  # radians
+
+
+def home_joints(config: SkillConfig) -> JointPositions:
+    """The arm's joint positions when a level starts, the same on every call.
+
+    An env places the arm with ``reset_state``, whose iterative IK is
+    deterministic but has mirror-image solutions that rounding decides
+    between, so this makes the same call on the same float32 values.
+    IKFast samples its solutions, so there the robot's home posture is
+    used, which is solved on a fixed grid.
+
+    That IK knows no joint limits, and actions are clipped to them. If a
+    level starts outside them, this is the posture inside them that is
+    nearest to it, of those that bring the hand to the same pose.
+    """
+    assert config.robot_home_pos is not None
+    robot = config.robot
+    if robot.ikfast_info() is not None:
+        return list(robot.initial_joint_positions)
+    orn = p.getQuaternionFromEuler(
+        [0, config.robot_init_tilt, config.robot_init_wrist])
+    robot.reset_state(
+        np.array([*config.robot_home_pos, *orn, config.open_fingers_joint],
+                 dtype=np.float32))
+    start = np.array(robot.get_joints())
+    low = np.array(robot.joint_lower_limits)
+    high = np.array(robot.joint_upper_limits)
+    if np.all((start >= low) & (start <= high)):
+        return start.tolist()
+    pose = robot.forward_kinematics(start.tolist())
+    rng = np.random.default_rng(0)
+    best = np.clip(start, low, high)
+    best_gap = np.inf
+    for i in range(_HOME_NUM_STARTS):
+        spread = 1.5 * i / _HOME_NUM_STARTS
+        joints = np.clip(start + rng.uniform(-spread, spread, len(start)), low,
+                         high)
+        for _ in range(3):
+            robot.set_joints(joints.tolist())
+            joints = np.array(
+                robot.inverse_kinematics(pose,
+                                         validate=False,
+                                         set_joints=False))
+        gap = float(np.abs(joints - start).max())
+        if gap >= best_gap or np.any((joints < low) | (joints > high)):
+            continue
+        reached = robot.forward_kinematics(joints.tolist())
+        miss = np.linalg.norm(np.subtract(reached.position, pose.position))
+        dot = min(1.0, abs(np.dot(reached.orientation, pose.orientation)))
+        if miss < _HOME_POSITION_TOL and \
+                2 * np.arccos(dot) < _HOME_ORIENTATION_TOL:
+            best, best_gap = joints, gap
+    return best.tolist()
+
+
 def create_push_skill(
     name: str,
     types: Sequence[Type],
@@ -123,6 +184,12 @@ def create_push_skill(
         3. **Waypoint_2** -- Push forward to the target position.
         4. **Waypoint_3** -- Retreat to ``config.robot_home_pos``.
         5. **OpenFingers** -- Open the gripper.
+
+    With ``CFG.skill_push_end_at_home_joints``, the retreat also turns the
+    arm to the joint posture it has when a level starts, so that the next
+    skill starts from the same posture after every push. When the arm is too
+    far from that posture to turn on the way, a **HomeJoints** phase plans a
+    path there after the retreat.
 
     Continuous parameters:
         ``(approach_distance, contact_z_offset)``
@@ -311,6 +378,9 @@ def create_push_skill(
 
     planned_approach = (CFG.skill_phase_use_motion_planning
                         if plan_transit is None else plan_transit)
+    end_at_home_joints = (CFG.skill_push_end_at_home_joints
+                          and planned_approach)
+
     for i in range(n_waypoints):
         # Waypoint_2 (push into target) and the waypoints after it (the
         # retreat from the target) expect robot-object contact, so
@@ -352,6 +422,38 @@ def create_push_skill(
                 freeze_target=(freeze_stroke and i == 2),
                 verify_fn=(stroke_verify_fn if i == 2 else None),
                 step_norm_fn=(stroke_step_norm_fn if i == 2 else None)))
+
+    if end_at_home_joints:
+        goal: List[JointPositions] = []
+
+        def _goal_joints(cfg: SkillConfig) -> JointPositions:
+            if not goal:
+                goal.append(home_joints(cfg))
+            return goal[0]
+
+        def _home_pose(
+            state: State,
+            objects: Sequence[Object],
+            params: Array,
+            cfg: SkillConfig,
+        ) -> Tuple[float, float, float, float]:
+            del state, objects, params
+            assert cfg.robot_home_pos is not None
+            return (*cfg.robot_home_pos, cfg.robot_init_wrist)
+
+        retreat = phases[-1]
+        retreat.use_motion_planning = True
+        retreat.goal_joints_fn = _goal_joints
+        retreat.glide = True
+        # Over at once after a glide. The push is done, so without a path
+        # the hand's pose is enough.
+        home = make_move_to_phase(name="HomeJoints",
+                                  get_target_pose_fn=_home_pose,
+                                  finger_status=hand,
+                                  expect_contact=True,
+                                  use_motion_planning=True)
+        home.goal_joints_fn = _goal_joints
+        phases.append(home)
 
     if not open_hand:
         phases.append(
