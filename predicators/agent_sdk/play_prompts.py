@@ -174,13 +174,32 @@ def joint_order(tool_names: Iterable[str]) -> str:
 
 
 def _hold_end_text() -> str:
-    """What ends the hold of a won training level other than a passing plan
+    """What a won training level without a passing plan calls for: under
+    ``continual_training_learn_prompt`` more learning, else what ends the hold
     (``continual_training_hold_step_share``)."""
     share = float(CFG.continual_training_hold_step_share)
     if share >= 1.0:
-        return render("play_system", "training_hold_to_the_end").strip()
+        text = render("play_system", "training_hold_to_the_end").strip()
+        if CFG.continual_training_learn_prompt:
+            text = render("play_system",
+                          "training_hold_learn").strip() + " " + text
+        return text
+    if CFG.continual_training_learn_prompt:
+        return render("play_system", "training_hold_learn").strip()
     return render("play_system", "training_hold_share",
                   spent=f"{share:.0%}").strip()
+
+
+def _ready_share_text() -> str:
+    """When the gate of a plan that wins in too few draws ends
+    (``continual_training_ready_step_share``); empty under
+    ``continual_training_learn_prompt``."""
+    if CFG.continual_training_learn_prompt:
+        return ""
+    return render(
+        "play_system",
+        "training_ready_share",
+        spent=f"{CFG.continual_training_ready_step_share:.0%}").strip()
 
 
 def render_grammar(tool_names: Iterable[str]) -> str:
@@ -299,6 +318,8 @@ def build_play_system_prompt(
         observations,
     ]
     noise = ObservationNoise.from_cfg()
+    # Rehearsals from a level's start then all begin in the same state.
+    exact_start = noise.enabled and noise.exact_first
     if noise.enabled and noise.declared:
         sections.append(
             render(
@@ -354,6 +375,8 @@ def build_play_system_prompt(
         sections.append(
             render("play_system",
                    "workflow_frozen",
+                   poses=("poses of what has moved"
+                          if exact_start else "starting poses"),
                    final_rehearsal=final_rehearsal))
     elif point_estimate:
         declared = CFG.agent_sim_learn_declared_params_only
@@ -398,8 +421,12 @@ def build_play_system_prompt(
                 render("play_system",
                        "rehearsal_reliability",
                        state_rehearsal=render(
-                           "play_system", "state_rehearsal_joint"
-                           if joint else "state_rehearsal_legacy")))
+                           "play_system",
+                           "state_rehearsal_joint",
+                           states=("plausible current states (the exact one "
+                                   "at a level's start)" if exact_start else
+                                   "plausible starting states")) if joint else
+                       render("play_system", "state_rehearsal_legacy")))
         if oracle_dynamics:
             sections.append(render("play_system", "oracle_discrepancies"))
         if CFG.continual_require_model_on_test:
@@ -461,17 +488,20 @@ def build_play_system_prompt(
                            lines=str(CFG.continual_plan_function_max_lines)))
             if CFG.continual_training_ready_gate:
                 sections.append(
-                    render(
-                        "play_system",
-                        "training_ready_gate",
-                        win=f"{CFG.continual_training_win_share:.0%}",
-                        spent=f"{CFG.continual_training_ready_step_share:.0%}")
-                )
+                    render("play_system",
+                           "training_ready_gate",
+                           win=f"{CFG.continual_training_win_share:.0%}",
+                           otherwise=_ready_share_text()).rstrip())
             if CFG.continual_training_whole_plan_check:
                 sections.append(
                     render("play_system",
                            "training_whole_plan_check",
                            win=f"{CFG.continual_training_win_share:.0%}",
+                           draws_vary=render(
+                               "play_system", "start_draws_exact" if
+                               exact_start else "start_draws_noisy").strip(),
+                           only=("" if CFG.continual_training_learn_prompt else
+                                 "only "),
                            otherwise=_hold_end_text()))
                 if CFG.continual_goal_conditions_check:
                     sections.append(render("play_system", "goal_conditions"))
@@ -569,9 +599,16 @@ def build_play_system_prompt(
             _loaded(_built("scene_refs"), "scene_refs_loaded") if scene_built
             else "twin_scene_refs" if scene_package else "base_sim_refs",
             ref_listing="\n".join(f"- `{r}`" for r in base_sim_refs)))
-        robustness = render(
-            "play_system", "robustness_point_estimate" if point_estimate else
-            "robustness_joint" if joint else "robustness_uncertainty")
+        if joint and not point_estimate:
+            robustness = render(
+                "play_system",
+                "robustness_joint",
+                state=("current state (exact at a level's start)"
+                       if exact_start else "starting state"))
+        else:
+            robustness = render(
+                "play_system", "robustness_point_estimate"
+                if point_estimate else "robustness_uncertainty")
         # The probe refuses physics_sweep without uncertainty decisions.
         if point_estimate:
             sweep_verdict = ""

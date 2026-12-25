@@ -15,6 +15,7 @@ import difflib
 import glob
 import os
 import re
+from typing import Any
 
 import pytest
 
@@ -501,7 +502,9 @@ def test_golden_continual_system_ablation(arm):
         shared = render("play_system",
                         "rehearsal_reliability",
                         state_rehearsal=render("play_system",
-                                               "state_rehearsal_joint"))
+                                               "state_rehearsal_joint",
+                                               states="plausible starting "
+                                               "states"))
         assert shared in text
         assert shared in play_prompts.build_play_system_prompt(tools)
         restriction = ("do not fit, edit, or substitute a hand-built "
@@ -550,6 +553,7 @@ def test_the_prompt_says_when_the_first_observation_is_exact(
         "belief_joint_draws": 16,
         "continual_rehearsal_gate": True,
         "continual_rehearsal_safe_plan": True,
+        "continual_training_whole_plan_check": True,
         "continual_exact_first_observation": exact,
     })
     tools = play_tool_names(CONTINUAL_TOOL_NAMES)
@@ -574,6 +578,17 @@ def test_the_prompt_says_when_the_first_observation_is_exact(
             (not exact)
         assert ("are exact in the first observation only" in text) == \
             (exact and bool(scalar))
+        # What the draws of a rehearsal vary: never where the bodies of an
+        # exact start stand.
+        assert ("where the bodies start" in text) == (not exact)
+        assert ("every draw starts from the exact first observation"
+                in text) == exact
+        assert ("starting state" in text) == (not exact)
+        assert text.count("at a level's start)") == 2 * int(exact)
+        frozen = play_prompts.build_play_system_prompt(
+            tools, frozen_section="The model is fixed.")
+        assert ("plausible starting poses" in frozen) == (not exact)
+        assert ("plausible poses of what has moved" in frozen) == exact
     utils.reset_config({})
 
 
@@ -603,3 +618,39 @@ def test_the_run_rules_speak_of_time_only_under_a_limit(advice: bool) -> None:
     assert "time" not in free.split("`GAME_OVER`")[0]
     assert "costs no environment steps or resets.\n" in free
     assert "reset availability, and any episode horizon" in free
+
+
+def test_the_learn_prompt_names_no_share_of_the_steps() -> None:
+    """Under continual_training_learn_prompt the agent hears what a failing
+    plan calls for, and of no share of the run's steps that lets one pass or
+    opens the next level."""
+
+    def prompt(**overrides: Any) -> str:
+        utils.reset_config({
+            "approach": "agent_continual_from_assets",
+            "belief_joint_draws": 16,
+            "continual_uncertainty_decisions": True,
+            "continual_rehearsal_gate": True,
+            "continual_obs_noise_position": 0.005,
+            "continual_training_ready_gate": True,
+            "continual_training_whole_plan_check": True,
+            "continual_training_hold_step_share": 0.5,
+            **overrides,
+        })
+        return play_prompts.build_play_system_prompt(
+            ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES))
+
+    learn = "your model is still wrong or unsure about something"
+    plain = prompt()
+    assert plain.count("50% of the run's steps") == 2 and learn not in plain
+    assert "the next level opens only when one whole plan wins" in plain
+    told = prompt(continual_training_learn_prompt=True)
+    assert "of the run's steps" not in told and "last way out" not in told
+    assert "the next level opens when one whole plan wins" in told
+    assert "a plan that barely passes here will not pass there.\n" in told
+    assert learn in told
+    assert "not by narrowing ranges without evidence." in told
+    # Where the budget is the only other end, the agent still hears it.
+    told = prompt(continual_training_learn_prompt=True,
+                  continual_training_hold_step_share=1.0)
+    assert "without evidence. No other way leads to the next level" in told

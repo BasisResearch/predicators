@@ -748,6 +748,9 @@ def build_continual_tools(
         share = float(CFG.continual_training_win_share)
         if won == 0 or won >= share * draws - 1e-9:
             return None
+        ends = "" if CFG.continual_training_learn_prompt else (
+            f"After {spent:.0%} of the run's steps ({ledger.run_steps} of "
+            f"{ledger.step_cap} so far) any plan passes. ")
         return _error_result(
             f"Training level: this plan wins in {won} of the {draws} draws "
             f"of its rehearsal, fewer than {share:.0%}. A win ends this "
@@ -757,10 +760,8 @@ def build_continual_tools(
             "separates them from the others, then run an experiment that "
             "tells them apart (a plan that no draw wins passes), update "
             "the model, and rehearse the winning plan again. If the model is "
-            "wrong in those draws, repair it. After "
-            f"{spent:.0%} of the run's steps ({ledger.run_steps} of "
-            f"{ledger.step_cap} so far) any plan passes. Draws that did "
-            "not win: " +
+            "wrong in those draws, repair it. " + ends + "Draws "
+            "that did not win: " +
             _draw_names(match.rehearsal,
                         [draw for draw, win in enumerate(wins) if not win]) +
             ". Nothing was charged." + _footer())
@@ -1614,9 +1615,13 @@ def build_continual_tools(
                  if len(rehearsal.mean_states) >= line else None)
         if ctx.supplied_simulator:
             # The draws differ in their start state and planner seed alone,
-            # and nothing changes the simulator.
+            # and nothing changes the simulator. At a level's exact first
+            # observation the start state is the same in every draw.
+            varied = ("the planner seed and, once something has moved, the "
+                      "start state" if noise.exact_first else
+                      "the start state and the planner seed")
             return text + (
-                " The draws vary the start state and the planner seed, and "
+                f" The draws vary {varied}, and "
                 "they stay as they are: the simulator did not predict this "
                 "step, so weigh that before you rely on its rehearsal of a "
                 "step like it.")
