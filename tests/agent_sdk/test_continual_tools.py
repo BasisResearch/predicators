@@ -2064,6 +2064,11 @@ def test_training_plan_waits_until_most_draws_win(tmp_path: Any) -> None:
         assert "draw 14 (mass=14); draw 15 (mass=15); draw 16 (mass=16)" in out
         assert "Nothing was charged" in out
         assert session.observe().ledger.level_steps == steps
+        assert "After 50% of the run's steps" in out
+        utils.update_config({"continual_training_learn_prompt": True})
+        out = asked(13)
+        assert "of the run's steps" not in out and "did not win: draw" in out
+        utils.update_config({"continual_training_learn_prompt": False})
         # Past the share of the run's steps, the same plan passes.
         utils.update_config({"continual_training_ready_step_share": 0.0})
         assert "Nothing was charged" not in asked(13)

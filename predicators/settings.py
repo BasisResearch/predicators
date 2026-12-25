@@ -252,6 +252,18 @@ class GlobalSettings:
     # nothing but a passing plan ends the hold: a run whose steps, time or
     # idle rounds run out ends there, with the level won.
     continual_training_hold_step_share = 1.0
+    # Whether the agent's texts leave out the two shares of the run's steps
+    # above (continual_training_ready_step_share and
+    # continual_training_hold_step_share) and say what a failing plan calls
+    # for instead: find what the failed draws have in common, run an
+    # experiment on it, update the model. A rehearsal from a training
+    # level's start that some draws fail ends with the same reminder
+    # (training_check.learn_reminder). Both shares still apply, and the
+    # agent hears of the hold's end once it is reached. Four of the six
+    # saved EMPIRIC runs that reached a share had waited for it: round es3's
+    # Bridge seed 0 won training at step 949, had no plan that passed, and
+    # sent 71 Waits of 120 steps to open the test level.
+    continual_training_learn_prompt = False
     # Whether the agent also writes the conditions for winning and losing as
     # predicates (goal_conditions.py), and the last won training level is held
     # until its recordings show each of them both true and false, or the agent

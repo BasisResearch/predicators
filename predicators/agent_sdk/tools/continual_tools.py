@@ -736,6 +736,9 @@ def build_continual_tools(
         share = float(CFG.continual_training_win_share)
         if won == 0 or won >= share * draws - 1e-9:
             return None
+        ends = "" if CFG.continual_training_learn_prompt else (
+            f"After {spent:.0%} of the run's steps ({ledger.run_steps} of "
+            f"{ledger.step_cap} so far) any plan passes. ")
         return _error_result(
             f"Training level: this plan wins in {won} of the {draws} draws "
             f"of its rehearsal, fewer than {share:.0%}. A win ends this "
@@ -745,10 +748,8 @@ def build_continual_tools(
             "separates them from the others, then run an experiment that "
             "tells them apart (a plan that no draw wins passes), update "
             "the model, and rehearse the winning plan again. If the model is "
-            "wrong in those draws, repair it. After "
-            f"{spent:.0%} of the run's steps ({ledger.run_steps} of "
-            f"{ledger.step_cap} so far) any plan passes. Draws that did "
-            "not win: " +
+            "wrong in those draws, repair it. " + ends + "Draws "
+            "that did not win: " +
             _draw_names(match.rehearsal,
                         [draw for draw, win in enumerate(wins) if not win]) +
             ". Nothing was charged." + _footer())

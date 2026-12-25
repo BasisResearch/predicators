@@ -132,6 +132,29 @@ def passes(done: StartRehearsal) -> bool:
         sum(done.wins) >= share * len(done.wins) - 1e-9
 
 
+def learn_reminder(done: StartRehearsal, held: bool) -> Optional[str]:
+    """What a rehearsal from a training level's start that some draws fail
+    calls for (``continual_training_learn_prompt``); None when it passes.
+
+    Before the level is won (``held`` False) a plan no draw wins may be
+    an experiment on its own, and gets no reminder.
+    """
+    if not CFG.continual_training_learn_prompt:
+        return None
+    won, num = sum(done.wins), len(done.wins)
+    if passes(done) or (won == num and not done.lost) or \
+            not (won or held):
+        return None
+    text = (f"{won} of {num} draws won, below the bar for leaving training. "
+            if won < num else
+            f"{done.lost} of {num} draws lost, so this plan does not leave "
+            "training. ")
+    find = ("Find what makes the failed draws differ from the won ones"
+            if won else "Find what in your model stops the plan")
+    return (text + find + ", test it in a training experiment, and update "
+            "the model.")
+
+
 def passing_plan(ctx: ToolContext) -> Optional[StartRehearsal]:
     """The latest plan that passes from the start of the level in progress on
     the model as it is now, or None."""

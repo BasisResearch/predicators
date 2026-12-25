@@ -1880,6 +1880,10 @@ class _ProbeCore(_RolloutCore):
             passed)
         if note is not None:
             result.notes.append(note)
+        reminder = training_check.learn_reminder(
+            done, ctx.level_held is not None and ctx.level_held())
+        if reminder is not None:
+            result.notes.append(reminder)
 
     def _require_solved_evaluator(self, flag: str) -> Any:
         """Precondition gate shared by ``run(solved=True)`` and
