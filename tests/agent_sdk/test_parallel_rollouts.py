@@ -1,5 +1,7 @@
 """Tests for the fork-based parallel rollout helper."""
 
+import functools
+import multiprocessing as mp
 import time
 from typing import Dict, Tuple
 
@@ -141,3 +143,43 @@ def test_child_records_reach_the_parent() -> None:
         records = parallel_rollouts._CHILD_RECORDS
         records.pop("test_seen", None)
         records.pop("test_broken", None)
+
+
+def test_a_wait_may_be_longer_than_one_poll_can() -> None:
+    """Past 2^31 - 1 milliseconds one poll of the pipe raises "timeout is too
+    large"; a wait takes several."""
+    # pylint: disable=protected-access
+    channel = parallel_rollouts._ResultChannel(mp.get_context("fork"))
+    try:
+        with pytest.raises(OverflowError):
+            channel._reader.poll(1e7)
+        channel.put("result")
+        assert channel.wait(1e7)
+        assert channel.get() == "result"
+    finally:
+        channel.close()
+
+
+def test_a_long_wait_still_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Split into several polls, a wait ends at its timeout and not before."""
+    # pylint: disable=protected-access
+    monkeypatch.setattr(parallel_rollouts, "_LONGEST_POLL", 0.05)
+    channel = parallel_rollouts._ResultChannel(mp.get_context("fork"))
+    try:
+        t0 = time.monotonic()
+        assert not channel.wait(0.3)
+        assert 0.29 <= time.monotonic() - t0 < 5.0
+    finally:
+        channel.close()
+
+
+def test_a_wave_with_a_very_long_deadline_runs() -> None:
+    """A wave's deadline grows with its jobs, and a long recording's segments
+    at many points make tens of thousands of them."""
+    if not parallel_rollouts_available():
+        pytest.skip("fork not available on this platform")
+    out = run_forked_rollouts([functools.partial(int, k) for k in range(5)],
+                              max_workers=2,
+                              label="test",
+                              per_job_timeout=1e7)
+    assert out == list(range(5))
