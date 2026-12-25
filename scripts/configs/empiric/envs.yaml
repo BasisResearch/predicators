@@ -674,6 +674,8 @@ ENVS:
     SKIP: true
     FLAGS:
       skill_library: general
+      # Every Push ends in one arm posture, so the same press takes the same time.
+      skill_push_end_at_home_joints: true
       max_initial_demos: 0
       horizon: 1500
       sesame_check_expected_atoms: false
