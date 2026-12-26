@@ -481,6 +481,8 @@ def build_play_system_prompt(
                 sections.append(render("play_system", "plan_conditions"))
                 sections.append(
                     render("play_system", "plan_conditions_required"))
+            if CFG.continual_wait_condition_prompt:
+                sections.append(render("play_system", "wait_condition"))
             if CFG.continual_plan_function:
                 sections.append(
                     render("play_system",

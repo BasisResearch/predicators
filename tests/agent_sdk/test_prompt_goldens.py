@@ -424,6 +424,28 @@ def test_win_first_section_follows_the_flag():
     utils.reset_config({})
 
 
+def test_wait_condition_section_follows_the_flag():
+    """Only an arm that writes predicates reads the section on waiting for a
+    condition, only under its flag, and the text names no environment."""
+    utils.reset_config({
+        "belief_joint_draws": 16,
+        "continual_rehearsal_gate": True
+    })
+    title = "### Say what a wait is for"
+    model = ["run_python"] + list(CONTINUAL_TOOL_NAMES)
+    assert title not in play_prompts.build_play_system_prompt(model)
+    utils.update_config({"continual_wait_condition_prompt": True})
+    system = play_prompts.build_play_system_prompt(model)
+    assert title in system
+    assert title not in play_prompts.build_play_system_prompt(
+        list(CONTINUAL_TOOL_NAMES))
+    section = system.split(title)[1].split("\n### ")[0].split("\n## ")[0]
+    for word in ("fan", "ball", "switch", "water", "balloon", "glue", "domino",
+                 "jug"):
+        assert not re.search(rf"\b{word}s?\b", section, re.IGNORECASE)
+    utils.reset_config({})
+
+
 @pytest.mark.parametrize("check", [False, True])
 def test_predictive_check_section_follows_the_flag(check):
     """The system prompt describes the predictive check exactly when it is on

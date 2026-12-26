@@ -352,6 +352,24 @@ A request of `Wait` lines alone passes.
 Each refusal names the draws it is about with their parameter values.
 A failed rule points to the plan, the model or the condition: read what differs in the named draws before you choose which to change.
 
+<!-- section: wait_condition -->
+### Say what a wait is for
+
+A count says how long to wait, and it is right only while your model's timing is right.
+A condition says what you are waiting for, and it stays right when the timing is off.
+When a wait ends on something you can observe, such as a body that reaches a place or comes to rest, or a level that reaches a value, define a predicate for it and wait for that.
+The count is then only the longest you would wait:
+
+```text
+Wait(robot:robot)[150] -> {CartPastMark(cart:cart)}
+Lower(robot:robot, barrier:barrier)[]
+```
+
+For a place, you can mark a point with `sim.render(label, annotations=[...])`, look at it in the picture, and use its coordinates in the predicate.
+The next skill needs time before it acts, so choose the point where your model has the body when that skill must start, not where it must take effect.
+Choose a condition that every draw reaches well before the count: a body may never reach a point where it slows down or turns back, and a real plan stops at a `Wait` whose condition did not come.
+A count alone suits a wait with nothing to observe, such as a known process time.
+
 <!-- section: plan_function -->
 ### A plan that reacts: rehearse a plan function
 

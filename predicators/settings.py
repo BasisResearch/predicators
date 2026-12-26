@@ -296,6 +296,12 @@ class GlobalSettings:
     # have hardly narrowed and that change what the plan does, so that the
     # agent knows what to measure next.
     continual_training_experiment_hint = False
+    # Whether the prompt of an arm that writes predicates says to end a Wait on
+    # what it waits for, with the count as an upper limit only. Round es4's
+    # Fan plans timed every Wait with the agent's own model, so an error in
+    # that model moved each press. Prompt text only: the Wait skill and its
+    # stopping rules stay as they are.
+    continual_wait_condition_prompt = False
     # Whether sim.run rehearses a plan function (agent_sdk/plan_function.py):
     # a Python generator that yields plan lines and reads predicates between
     # them, run once per draw, so a rehearsal can score a plan whose rest
