@@ -8,8 +8,10 @@ import pytest
 from predicators import utils
 from predicators.code_sim_learning.base_simulator import base_simulator_class
 from predicators.code_sim_learning.commands import ApplyForce
+from predicators.code_sim_learning.config import SysIdConfig
 from predicators.envs.pybullet_fan import PyBulletFanEnv
 from predicators.ground_truth_models import augment_task_with_helper_objects
+from predicators.observation_noise import ObservationNoise
 from predicators.run.episode import EpisodeRunner, EpisodeState
 from predicators.settings import CFG
 from predicators.structs import Action
@@ -207,6 +209,33 @@ def test_open_training_edges_leave_the_test_level_alone():
             assert train.get(new[name], "y") == old_train.get(old[name], "y")
     finally:
         p.disconnect(env._physics_client_id)
+
+
+def test_fan_v6_changes_only_the_position_noise():
+    """fan_v6_general is fan_v5_general with 2 mm of position noise, for both
+    agents, and the text for the agents and the fit's scale follow it."""
+    for agent in ("from_assets_opus", "direct_opus"):
+        old, new = (next(
+            iter(
+                generate_run_configs("empiric/benchmark.yaml",
+                                     batch_seeds=True,
+                                     envs=[setting],
+                                     approaches=[agent]))).flags
+                    for setting in ("fan_v5_general", "fan_v6_general"))
+        assert {
+            k
+            for k in old.keys() | new.keys() if old.get(k) != new.get(k)
+        } == {"continual_obs_noise_position"}
+        assert new["continual_obs_noise_position"] == 0.002
+        utils.reset_config({
+            key: value
+            for key, value in new.items()
+            if key.startswith("continual_obs_noise")
+        })
+        noise = ObservationNoise.from_cfg()
+        assert "positions (x, y, z) sigma 0.002 m" in noise.describe()
+        fit_noise = SysIdConfig.from_cfg().observation_noise
+        assert fit_noise is not None and fit_noise.position == 0.002
 
 
 @pytest.mark.parametrize("side", range(4))

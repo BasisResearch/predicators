@@ -630,6 +630,54 @@ ENVS:
       fan_train_ramp_rise: 0.001
       # No fence around the training course: a ball that overshoots falls.
       fan_train_open_edges: true
+  # fan_v5_general with a position noise of 2 mm in place of 5 mm: about what
+  # a depth camera gives for the centre of a ball. Both levels are the same.
+  fan_v6_general:
+    NAME: pybullet_fan
+    SKIP: true
+    FLAGS:
+      skill_library: general
+      # Every Push ends in one arm posture, so the same press takes the same time.
+      skill_push_end_at_home_joints: true
+      max_initial_demos: 0
+      terminate_on_goal_reached: true
+      process_planning_heuristic_weight: 10.0
+      horizon: 500
+      pybullet_birrt_path_subsample_ratio: 2
+      process_planning_max_execution_replans: 3
+      fan_train_num_pos_x: 3
+      fan_train_num_pos_y: 3
+      fan_exposed_transfer: true
+      fan_inertial_transfer: true
+      fan_ramp_transfer: true
+      fan_ramp_rise: 0.003
+      fan_ramp_landing_extension: 0.1
+      fan_train_num_walls_per_task: [0]
+      fan_test_num_walls_per_task: [0]
+      fan_test_num_pos_x: 3
+      fan_test_num_pos_y: 3
+      fan_train_task_generation: uniform
+      fan_test_task_generation: uniform
+      continual_obs_noise_position: 0.002
+      continual_obs_noise_orientation: 0.02
+      continual_obs_noise_scalar: 0.0
+      continual_steps_per_level: 5000
+      num_train_tasks: 1
+      fan_test_second_ramp_length: 0.14
+      fan_test_slot_width: 0.02
+      fan_test_mirror_x: true
+      fan_far_row_setback: 0.1
+      # 7 cm in front of the target and 13 cm past it, as in fan_v5_general.
+      fan_test_deck_length: 0.2
+      # The pad rolls like the deck: it marks the goal and brakes nothing.
+      fan_target_pad_rolls_as_deck: true
+      # Training only: a short first deck, a short ramp and a long second
+      # deck. This ramp is about as steep as the test course's second one.
+      fan_train_start_length: 0.16
+      fan_train_ramp_length: 0.05
+      fan_train_ramp_rise: 0.001
+      # No fence around the training course: a ball that overshoots falls.
+      fan_train_open_edges: true
   balloons_general:
     NAME: pybullet_balloons
     SKIP: true
