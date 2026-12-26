@@ -357,7 +357,7 @@ A failed rule points to the plan, the model or the condition: read what differs 
 
 A count says how long to wait, and it is right only while your model's timing is right.
 A condition says what you are waiting for, and it stays right when the timing is off.
-When a wait ends on something you can observe, such as a body that passes a place or comes to rest, or a level that reaches a value, define a predicate for it and wait for that.
+When a wait ends on something you can observe, such as a body that passes a place or comes to rest, or a reading that reaches a value, define a predicate for it and wait for that.
 The count is then only the longest you would wait:
 
 ```text
@@ -374,7 +374,8 @@ A condition removes the error in the timing, not the rest of your model's error,
 Once it rests, look at where it ended, and plan a small correction from there before you go on.
 Where a miss cannot be undone, choose the step so that it falls on the side you can correct from.
 
-A count alone suits a wait with nothing to observe, such as a known process time.
+When you cannot observe what you are waiting for, wait by time.
+Start that count from an event you can observe, and add a margin where extra waiting does no harm.
 
 <!-- section: unmet_wait -->
 When the condition of a `Wait` does not come by its count, the plan stops there if lines are left, in each draw of a rehearsal as for real.
