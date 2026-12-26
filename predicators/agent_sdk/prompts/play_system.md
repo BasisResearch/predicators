@@ -367,7 +367,8 @@ Lower(robot:robot, barrier:barrier)[]
 
 For a place, you can mark a point with `sim.render(label, annotations=[...])`, look at it in the picture, and use its coordinates in the predicate.
 The next skill needs time before it acts, so choose the point where your model has the body when that skill must start, not where it must take effect.
-Choose a condition that every draw reaches well before the count: a body may never reach a point where it slows down or turns back, and a real plan stops at a `Wait` whose condition did not come.
+Choose a condition that is false when the wait begins and that every draw reaches well before the count: a body may never reach a point where it slows down or turns back, and a real plan stops at a `Wait` whose condition did not come.
+A condition does not remove the model's error: once the scene rests, look at where it ended and correct from there.
 A count alone suits a wait with nothing to observe, such as a known process time.
 
 <!-- section: plan_function -->
