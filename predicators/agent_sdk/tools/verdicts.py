@@ -61,6 +61,8 @@ class _EvalStateCollector:
         # Per plan line that ran, its index and how many states the rollout
         # had once it ended.
         self.line_ends: List[Tuple[int, int]] = []
+        # The Waits whose verdict on their own condition counts, by line.
+        self.waits_met: Dict[int, bool] = {}
 
     def collect(self, outcome: Any) -> None:
         """Record one executed option's outcome.
@@ -98,6 +100,9 @@ class _EvalStateCollector:
         """``execute_plan_forward`` ``on_step`` adapter."""
         self.collect(outcome)
         self.line_ends.append((i, len(self.states)))
+        met = getattr(outcome, "wait_met", None)
+        if met is not None:
+            self.waits_met[i] = met
 
     def first_terminal(self, evaluator: Any,
                        prefix_states: Sequence[State]) -> Optional[int]:
@@ -212,7 +217,9 @@ def score_conditions(sketch: Sequence[Any], collector: _EvalStateCollector,
     during-condition on every state the line reached, and an end
     condition on the state the line left, unless the line's skill failed
     (``failed_line``): it then left no outcome. A condition whose
-    predicate raises on the model's state is left out.
+    predicate raises on the model's state is left out. A Wait that gave
+    its own verdict on its end condition (``waits_met``) decides whether
+    that held.
     """
     held: Dict[ConditionKey, bool] = {}
     begin = 1
@@ -222,6 +229,9 @@ def score_conditions(sketch: Sequence[Any], collector: _EvalStateCollector,
         first = collector.states[begin - 1]
         ran = collector.states[begin:end]
         for kind, atom, absent in step_conditions(sketch[line]):
+            if kind == END and collector.waits_met.get(line):
+                held[(line, kind, condition_text(atom, absent))] = True
+                continue
             if kind == START:
                 states = [first]
             elif kind == DURING:

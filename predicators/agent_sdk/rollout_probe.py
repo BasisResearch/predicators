@@ -917,6 +917,12 @@ class _RolloutCore:
                 if contact_env is not None:
                     contact_events = contact_env.stop_contact_recording()
                     contact_steps = contact_env.contact_steps_recorded
+        if result.unmet_wait_idx is not None:
+            notices.append(
+                f"the condition of step {result.unmet_wait_idx} (Wait) never "
+                "came, so the plan stopped there, as the real plan would: "
+                "the lines after it did not run, and anything the plan had "
+                "started is still running.")
         if memory_written:
             notices.append(
                 memory_written_note(_RUN_MEMORY_LEAD, memory_written))

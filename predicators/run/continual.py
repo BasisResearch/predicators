@@ -14,6 +14,7 @@ the scorecard, the recordings and the resume path (section 6.6).
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 import logging
 import math
@@ -1813,6 +1814,7 @@ class ContinualRun:
         # Wait targets are declarative plan inputs, not controller caches.
         # Dropping them makes a counted Wait run to its cap even when the
         # same annotated rehearsal would stop on the target condition.
+        wait_atoms: Optional[Callable[[], Set[GroundAtom]]] = None
         if fresh.name == "Wait":
             for key, atoms in (("wait_target_atoms", expected),
                                ("wait_target_neg_atoms", expected_absent
@@ -1820,6 +1822,9 @@ class ContinualRun:
                 targets = option.memory.get(key, atoms)
                 if targets:
                     fresh.memory[key] = set(targets)
+                    if CFG.continual_wait_reads_observation:
+                        wait_atoms = functools.partial(self._condition_atoms,
+                                                       runner, lv)
         conditions = conditions or Conditions()
         broken = (conditions.broken_start(self._condition_atoms(runner, lv)) if
                   (conditions.start or conditions.start_absent) else [])
@@ -1844,7 +1849,8 @@ class ContinualRun:
             else:
                 outcome = runner.run_option(
                     fresh, monitor if
-                    (conditions.during or conditions.during_absent) else None)
+                    (conditions.during or conditions.during_absent) else None,
+                    wait_atoms)
         finally:
             self._in_invocation = False
         lv.skill_invocations += 1
@@ -1890,6 +1896,10 @@ class ContinualRun:
                 a: fractions.get(a, 0.0)
                 for a in set(expected) | set(expected_absent or set())
             }
+        if outcome.wait_met:
+            # The Wait ended on its condition, as the rehearsal's did: a
+            # second reading of the same frame does not overrule it.
+            missing, present = set(), set()
         if missing or present:
             lv.divergences += 1
         render = self.render(f"ep{self._episode_index():03d}_s{lv.steps:06d}_"

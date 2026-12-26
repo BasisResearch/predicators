@@ -42,9 +42,10 @@ from predicators.observation_noise import ObservationNoise
 from predicators.run.conditions import DURING, END, START, Conditions, \
     condition_text
 from predicators.run.episode import EpisodeOver, EpisodeState
-from predicators.run.interaction import ExecutePlan, ExecuteSkill, \
-    ExecutionObserver, ExecutionProgress, ExecutionRequest, GiveUp, \
-    PrimitiveAction, RequestReset, SkillExecution, raw_control_disallowed
+from predicators.run.interaction import UNMET_WAIT, ExecutePlan, \
+    ExecuteSkill, ExecutionObserver, ExecutionProgress, ExecutionRequest, \
+    GiveUp, PrimitiveAction, RequestReset, SkillExecution, \
+    raw_control_disallowed
 from predicators.run.recording import RGBD_DIRNAME, states_close
 from predicators.settings import CFG
 from predicators.structs import GroundAtom, Predicate, State, Task, _Option, \
@@ -2364,6 +2365,13 @@ def build_continual_tools(
             count = len(progress.skills)
             if progress.stop_reason == "divergence":
                 lines.append(f"plan stopped after skill {count}: divergence")
+            elif progress.stop_reason == UNMET_WAIT:
+                lines.append(
+                    f"plan stopped after skill {count}: the condition of this "
+                    "Wait did not come. The lines after it did not run, so "
+                    "anything the plan had started is still running. No time "
+                    "passes until your next request: look at the scene and "
+                    "decide first what to do about that.")
             elif progress.stop_reason not in ("", "terminal"):
                 lines.append(f"plan stopped: skill {count} "
                              f"{progress.stop_reason}")

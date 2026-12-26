@@ -302,6 +302,18 @@ class GlobalSettings:
     # that model moved each press. Prompt text only: the Wait skill and its
     # stopping rules stay as they are.
     continual_wait_condition_prompt = False
+    # Whether a Wait whose own condition (its ``-> {...}``) never came ends the
+    # plan there, before the lines left in it, in a rehearsal as for real. The
+    # Wait's own verdict decides: one that ended on its condition goes on to
+    # the next line. Off, the real plan stops through the divergence check and
+    # the rehearsal goes on, so it scores lines the real plan never runs.
+    continual_unmet_wait_stops = False
+    # Whether a Wait reads its condition as during-conditions are read: on the
+    # frame the agent would act on (the noisy views, the belief over them and
+    # the inferred memory), and only once it has held on two steps in a row.
+    # Each joint draw of a rehearsal reads it the same way. Off, a Wait reads
+    # the exact state, which no observation shows.
+    continual_wait_reads_observation = False
     # Whether sim.run rehearses a plan function (agent_sdk/plan_function.py):
     # a Python generator that yields plan lines and reads predicates between
     # them, run once per draw, so a rehearsal can score a plan whose rest

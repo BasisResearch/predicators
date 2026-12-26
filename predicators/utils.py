@@ -1735,6 +1735,11 @@ def strip_latent_wait_targets(options: Sequence[_Option],
     return dropped
 
 
+# Under ``continual_wait_reads_observation``, on how many steps in a row a
+# Wait's condition must hold before it ends the Wait.
+WAIT_TARGET_PATIENCE = 2
+
+
 def check_wait_target_atoms(
     option: _Option,
     state: State,
@@ -1744,14 +1749,24 @@ def check_wait_target_atoms(
 
     Returns True if targets are met (Wait should terminate), False if
     not yet met, or None if no targets were specified (caller should
-    fall back to any-atom-change behaviour).
+    fall back to any-atom-change behaviour). Called once per step of the
+    Wait: it counts the steps in a row on which the targets hold.
     """
     pos = option.memory.get("wait_target_atoms", set())
     neg = option.memory.get("wait_target_neg_atoms", set())
     if not pos and not neg:
         return None
     cur_atoms = abstract_function(state)
-    return pos.issubset(cur_atoms) and neg.isdisjoint(cur_atoms)
+    holds = pos.issubset(cur_atoms) and neg.isdisjoint(cur_atoms)
+    if CFG.continual_wait_reads_observation:
+        # One noisy frame can flip an atom near its threshold.
+        streak = option.memory.get("wait_target_streak", 0) + 1 if holds else 0
+        option.memory["wait_target_streak"] = streak
+        holds = streak >= WAIT_TARGET_PATIENCE
+    if CFG.continual_unmet_wait_stops or CFG.continual_wait_reads_observation:
+        # Whether the Wait ended on its condition, for whoever ran it.
+        option.memory["wait_target_met"] = holds
+    return holds
 
 
 def parse_wait_target_annotations(

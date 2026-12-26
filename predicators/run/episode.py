@@ -88,6 +88,10 @@ class InvocationOutcome:
     episode_state: EpisodeState
     reason: str
     observation: State
+    # Whether a Wait with a condition of its own ended on it; None for any
+    # other skill, for a Wait the episode or a during-condition cut short,
+    # and where nothing asks (``continual_unmet_wait_stops``).
+    wait_met: Optional[bool] = None
 
     @property
     def label(self) -> str:
@@ -259,7 +263,8 @@ class EpisodeRunner:
     def run_option(
         self,
         option: _Option,
-        monitor: Optional[Callable[[], Optional[str]]] = None
+        monitor: Optional[Callable[[], Optional[str]]] = None,
+        wait_atoms: Optional[Callable[[], Set[GroundAtom]]] = None
     ) -> InvocationOutcome:
         """One skill invocation: run ``option`` to termination or failure.
 
@@ -267,7 +272,9 @@ class EpisodeRunner:
         ``interrupted`` with the episode state that ended it.
         ``monitor`` is called after each step that leaves the episode
         open; a reason it returns stops the skill there, with status
-        ``stopped``.
+        ``stopped``. ``wait_atoms`` gives the atoms at the current step
+        that a Wait's own condition is read on, instead of those of the
+        exact state.
         """
         start = self.num_steps
         if self._episode_state is not EpisodeState.NOT_FINISHED:
@@ -276,8 +283,10 @@ class EpisodeRunner:
         policy = utils.option_plan_to_policy(
             [option],
             max_option_steps=self._max_option_steps,
-            abstract_function=self.abstract)
+            abstract_function=(self.abstract if wait_atoms is None else
+                               lambda _: wait_atoms()))
         status, reason = "succeeded", ""
+        wait_met: Optional[bool] = None
         while True:
             obs = self.observation()
             try:
@@ -286,6 +295,7 @@ class EpisodeRunner:
                 if getattr(e, "info", {}).get("plan_exhausted"):
                     # The single-option plan ran out: the controller
                     # terminated on its own.
+                    wait_met = option.memory.get("wait_target_met")
                     break
                 status, reason = "failed", public_skill_failure(e)
                 break
@@ -306,7 +316,7 @@ class EpisodeRunner:
                      status, end - start, f" ({reason})" if reason else "")
         return InvocationOutcome(option, status, end - start, start,
                                  end, self._episode_state, reason,
-                                 self.observation())
+                                 self.observation(), wait_met)
 
     def replay(self, actions: Sequence[Action]) -> StepOutcome:
         """Re-apply ``actions`` after a reset (resume restore)."""

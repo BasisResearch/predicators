@@ -431,7 +431,7 @@ def test_wait_condition_section_follows_the_flag():
         "belief_joint_draws": 16,
         "continual_rehearsal_gate": True
     })
-    title = "### Say what a wait is for"
+    title = "### Wait for a condition, then correct once the scene rests"
     model = ["run_python"] + list(CONTINUAL_TOOL_NAMES)
     assert title not in play_prompts.build_play_system_prompt(model)
     utils.update_config({"continual_wait_condition_prompt": True})
@@ -439,6 +439,16 @@ def test_wait_condition_section_follows_the_flag():
     assert title in system
     assert title not in play_prompts.build_play_system_prompt(
         list(CONTINUAL_TOOL_NAMES))
+    # The lines on how a Wait stops and what it reads follow their own flags.
+    stops, reads = "the plan stops there if lines are left", \
+        "reads its condition on your observations"
+    assert stops not in system and reads not in system
+    utils.update_config({
+        "continual_unmet_wait_stops": True,
+        "continual_wait_reads_observation": True
+    })
+    system = play_prompts.build_play_system_prompt(model)
+    assert stops in system and reads in system
     section = system.split(title)[1].split("\n### ")[0].split("\n## ")[0]
     for word in ("fan", "ball", "switch", "water", "balloon", "glue", "domino",
                  "jug"):

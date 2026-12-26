@@ -483,6 +483,10 @@ def build_play_system_prompt(
                     render("play_system", "plan_conditions_required"))
             if CFG.continual_wait_condition_prompt:
                 sections.append(render("play_system", "wait_condition"))
+            if CFG.continual_unmet_wait_stops:
+                sections.append(render("play_system", "unmet_wait"))
+            if CFG.continual_wait_reads_observation:
+                sections.append(render("play_system", "observed_wait"))
             if CFG.continual_plan_function:
                 sections.append(
                     render("play_system",

@@ -158,12 +158,22 @@ class _OracleOptionModel(_OptionModelBase):
         # The states an execution that failed partway reached before it
         # failed, or None.
         self.last_partial_trajectory: LowLevelTrajectory | None = None
+        # Whether the last execution, a Wait with a condition, ended on it;
+        # None for any other, or where nothing asks
+        # (``continual_unmet_wait_stops``).
+        self.last_wait_met: Optional[bool] = None
+        # Under ``continual_wait_reads_observation``: the atoms a Wait's
+        # condition is read on, from the states the skill has passed through
+        # and the actions between them. None reads the model's own state.
+        self.wait_atoms: Optional[Callable[[List[State], List[Action]],
+                                           Set]] = None
 
     def get_next_state_and_num_actions(self, state: State,
                                        option: _Option) -> Tuple[State, int]:
         self.last_execution_failure = None
         self.last_trajectory = None
         self.last_partial_trajectory = None
+        self.last_wait_met = None
 
         # We do not want to actually execute the option; we want to know what
         # *would* happen if we were to execute the option. So, we will make a
@@ -216,10 +226,30 @@ class _OracleOptionModel(_OptionModelBase):
         max_still_steps = max(CFG.pybullet_birrt_replay_max_hold_steps,
                               CFG.pybullet_direct_path_max_hold_steps)
         still_steps = 0
+        # Whether this is a Wait whose verdict on its own condition counts.
+        ends_plan = (option_copy.name == "Wait"
+                     and self._abstract_function is not None
+                     and CFG.wait_option_terminate_on_atom_change
+                     and (CFG.continual_unmet_wait_stops
+                          or CFG.continual_wait_reads_observation)
+                     and bool(
+                         option_copy.memory.get("wait_target_atoms")
+                         or option_copy.memory.get("wait_target_neg_atoms")))
+
+        def _wait_atoms(s: State) -> Set:
+            if ends_plan and self.wait_atoms is not None and \
+                    CFG.continual_wait_reads_observation:
+                return self.wait_atoms(reached, applied)
+            assert self._abstract_function is not None
+            return self._abstract_function(s)
 
         def _terminal(s: State) -> bool:
             nonlocal last_state, wait_steps, still_steps
             if option_copy.terminal(s):
+                if ends_plan and last_state is not DefaultState:
+                    # The real Wait reads its condition on its last step too.
+                    assert self._abstract_function is not None
+                    utils.check_wait_target_atoms(option_copy, s, _wait_atoms)
                 logging.debug("Option reached terminal state.")
                 return True
             still = (last_state is not DefaultState and last_state.allclose(s)
@@ -243,7 +273,7 @@ class _OracleOptionModel(_OptionModelBase):
                     and self._abstract_function is not None):
                 wait_steps += 1
                 if _check_wait_termination(option_copy, s, last_state,
-                                           self._abstract_function):
+                                           _wait_atoms):
                     logging.debug("Wait option terminating early.")
                     return True
                 # Same backstop the real executor applies (utils.py's
@@ -298,4 +328,7 @@ class _OracleOptionModel(_OptionModelBase):
         # since we are not actually rolling out the option in the full
         # simulator, but that's okay; it leads to optimistic planning.
         self.last_trajectory = traj
+        if ends_plan:
+            self.last_wait_met = bool(
+                option_copy.memory.get("wait_target_met"))
         return traj.states[-1], len(traj.actions)

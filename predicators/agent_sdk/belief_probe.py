@@ -36,6 +36,7 @@ import time
 from typing import TYPE_CHECKING, Any, Callable, ContextManager, Dict, \
     FrozenSet, List, Optional, Sequence, Set, Tuple, Union
 
+from predicators import utils
 from predicators.agent_sdk import last_try, training_check
 from predicators.agent_sdk.config import RefinementConfig
 from predicators.agent_sdk.parallel_rollouts import prefetch_parallel
@@ -646,6 +647,22 @@ class ProbeJointResult(_StrLikeResult):
                          f" - TOO FEW: a {request} with it is refused")
         return lines
 
+    def _unmet_wait_lines(self) -> List[str]:
+        """The report's lines on the draws that stopped at a Wait whose
+        condition never came (``continual_unmet_wait_stops``)."""
+        counts: Dict[int, int] = {}
+        for draw in self.draws:
+            line = draw.get("unmet_wait")
+            if line is not None:
+                counts[line] = counts.get(line, 0) + 1
+        return [
+            f"  In {count} of {len(self.draws)} draws the condition of the "
+            f"Wait on line {line + 1} never came. The draw stopped there, as "
+            "the real plan would: the lines after it did not run, and "
+            "anything the plan had started was still running."
+            for line, count in sorted(counts.items())
+        ]
+
     def _unrunnable_note(self) -> str:
         """Under ``continual_rehearsal_runnable_plan``, the line that says the
         model could not run the plan, when a failed skill stopped more than
@@ -700,6 +717,7 @@ class ProbeJointResult(_StrLikeResult):
         if unrunnable:
             lines.append(unrunnable)
         lines.extend(self.paths)
+        lines.extend(self._unmet_wait_lines())
         lines.extend(self._condition_lines())
         for k, d in enumerate(self.draws):
             head = f"  draw {k} [{_fmt_draw_params(d['params'])}]"
@@ -1054,6 +1072,52 @@ def _belief_spread(ctx: Any,
 # points, which BeliefProbe adds. Its state control, readers and single
 # rollout are the rollout core's. An agent can read the docstrings of the
 # public calls of both (help(sim)), so they name no harness fit.
+def _waits_for(step: Any) -> bool:
+    """Whether a sketch step is a Wait with a condition of its own."""
+    return step.option.name == "Wait" and bool(step.subgoal_atoms
+                                               or step.subgoal_neg_atoms)
+
+
+class _DrawView:
+    """What the agent would read during one draw of a rehearsal.
+
+    It passes ``observer`` each state of the draw once, in order: the
+    ones ``collector`` holds from the lines that have run and, during a
+    Wait, those of the Wait so far, which the collector gets when the
+    Wait ends.
+    """
+
+    def __init__(self, observer: BranchObserver,
+                 collector: _EvalStateCollector) -> None:
+        self._observer = observer
+        self._collector = collector
+        self._seen = 1
+        self.scope = observer.scope
+
+    def _follow(self, states: Sequence[State],
+                actions: Sequence[Optional[Any]]) -> None:
+        """Observe those of ``states``, the draw's so far, not seen yet;
+        ``actions`` led to each after the first."""
+        for state, action in zip(states[self._seen:],
+                                 actions[self._seen - 1:]):
+            self._observer.step(state, action)
+        self._seen = len(states)
+
+    def frame(self) -> State:
+        """The frame the agent would decide on after the lines so far."""
+        self._follow(self._collector.states, self._collector.actions)
+        return self._observer.frame()
+
+    def atoms(self, predicates: Set[Predicate], states: Sequence[State],
+              actions: Sequence[Any]) -> Set[Any]:
+        """The atoms the agent would read during a Wait that has passed through
+        ``states`` by ``actions``."""
+        self._follow(self._collector.states + list(states[1:]),
+                     self._collector.actions + list(actions))
+        with self.scope():
+            return utils.abstract(self._observer.frame(), predicates)
+
+
 class _ProbeCore(_RolloutCore):
     """Stateful exploration handle over the belief simulator.
 
@@ -1564,6 +1628,10 @@ class _ProbeCore(_RolloutCore):
         has_conditions = plan_function is not None or any(
             step_conditions(step) for step in sketch_steps or ())
 
+        reads_waits = CFG.continual_wait_reads_observation and (
+            plan_function is not None
+            or any(_waits_for(step) for step in sketch_steps or ()))
+
         def _one_draw(k: int) -> Dict[str, Any]:
             theta, start = draws[k]
             seed_index = k % num_draws if points is None else 0
@@ -1581,8 +1649,8 @@ class _ProbeCore(_RolloutCore):
             # Made outside the draw's scope: it reads the values the agent
             # has, and the draw's are hidden from the plan function.
             observer = (ctx.branch_observer_provider(start, from_observation,
-                                                     seed_index)
-                        if plan_function is not None
+                                                     seed_index) if
+                        (plan_function is not None or reads_waits)
                         and ctx.branch_observer_provider is not None else None)
             with (draw_scope(rule) if (rule and draw_scope is not None)
                   else contextlib.nullcontext()), \
@@ -1608,9 +1676,14 @@ class _ProbeCore(_RolloutCore):
                     if collector is not None:
                         collector.on_step(i, outcome)
 
+                view = (_DrawView(observer, collector) if observer is not None
+                        and collector is not None else None)
                 if plan_function is not None:
                     assert collector is not None
-                    source = self._plan_run(plan_function, observer, collector)
+                    source = self._plan_run(plan_function, view, collector)
+                if reads_waits and view is not None:
+                    model.wait_atoms = functools.partial(
+                        view.atoms, all_predicates)
                 try:
                     r = bilevel_sketch.execute_plan_forward(
                         task_k,
@@ -1622,6 +1695,8 @@ class _ProbeCore(_RolloutCore):
                         stop_on_failure=True,
                         more=source.more if source is not None else None)
                 finally:
+                    if reads_waits:
+                        model.wait_atoms = None
                     if source is not None:
                         source.close()
                 ran_steps = (source.steps
@@ -1658,6 +1733,11 @@ class _ProbeCore(_RolloutCore):
                             line for line, count in collector.line_ends
                             if collector.moving_at(count)
                         ]
+                        if r.unmet_wait_idx in moving_lines:
+                            # The scene moved on where the draw stopped, so
+                            # it did not come to rest by any later line.
+                            moving_lines.extend(
+                                range(r.unmet_wait_idx + 1, len(ran_steps)))
                     except Exception as e:  # pylint: disable=broad-except
                         # The report says the draw went unscored; the log
                         # keeps why.
@@ -1718,6 +1798,10 @@ class _ProbeCore(_RolloutCore):
                 # evaluator had counted the episode solved by then.
                 "failed_line":
                 (None if success or failure is None else r.first_failure_idx),
+                # The Wait whose condition never came, where the draw
+                # stopped with lines left.
+                "unmet_wait":
+                r.unmet_wait_idx,
                 # What the model had moved by then, other than the robot.
                 "moved_before_failure":
                 moved,
@@ -2056,16 +2140,15 @@ class _ProbeCore(_RolloutCore):
                                        points=points)
         return list(result.draws)
 
-    def _plan_run(self, function: Callable[[PlanView], Any],
-                  observer: Optional[BranchObserver],
+    def _plan_run(self, function: Callable[[PlanView],
+                                           Any], view: Optional["_DrawView"],
                   collector: _EvalStateCollector) -> PlanRun:
         """One run of a plan function from the probe's state (see
         ``plan_function``).
 
-        The function reads what ``observer`` makes of the states that
-        ``collector`` has gathered from the rollout; without an
-        observer, as outside a continual session, it reads the latest of
-        them.
+        The function reads what ``view`` makes of the states that
+        ``collector`` has gathered from the rollout; without a view, as
+        outside a continual session, it reads the latest of them.
         """
         # pylint: disable=import-outside-toplevel
         import contextlib
@@ -2087,21 +2170,14 @@ class _ProbeCore(_RolloutCore):
                 parse_continuous_params=True,
                 strict=True)
 
-        seen = 1
-
         def _observe() -> State:
-            nonlocal seen
-            if observer is None:
+            if view is None:
                 return sanitize_state(collector.states[-1])
-            for state, action in zip(collector.states[seen:],
-                                     collector.actions[seen - 1:]):
-                observer.step(state, action)
-            seen = len(collector.states)
-            return observer.frame()
+            return view.frame()
 
         scope: Callable[[], ContextManager[None]] = contextlib.nullcontext
-        if observer is not None:
-            scope = observer.scope
+        if view is not None:
+            scope = view.scope
         return PlanRun(function,
                        _parse,
                        lambda step: _grounded_steps([step])[0],

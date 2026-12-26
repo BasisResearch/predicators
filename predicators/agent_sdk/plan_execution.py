@@ -13,6 +13,7 @@ from typing import Callable, List, Optional, Sequence, Set, Tuple
 from predicators import utils
 from predicators.agent_sdk.sketch_types import SketchStep
 from predicators.option_model import _OptionModelBase
+from predicators.settings import CFG
 from predicators.structs import GroundAtom, Object, Predicate, State, Task, \
     _Option
 
@@ -54,6 +55,9 @@ class StepOutcome:
     initiable: bool
     failure_reason: Optional[str]
     subgoal_missing: Optional[Set[GroundAtom]]
+    # Whether a Wait with a condition of its own ended on it; None for any
+    # other step and where nothing asks (``continual_unmet_wait_stops``).
+    wait_met: Optional[bool] = None
 
 
 @dataclasses.dataclass
@@ -82,6 +86,9 @@ class ForwardResult:
     # where it stopped), else ``final_state``. None from callers that do
     # not track it.
     stopped_state: Optional[State] = None
+    # Under ``continual_unmet_wait_stops``: the Wait at which the plan stopped
+    # with lines left, because its condition never came.
+    unmet_wait_idx: Optional[int] = None
 
     @property
     def executed_all(self) -> bool:
@@ -151,6 +158,11 @@ def execute_plan_forward(
     option with its sketch step, or none to end. A plan function is run
     this way (``plan_function``): what it does next can depend on what
     the lines before left.
+
+    Under ``continual_unmet_wait_stops`` the plan also stops at a Wait
+    whose own condition never came while lines are left, as a real plan
+    does. With ``more`` the lines left are those already given: at the
+    last of them the plan function reads the scene and chooses.
     """
     plan = list(plan)
     if more is not None:
@@ -163,6 +175,7 @@ def execute_plan_forward(
     total_actions = 0
     goal_step_idx: Optional[int] = None
     actions_to_goal: Optional[int] = None
+    unmet_wait_idx: Optional[int] = None
 
     i = -1
     while True:
@@ -200,8 +213,13 @@ def execute_plan_forward(
                                               "last_execution_failure", None)
                                       or "0 actions")
 
+        wait_met: Optional[bool] = None
+        if failure_reason is None and option.name == "Wait":
+            wait_met = getattr(option_model, "last_wait_met", None)
+
         subgoal_missing: Optional[Set[GroundAtom]] = None
-        if post is not None and sketch is not None and i < len(sketch):
+        if post is not None and not wait_met and sketch is not None and i < len(
+                sketch):
             step = sketch[i]
             if step.subgoal_atoms:
                 cur_atoms = utils.abstract(post, predicates)
@@ -217,7 +235,8 @@ def execute_plan_forward(
                               num_actions=num_actions,
                               initiable=initiable,
                               failure_reason=failure_reason,
-                              subgoal_missing=subgoal_missing)
+                              subgoal_missing=subgoal_missing,
+                              wait_met=wait_met)
         steps.append(outcome)
         if on_step is not None:
             on_step(i, outcome)
@@ -241,6 +260,10 @@ def execute_plan_forward(
         if goal_step_idx is None and task.goal_holds(state):
             goal_step_idx = i
             actions_to_goal = total_actions
+        if CFG.continual_unmet_wait_stops and wait_met is False and \
+                i + 1 < len(plan):
+            unmet_wait_idx = i
+            break
 
     return ForwardResult(
         steps=steps,
@@ -252,6 +275,7 @@ def execute_plan_forward(
         goal_step_idx=goal_step_idx,
         actions_to_goal=actions_to_goal,
         stopped_state=state if stopped is None else stopped,
+        unmet_wait_idx=unmet_wait_idx,
     )
 
 

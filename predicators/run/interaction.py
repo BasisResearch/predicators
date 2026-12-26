@@ -20,6 +20,9 @@ if TYPE_CHECKING:
     from predicators.run.continual import InvocationResult, \
         ProtocolObservation, ProtocolSession
 
+# Why a plan stopped at a Wait whose condition never came.
+UNMET_WAIT = "unmet wait"
+
 RAW_CONTROL_DISALLOWED = ("off", "test", "all")
 
 
@@ -181,11 +184,18 @@ class InteractionExecutor:
             elif isinstance(request, ExecuteSkill):
                 self._invoke(request, progress, observer)
             elif isinstance(request, ExecutePlan):
-                for skill in request.skills:
+                for index, skill in enumerate(request.skills):
                     self._invoke(skill, progress, observer)
                     result = progress.skills[-1].result
                     if result.status != "succeeded":
                         progress.stop_reason = result.status
+                        break
+                    if CFG.continual_unmet_wait_stops and \
+                            result.outcome.wait_met is False and \
+                            index + 1 < len(request.skills):
+                        # The lines left count on what did not come. A
+                        # rehearsal stops at the same place.
+                        progress.stop_reason = UNMET_WAIT
                         break
                     if request.stop_on_divergence and result.diverged:
                         progress.stop_reason = "divergence"

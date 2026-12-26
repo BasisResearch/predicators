@@ -353,23 +353,37 @@ Each refusal names the draws it is about with their parameter values.
 A failed rule points to the plan, the model or the condition: read what differs in the named draws before you choose which to change.
 
 <!-- section: wait_condition -->
-### Say what a wait is for
+### Wait for a condition, then correct once the scene rests
 
 A count says how long to wait, and it is right only while your model's timing is right.
 A condition says what you are waiting for, and it stays right when the timing is off.
-When a wait ends on something you can observe, such as a body that reaches a place or comes to rest, or a level that reaches a value, define a predicate for it and wait for that.
+When a wait ends on something you can observe, such as a body that passes a place or comes to rest, or a level that reaches a value, define a predicate for it and wait for that.
 The count is then only the longest you would wait:
 
 ```text
 Wait(robot:robot)[150] -> {CartPastMark(cart:cart)}
 Lower(robot:robot, barrier:barrier)[]
+Wait(robot:robot)[200] -> {CartAtRest(cart:cart)}
 ```
 
 For a place, you can mark a point with `sim.render(label, annotations=[...])`, look at it in the picture, and use its coordinates in the predicate.
 The next skill needs time before it acts, so choose the point where your model has the body when that skill must start, not where it must take effect.
 Choose a condition that is false when the wait begins and that every draw reaches well before the count: a body may never reach a point where it slows down or turns back, and a real plan stops at a `Wait` whose condition did not come.
-A condition does not remove the model's error: once the scene rests, look at where it ended and correct from there.
+
+A condition removes the error in the timing, not the rest of your model's error, so the scene can still stop somewhere else than you planned.
+Once it rests, look at where it ended, and plan a small correction from there before you go on.
+Where a miss cannot be undone, choose the step so that it falls on the side you can correct from.
+
 A count alone suits a wait with nothing to observe, such as a known process time.
+
+<!-- section: unmet_wait -->
+When the condition of a `Wait` does not come by its count, the plan stops there if lines are left, in each draw of a rehearsal as for real.
+Whatever the plan had started, such as a motor it turned on, is then still running.
+No time passes until your next request, so look at the scene and plan the way out from there.
+
+<!-- section: observed_wait -->
+A `Wait` reads its condition on your observations, not on the exact scene, and ends once the condition has held on two steps in a row.
+So wait for something that lasts, such as a body being past a point, not at it.
 
 <!-- section: plan_function -->
 ### A plan that reacts: rehearse a plan function
