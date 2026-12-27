@@ -238,6 +238,66 @@ def test_fan_v6_changes_only_the_position_noise():
         assert fit_noise is not None and fit_noise.position == 0.002
 
 
+def test_fan_v7_gives_a_long_level_roll_before_a_smaller_drop():
+    """fan_v7_general keeps the test level, the ball and the target of
+    fan_v6_general.
+
+    Only the training decks and ramp differ, and a short push now rolls
+    and stops before the ramp.
+    """
+    old_env, old_train, old_test = _general_fan_env("fan_v6_general")
+    p.disconnect(old_env._physics_client_id)
+    env, train, test = _general_fan_env("fan_v7_general")
+    try:
+        before, after = _features(old_test), _features(test)
+        assert before.keys() == after.keys()
+        for name, values in before.items():
+            assert np.array_equal(values, after[name]), name
+        before, after = _features(old_train), _features(train)
+        assert before.keys() == after.keys()
+        moved = {n for n in before if not np.allclose(before[n], after[n])}
+        assert moved == {"platform_0", "platform_1", "ramp_0", "ball"}
+        old, new = ({o.name: o for o in s} for s in (old_train, train))
+        for name in ("x", "y"):
+            assert np.isclose(train.get(new["ball"], name),
+                              old_train.get(old["ball"], name))
+        ramp_start = (train.get(new["ramp_0"], "x") -
+                      train.get(new["ramp_0"], "x_len") / 2)
+        assert np.isclose(ramp_start - train.get(new["ball"], "x"), 0.34)
+        assert np.isclose(train.get(new["ramp_0"], "rise"), 0.0005)
+        state = env.reset("train", 0).copy()
+        height = state.get(env._ball, "z")
+        state.set(env._switches[0], "is_on", 1.0)
+        for _ in range(30):
+            state = env.simulate(state, _noop(state))
+        state = state.copy()
+        state.set(env._switches[0], "is_on", 0.0)
+        for _ in range(150):
+            state = env.simulate(state, _noop(state))
+        rolled = state.get(env._ball, "x") - train.get(new["ball"], "x")
+        assert 0.1 < rolled < 0.3
+        assert abs(state.get(env._ball, "z") - height) < 2e-4
+    finally:
+        p.disconnect(env._physics_client_id)
+
+
+@pytest.mark.parametrize("name, value", [("start_length", 0.6),
+                                         ("ball_inset", 0.4),
+                                         ("ball_inset", 0.01)])
+def test_training_ball_must_start_on_the_first_deck(name, value):
+    """A first deck that is too long, or a ball at or past its end, is an
+    error."""
+    flags = {"start_length": 0.42, "ball_inset": 0.08, name: value}
+    utils.reset_config({
+        "env": "pybullet_fan",
+        "fan_train_ramp_length": 0.05,
+        **{f"fan_train_{k}": v
+           for k, v in flags.items()}
+    })
+    with pytest.raises(ValueError, match="Fan train"):
+        PyBulletFanEnv._train_course()
+
+
 @pytest.mark.parametrize("side", range(4))
 def test_ball_falls_off_every_open_training_edge(side):
     """No fan housing beside a deck stops the ball, and a fall ends the episode

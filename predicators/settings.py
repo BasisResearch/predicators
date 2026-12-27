@@ -1693,6 +1693,10 @@ class GlobalSettings:
     # Leave out the fence around the training course, so a ball that overshoots
     # falls, as on the test course. The test course does not depend on it.
     fan_train_open_edges = False
+    # How far the ball starts from the outer end of that first deck, in metres.
+    # At 0 it starts in the middle. A long first deck with the ball near its
+    # outer end gives a long level roll before the ramp.
+    fan_train_ball_inset = 0.0
     # Mirror the test course left to right: its first ramp then descends
     # toward -x, the opposite of the training level's ramp.
     fan_test_mirror_x = False
