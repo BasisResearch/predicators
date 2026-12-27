@@ -543,12 +543,7 @@ def _prior_widths_for(all_specs: Sequence[ParamSpec],
                       centers: Dict[str, float]) -> np.ndarray:
     """The fit's Gaussian prior widths (fit space), centred on ``centers``."""
     center_specs = [
-        ParamSpec(s.name,
-                  float(centers[s.name]),
-                  lo=s.lo,
-                  hi=s.hi,
-                  scale=s.scale,
-                  discrete=s.discrete) for s in all_specs
+        replace(s, init_value=float(centers[s.name])) for s in all_specs
     ]
     return np.asarray(prior_widths(center_specs, _ROLLOUT_PRIOR_SIGMA_SCALE),
                       dtype=float)

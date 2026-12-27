@@ -801,3 +801,63 @@ def test_segment_weights_survive_terms_that_change_with_the_point():
                                     segment_noise_sse=[0.0, 0.0])
     width = np.sqrt(belief.lines["a"].variance())
     assert np.isfinite(width) and 0.0 < width < 1.0
+
+
+@pytest.mark.parametrize("batched", [False, True])
+def test_a_count_with_more_values_than_the_budget_is_traced(batched):
+    """A count too wide to score value by value keeps its uncertainty: its
+    draws stay whole and follow the target."""
+    specs = [ParamSpec("steps", 20.0, lo=0.5, hi=400.0, discrete=True)]
+    asked = []
+
+    def residuals(params):
+        asked.append(params["steps"])
+        return np.array([2.0 * _SIGMA_N * (params["steps"] - 23.0) / 4.0])
+
+    belief = build_parameter_belief(
+        specs, {"steps": 23.0},
+        residuals,
+        noise_sigma=_SIGMA_N,
+        prior_centers={"steps": 20.0},
+        prior_sigmas={"steps": 1e6},
+        config=BeliefConfig(num_draws=20_000, line_max_evals=24),
+        seed=0,
+        batch_residuals=(lambda points: [residuals(p) for p in points])
+        if batched else None)
+    assert not belief.held
+    assert all(float(v).is_integer() for v in asked)
+    assert belief.evaluations <= 24
+    draws = belief.draws[:, 0]
+    assert np.all(draws == np.round(draws))
+    # SSE / (2 sigma_n^2) = (steps - 23)^2 / 8: a width of 2 steps.
+    assert draws.mean() == pytest.approx(23.0, abs=0.1)
+    assert draws.std() == pytest.approx(2.0, rel=0.1)
+
+
+def test_every_value_of_a_choice_is_scored():
+    """The values of a small set can be unordered choices, so a bad value next
+    to the point estimate does not hide a good one behind it."""
+    specs = [ParamSpec("rule", 0.0, lo=0.0, hi=2.0, discrete=True)]
+
+    def residuals(params):
+        return np.array([1.0 if params["rule"] == 1.0 else 0.0])
+
+    belief = _build(specs, {"rule": 0.0}, residuals)
+    assert belief.discrete["rule"].probs == pytest.approx([0.5, 0.0, 0.5])
+
+
+def test_a_discrete_line_the_deadline_stops_keeps_its_prior():
+    """Whole values too, when no time is left to score them."""
+    specs = [ParamSpec("steps", 3.0, lo=0.0, hi=9.0, discrete=True)]
+    belief = build_parameter_belief(specs, {"steps": 3.0},
+                                    lambda params: np.array([params["steps"]]),
+                                    noise_sigma=_SIGMA_N,
+                                    prior_centers={"steps": 3.0},
+                                    prior_sigmas={"steps": 2.0},
+                                    config=BeliefConfig(num_draws=64),
+                                    seed=0,
+                                    deadline=0.0)
+    assert belief.cut_short == ("steps", )
+    assert belief.discrete["steps"].mode() == 3.0
+    assert np.all(belief.draws == np.round(belief.draws))
+    assert np.std(belief.draws) > 0.5

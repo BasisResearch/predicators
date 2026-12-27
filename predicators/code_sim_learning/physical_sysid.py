@@ -149,11 +149,7 @@ def _prior_center_and_widths(
     # so a linear param's width scales with its anchor, not with
     # whatever init the agent declared this call.
     center_specs = [
-        ParamSpec(s.name,
-                  float(c),
-                  lo=s.lo,
-                  hi=s.hi,
-                  scale=getattr(s, "scale", "linear"))
+        dataclasses.replace(s, init_value=float(c))
         for s, c in zip(all_specs, center_values)
     ]
     return (to_fit_space(list(all_specs), center_values),
@@ -894,18 +890,12 @@ def _anchor_backward_elimination(
             # run_20260722_123949 seed2 when 4 of 5 params ablated.)
             return {}
         warm_physical = [
-            ParamSpec(s.name,
-                      float(point[s.name]),
-                      lo=s.lo,
-                      hi=s.hi,
-                      scale=getattr(s, "scale", "linear")) for s in surviving
+            dataclasses.replace(s, init_value=float(point[s.name]))
+            for s in surviving
         ]
         warm_rules = [
-            ParamSpec(s.name,
-                      float(point[s.name]),
-                      lo=s.lo,
-                      hi=s.hi,
-                      scale=getattr(s, "scale", "linear")) for s in rule_specs
+            dataclasses.replace(s, init_value=float(point[s.name]))
+            for s in rule_specs
         ]
         specs = warm_physical + warm_rules
         # Prior centers stay at the anchors (declared inits for rule
@@ -915,11 +905,7 @@ def _anchor_backward_elimination(
         ],
                                  dtype=float)
         center_specs = [
-            ParamSpec(s.name,
-                      float(c),
-                      lo=s.lo,
-                      hi=s.hi,
-                      scale=getattr(s, "scale", "linear"))
+            dataclasses.replace(s, init_value=float(c))
             for s, c in zip(specs, center_values)
         ]
         theta, _ = fit_map_lm_rollout(
@@ -935,7 +921,19 @@ def _anchor_backward_elimination(
             prior_sigmas=prior_widths(center_specs, prior_sigma_scale),
             noise_sigma=noise_sigma,
             fixed_physical=pins)
-        return {s.name: float(v) for s, v in zip(specs, theta)}
+
+        def point_of(values: np.ndarray) -> Dict[str, float]:
+            return {s.name: float(v) for s, v in zip(specs, values)}
+
+        def costs_of(options: List[np.ndarray]) -> List[float]:
+            points = [{**point, **point_of(o), **pins} for o in options]
+            declared = [s.name for s in surviving] + list(pins)
+            return [
+                sse_at(p, declared) + noise_sigma**2 * prior_cost(p)
+                for p in points
+            ]
+
+        return point_of(_snap_discrete(theta, specs, costs_of))
 
     surviving = list(physical_specs)
     declared = [s.name for s in surviving]

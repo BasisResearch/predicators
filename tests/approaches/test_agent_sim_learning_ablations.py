@@ -234,3 +234,11 @@ def test_estimation_surfaces_refuse_under_declared_params(tmp_path) -> None:
     assert "unavailable" not in out
     utils.reset_config({"agent_sim_learn_declared_params_only": False})
     assert CFG.agent_sim_learn_declared_params_only is False
+
+
+def test_declared_interval_draws_of_a_count_are_whole() -> None:
+    """A discrete parameter's draws take each whole value in its box."""
+    spec = ParamSpec("steps", 2, lo=0.5, hi=3, discrete=True)
+    result = declared_interval_fit_result([spec], 200,
+                                          np.random.default_rng(0))
+    assert set(result.samples[:, 0]) == {1.0, 2.0, 3.0}
