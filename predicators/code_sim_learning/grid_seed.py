@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -374,6 +375,39 @@ def _grid_seed_physical_specs(
     return seeded, sweep_info
 
 
+@dataclasses.dataclass
+class SweepScores:
+    """What an explainability sweep scored: each candidate with its SSE per
+    trajectory, and how many candidates its time limit left out."""
+    sses: List[Tuple[Dict[str, float],
+                     List[float]]] = dataclasses.field(default_factory=list)
+    left_out: int = 0
+
+
+# How many candidates a sweep with a time limit scores before it knows how
+# long one takes, and the part of the time left it plans the next batch for.
+_TIMED_CANDIDATES = 8
+_PLANNED_TIME = 0.8
+
+
+def _score_until(
+    limit: float, candidates: List[Dict[str, float]],
+    score: Callable[[List[Dict[str, float]]], List[List[np.ndarray]]]
+) -> List[List[np.ndarray]]:
+    """``score`` of the first of ``candidates``, as many as end before
+    ``limit``; at least one batch."""
+    start = time.monotonic()
+    done = score(candidates[:_TIMED_CANDIDATES])
+    while len(done) < len(candidates):
+        now = time.monotonic()
+        each = (now - start) / len(done)
+        count = int(_PLANNED_TIME * (limit - now) / max(each, 1e-9))
+        if count < 1:
+            break
+        done += score(candidates[len(done):len(done) + count])
+    return done
+
+
 def min_explainable_rms(
     base_env: Any,
     trajectories: List[RolloutTrajectory],
@@ -435,6 +469,8 @@ def min_explainable_fits(
     scaling: Optional[ResidualScaling] = None,
     anchors: Optional[Dict[str, float]] = None,
     config: Optional[SysIdConfig] = None,
+    limit: Optional[float] = None,
+    scored_out: Optional[SweepScores] = None,
 ) -> Tuple[List[float], List[Dict[str, float]]]:
     """:func:`min_explainable_rms` plus each trajectory's argmin params.
 
@@ -447,6 +483,11 @@ def min_explainable_fits(
     ``fit_params_rollout_trimmed``). The sweep is unchanged, so the
     argmins are grid-resolution (coarse) - adequate for a hull bound,
     not a point estimate.
+
+    ``limit`` (``time.monotonic()``) ends the sweep early: the first
+    candidates are timed, and the others go in batches projected to end
+    before it. ``scored_out`` collects each scored candidate's SSE per
+    trajectory and how many candidates were left out.
     """
     config = config or SysIdConfig.from_cfg()
     anchors = anchors or {}
@@ -470,12 +511,20 @@ def min_explainable_fits(
                            float]] = [{n: float(v)
                                        for n, v in base.items()}
                                       for _ in trajectories]
+
     # Every candidate's trajectories in one batch; the same per-trajectory
     # terms per_trajectory_rms scores, each candidate's RMS computed alike.
-    per_candidate = trajectory_terms_by_point(base_env, trajectories,
-                                              candidates, residual_features,
-                                              physical_names, rules,
-                                              latent_init, scaling)
+    def score(points: List[Dict[str, float]]) -> List[List[np.ndarray]]:
+        return trajectory_terms_by_point(base_env, trajectories, points,
+                                         residual_features, physical_names,
+                                         rules, latent_init, scaling)
+
+    per_candidate = (score(candidates) if limit is None else _score_until(
+        limit, candidates, score))
+    if scored_out is not None:
+        scored_out.sses = [(params, [float(np.dot(t, t)) for t in terms])
+                           for params, terms in zip(candidates, per_candidate)]
+        scored_out.left_out = len(candidates) - len(per_candidate)
     for params, per_trajectory in zip(candidates, per_candidate):
         for i, res in enumerate(per_trajectory):
             r = float(np.sqrt(np.mean(res**2))) if res.size else float("inf")

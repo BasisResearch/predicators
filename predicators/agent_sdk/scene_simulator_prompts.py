@@ -14,8 +14,8 @@ from __future__ import annotations
 
 from typing import Dict, List, Mapping, Sequence, Tuple
 
-from predicators.agent_sdk.play_prompts import joint_order, render_protocol, \
-    render_tool_list
+from predicators.agent_sdk.play_prompts import joint_order, more_wins_text, \
+    render_protocol, render_tool_list
 from predicators.agent_sdk.prompt_templates import render
 from predicators.agent_sdk.sandbox_prompts import build_claude_md
 from predicators.observation_noise import ObservationNoise
@@ -150,6 +150,7 @@ def build_scene_simulator_system_prompt(
         if CFG.continual_rehearsal_still_start:
             sections.append(
                 _shared("rehearsal_still_start",
+                        more_wins=more_wins_text(),
                         wait=str(CFG.continual_rehearsal_still_wait)))
     if CFG.continual_practise_after_reset:
         sections.append(render(_ARM, "practise_after_reset"))

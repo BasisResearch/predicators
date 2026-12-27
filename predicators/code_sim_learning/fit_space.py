@@ -136,6 +136,10 @@ class FitResult:
     # to keep the fit call inside its time budget, for the report; empty
     # when it ran in full or did not run.
     search_note: str = ""
+    # Whether the fit's time ran out in its search, so that the point
+    # estimate is the best point scored by then (fit_time); search_note
+    # says so.
+    unsettled: bool = False
     # Where the model's replay leaves each recorded motion segment the
     # trimming dropped (departures.Departure), for the report; empty when
     # it dropped none. A tuple, so a result pickled before this field

@@ -396,6 +396,61 @@ RESIDUAL_ENV = Counter
 
 
 @pytest.mark.slow
+def test_a_fit_cut_by_its_time_limit_is_reported_as_not_settled(
+        tmp_path: Any, monkeypatch: Any) -> None:
+    """Under code_sim_learning_fit_best_at_limit the report of a fit whose time
+    ran out in its search says so at its top, and so does each rehearsal on
+    it."""
+    # pylint: disable=import-outside-toplevel,protected-access
+    from predicators.code_sim_learning import fit_time, rollout_objective
+
+    checks: List[int] = []
+
+    def check() -> None:
+        if fit_time._WATCHED is not None:
+            checks.append(1)
+            if len(checks) > 2:
+                raise fit_time.FitTimeUp
+
+    monkeypatch.setattr(rollout_objective, "check_time", check)
+    _config(tmp_path, code_sim_learning_fit_best_at_limit=True)
+    env, approach = _make_approach()
+    source = '''
+class Counter(BaseSimulator):
+    AGENT_PARAM_SPECS = [ParamSpec("rate", .25, lo=0.0, hi=1.0)]
+    MODEL_STATE_INIT = {"charge": 0.0}
+    RESIDUAL_FEATURES = {"robot": ["x", "y", "z"]}
+
+    @classmethod
+    def update_model_state(cls, observation, model_state, params, action):
+        model_state["charge"] += params["rate"]
+
+RESIDUAL_ENV = Counter
+'''
+    seen: Dict[str, Any] = {}
+
+    def fake_query(*_args: Any, **_kwargs: Any) -> List[Dict[str, Any]]:
+        assert "step applied" in _call(approach,
+                                       "env_step",
+                                       action=[0.0] *
+                                       env.action_space.shape[0])
+        path = os.path.join(approach._tool_context.sandbox_dir, "simulator.py")
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(source)
+        seen["output"] = _call(approach, "run_python", code="print(sim.fit())")
+        seen["note"] = approach._bound_note()
+        assert "Give-up recorded" in _call(approach, "give_up", note="done")
+        return _result()
+
+    monkeypatch.setattr(approach, "_query_agent_sync", fake_query)
+    approach.prepare_for_continual(Dataset([]))
+    ContinualRun(env, approach, create_level_player(env, approach)).run()
+    assert "SYSTEM-ID FIT" in seen["output"]
+    assert seen["output"].count("NOT SETTLED") == 1
+    assert "not settled" in seen["note"]
+
+
+@pytest.mark.slow
 def test_a_model_fitted_on_the_same_data_is_not_fitted_again(
         tmp_path: Any, monkeypatch: Any) -> None:
     """sim.fit() answers from its last fit of the same code on the same

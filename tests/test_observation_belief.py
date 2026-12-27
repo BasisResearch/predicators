@@ -436,6 +436,49 @@ def test_motion_whose_speed_changed_takes_the_latest_half():
     assert error[0] == pytest.approx(0.002 / np.sqrt(np.sum(centred**2)) / dt)
 
 
+def _errors_of(xs, ys, per_axis, true_speeds, noise_m=0.002, runs=60):
+    """The root mean square error of x's and y's staged speeds."""
+    dt = 1.0 / 12.0
+    noise = ObservationNoise(position=noise_m, orientation=0.0)
+    rng = np.random.default_rng(13)
+    errors = []
+    for _ in range(runs):
+        frames = [
+            PyBulletState(
+                {
+                    _ball:
+                    np.array([x, y, 0.44]) + rng.normal(0.0, noise_m, size=3)
+                },
+                simulator_state={"joint_positions": [0.0]})
+            for x, y in zip(xs, ys)
+        ]
+        belief = change_point_belief(frames[-8:], noise, window=8, hazard=0.02)
+        moved = with_motion(belief, frames, dt, per_axis=per_axis)
+        if "ball" in moved.velocities:
+            errors.append(moved.velocities["ball"][0][:2] - true_speeds)
+    assert len(errors) > runs // 2
+    return np.sqrt(np.mean(np.square(errors), axis=0))
+
+
+def test_each_axis_takes_its_speed_from_all_frames_it_can():
+    """With per_axis, an axis that speeds up no longer lags, and the steady
+    axis beside it keeps all its frames; after a hit, the latest readings still
+    give the speed."""
+    steps = np.arange(16)
+    dt = 1.0 / 12.0
+    # y speeds up by 0.05 m/s^2 to 0.12 m/s; x stays put.
+    speeds = 0.12 + 0.05 * dt * (steps - 15)
+    ys = 1.0 + np.cumsum(speeds) * dt
+    still = np.full(16, 0.3)
+    before = _errors_of(still, ys, False, [0.0, speeds[-1]])
+    after = _errors_of(still, ys, True, [0.0, speeds[-1]])
+    assert after[0] < 0.75 * before[0] and after[1] < 0.6 * before[1]
+    # A hit eight steps ago made it four times as fast.
+    hit = np.where(steps < 8, 0.03, 0.12)
+    ys = 1.0 + np.cumsum(hit) * dt
+    assert _errors_of(still, ys, True, [0.0, 0.12])[1] < 0.012
+
+
 def test_a_bobbing_or_stopped_body_stays_at_rest():
     """A body that bobs, or that moved and has just stopped, has readings no
     line explains within the noise, so the belief stages it at rest: a slope

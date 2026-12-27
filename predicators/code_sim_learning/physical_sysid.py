@@ -77,7 +77,9 @@ from predicators.code_sim_learning.config import DEFAULT_NOISE_SIGMA, \
 from predicators.code_sim_learning.departures import segment_departures
 from predicators.code_sim_learning.fit_space import FitResult, ParamSpec, \
     fit_space_bounds, from_fit_space, prior_widths, to_fit_space
-from predicators.code_sim_learning.grid_seed import \
+from predicators.code_sim_learning.fit_time import SEARCH_SHARE, SWEEP_SHARE, \
+    FitTimeUp, watch_search
+from predicators.code_sim_learning.grid_seed import SweepScores, \
     _grid_seed_physical_specs, flat_tolerance, min_explainable_fits, \
     min_explainable_rms
 from predicators.code_sim_learning.identifiability import NOISE_FLOOR_EVALS, \
@@ -1070,6 +1072,74 @@ def _init_point_fit_result(all_specs: Sequence[ParamSpec],
                      scales=[getattr(s, "scale", "linear") for s in all_specs])
 
 
+def _fit_until(limit: float, fit: Callable[..., FitResult],
+               trajectories: List[RolloutTrajectory],
+               all_specs: Sequence[ParamSpec], anchors: Dict[str, float],
+               noise_sigma: float, residual_features: Dict[str, List[str]],
+               scaling: Optional[ResidualScaling], config: SysIdConfig,
+               scored: Sequence[Tuple[Dict[str, float], float]]) -> FitResult:
+    """``fit`` on ``trajectories``, or, once ``limit`` (``time.monotonic()``)
+    is past, the best point scored until then, marked as unsettled.
+
+    The best is the one with the lowest cost the LM minimizes, the
+    replay SSE over ``2 noise_sigma^2`` plus the prior term. ``scored``
+    gives points with their SSE from before the fit.
+    """
+    with watch_search(limit, trajectories) as seen:
+        try:
+            return fit(trajectories)
+        except FitTimeUp:
+            pass
+    names = [s.name for s in all_specs]
+    center_int, prior_sigma = _prior_center_and_widths(
+        all_specs, anchors, _ROLLOUT_PRIOR_SIGMA_SCALE)
+    result = dataclasses.replace(
+        _init_point_fit_result(all_specs, noise_sigma),
+        prior_sigma=prior_sigma,
+        unsettled=True,
+        search_note=("NOT SETTLED: the fit's time ran out in its search. The "
+                     "values are the best it had tried, not where the search "
+                     "would have ended, so a longer or smaller fit can move "
+                     "them."))
+    whole = [i for i, s in enumerate(all_specs) if s.discrete]
+
+    def ranked(entry: Tuple[Dict[str, float], float]) -> Tuple[bool, float]:
+        point, sse = entry
+        theta = np.array([point[n] for n in names], dtype=float)
+        shift = (to_fit_space(list(all_specs), theta) - center_int) / \
+            prior_sigma
+        # A discrete parameter between two of its values is no fit.
+        return (any(not float(theta[i]).is_integer() for i in whole),
+                sse / (2.0 * noise_sigma**2) + 0.5 * float(np.sum(shift**2)))
+
+    points = [
+        entry for entry in [*scored, *seen.points]
+        if np.isfinite(entry[1]) and all(n in entry[0] for n in names)
+    ]
+    if not points:
+        logger.warning("Rollout sysID: the fit's time ran out before any "
+                       "point was scored; the declared inits stand.")
+        return result
+    best, sse = min(points, key=ranked)
+    values = np.array([best[n] for n in names], dtype=float)
+    values[whole] = np.round(values[whole])
+    logger.warning(
+        "Rollout sysID: the fit's time ran out in its search; the best of "
+        "%d scored points stands (SSE %.6f).", len(points), sse)
+    noise_sse, misfit = 0.0, None
+    if config.interval_belief:
+        noise_sse = expected_noise_sse(trajectories, residual_features,
+                                       scaling, config)
+        if config.anchors_are_guesses and noise_sse > 0.0:
+            # The misfit a whole search measures at its best point.
+            misfit = max(sse - noise_sse,
+                         (config.flat_sigmas * noise_sigma)**2)
+    return dataclasses.replace(result,
+                               samples=values[None, :],
+                               misfit=misfit,
+                               noise_sse=noise_sse or None)
+
+
 def _explainability_cache_key(
     physical_specs: Sequence[ParamSpec],
     rule_specs: Sequence[ParamSpec],
@@ -1214,19 +1284,30 @@ def fit_params_rollout_trimmed(
                 "verdicts for this declaration/data signature.")
     sweep_t0 = time.monotonic()
     sweep_n0 = num_rollouts_run()
+    limited = config.best_at_limit and config.deadline is not None
+    swept = SweepScores()
+
+    def share_of_time(share: float) -> float:
+        assert config.deadline is not None
+        return sweep_t0 + share * (config.deadline - sweep_t0)
+
     if cached is None:
-        cached = min_explainable_fits(base_env,
-                                      trajectories,
-                                      physical_specs,
-                                      residual_features,
-                                      rules=rules,
-                                      rule_specs=rule_specs,
-                                      latent_init=latent_init,
-                                      extra_candidates=design,
-                                      scaling=scaling,
-                                      anchors=anchors,
-                                      config=config)
-        if rms_cache is not None and cache_key is not None:
+        cached = min_explainable_fits(
+            base_env,
+            trajectories,
+            physical_specs,
+            residual_features,
+            rules=rules,
+            rule_specs=rule_specs,
+            latent_init=latent_init,
+            extra_candidates=design,
+            scaling=scaling,
+            anchors=anchors,
+            config=config,
+            limit=(share_of_time(SWEEP_SHARE) if limited else None),
+            scored_out=swept if limited else None)
+        if rms_cache is not None and cache_key is not None and \
+                not swept.left_out:
             rms_cache[cache_key] = cached
         logger.info(
             "Rollout sysID explainability sweep cost: %d rollouts in "
@@ -1257,6 +1338,11 @@ def fit_params_rollout_trimmed(
             } for i in dropped], residual_features,
                                [s.name for s in physical_specs], rules,
                                latent_init, scaling, config))
+    sweep_note = "" if not swept.left_out else (
+        f"The time limit left {swept.left_out} of the "
+        f"{len(swept.sses) + swept.left_out} parameter sets untried that "
+        "judge which recordings the model can explain, so a recording that "
+        "was dropped may be one it explains.")
     if not survivors:
         logger.warning(
             "Rollout sysID trimming: NO trajectory is explainable at any "
@@ -1264,7 +1350,9 @@ def fit_params_rollout_trimmed(
             "at the declared inits.")
         return dataclasses.replace(_init_point_fit_result(
             all_specs, noise_sigma),
-                                   departures=departures), [], rms, []
+                                   departures=departures,
+                                   unsettled=bool(sweep_note),
+                                   search_note=sweep_note), [], rms, []
 
     # Consistency loop. Explainability alone is not enough: a chaotic
     # recording can be ACCIDENTALLY explainable at wrong params (measured:
@@ -1280,19 +1368,37 @@ def fit_params_rollout_trimmed(
     physical_names = [s.name for s in physical_specs]
     best = [r for r in rms if r <= threshold]
     hull_candidates: List[Dict[str, float]] = []
+    fit = functools.partial(fit_params_rollout,
+                            base_env,
+                            physical_specs=physical_specs,
+                            residual_features=residual_features,
+                            rules=rules,
+                            rule_specs=rule_specs,
+                            latent_init=latent_init,
+                            noise_sigma=noise_sigma,
+                            scaling=scaling,
+                            anchors=anchors,
+                            config=config)
     while True:
-        result = fit_params_rollout(base_env,
-                                    survivors,
-                                    physical_specs,
-                                    residual_features,
-                                    rules=rules,
-                                    rule_specs=rule_specs,
-                                    latent_init=latent_init,
-                                    noise_sigma=noise_sigma,
-                                    scaling=scaling,
-                                    anchors=anchors,
-                                    config=config)
-        if len(survivors) <= 1 or consistency <= 0:
+        if limited:
+            kept = [i for i, r in enumerate(rms) if r <= threshold]
+            result = _fit_until(
+                share_of_time(SEARCH_SHARE),
+                fit,
+                survivors,
+                all_specs,
+                anchors,
+                noise_sigma,
+                residual_features,
+                scaling,
+                config,
+                # The sweep scored each recording alone.
+                [(params, sum(sses[i] for i in kept))
+                 for params, sses in swept.sses]
+                if len(kept) == len(survivors) else [])
+        else:
+            result = fit(survivors)
+        if len(survivors) <= 1 or consistency <= 0 or result.unsettled:
             break
         fit_rms = per_trajectory_rms(base_env, survivors,
                                      result.point_estimate, residual_features,
@@ -1329,5 +1435,11 @@ def fit_params_rollout_trimmed(
         survivors.pop(drop_idx)
         best.pop(drop_idx)
         surv_argmins.pop(drop_idx)
+    if sweep_note:
+        result = dataclasses.replace(
+            result,
+            unsettled=True,
+            search_note=" ".join(filter(None,
+                                        [sweep_note, result.search_note])))
     return (dataclasses.replace(result, departures=departures), survivors, rms,
             hull_candidates)

@@ -116,6 +116,9 @@ class SysIdConfig:
     # (the sim.fit tool's budget), or None for no limit. Not a flag: the
     # caller that owns the budget sets it (run_rollout_sysid).
     deadline: Optional[float] = None
+    # Whether the search stops ahead of that deadline with the best point it
+    # has scored (code_sim_learning_fit_best_at_limit).
+    best_at_limit: bool = False
 
     @property
     def flat_band_frac(self) -> float:
@@ -187,5 +190,6 @@ class SysIdConfig:
                 CFG.code_sim_learning_rollout_global_design_points),
             global_starts=CFG.code_sim_learning_rollout_global_starts,
             side_by_side_starts=CFG.code_sim_learning_side_by_side_starts,
+            best_at_limit=CFG.code_sim_learning_fit_best_at_limit,
             segment_temperature=CFG.belief_segment_temperature,
         )

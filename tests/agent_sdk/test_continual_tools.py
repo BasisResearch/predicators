@@ -7,7 +7,7 @@ import json
 import logging
 import os
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 import pytest
@@ -1226,6 +1226,86 @@ def test_the_still_start_gate_waits_for_rest(tmp_path: Any,
     ContinualRun(env, approach, driver).run()
 
 
+def test_a_plan_that_wins_more_than_waiting_starts_while_a_body_moves(
+        tmp_path: Any, monkeypatch: Any) -> None:
+    """Under continual_moving_start_more_wins, the still start lets a plan
+    through that wins in more draws than Wait lines alone, once their rehearsal
+    shows how each draw ends; a lost draw still refuses it."""
+    env, approach, ctx = _setup(tmp_path)
+    ctx.options = set(ctx.options) | {_wait_option()}
+    line = _oracle_plan_text(approach,
+                             env.get_train_tasks()[0].task).splitlines()[0]
+    driver = _Driver()
+
+    def body(session: ProtocolSession) -> None:
+        utils.update_config({
+            "continual_rehearsal_still_start": True,
+            "continual_rehearsal_safe_plan": True,
+        })
+        ctx.rehearsal_gate = lambda: True
+        real_observe = session.observe
+
+        def observe() -> Any:
+            obs = real_observe()
+            return dataclasses.replace(obs, frame=_moving(obs.frame))
+
+        monkeypatch.setattr(session, "observe", observe)
+        ctx.current_observation = session.observe().frame
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+
+        def asked(
+            wins: Sequence[bool],
+            waiting: Optional[Sequence[bool]],
+            lost: Sequence[Optional[int]] = (None, None),
+            moving: Sequence[Sequence[int]] = ((), ())
+        ) -> str:
+            ctx.live_rehearsals.clear()
+            ctx.live_rehearsals.append(
+                LiveRehearsal(ctx.current_observation,
+                              line,
+                              0.5,
+                              wins=list(wins),
+                              lost_lines=list(lost)))
+            if waiting is not None:
+                ctx.live_rehearsals.append(
+                    LiveRehearsal(ctx.current_observation,
+                                  "Wait()[5]",
+                                  0.0,
+                                  wins=list(waiting),
+                                  lost_lines=[None, None],
+                                  scored=[True, True],
+                                  lines_run=[[0], [0]],
+                                  moving_lines=[list(m) for m in moving]))
+            return _call(tools, "skills_invoke", skill=line)
+
+        both, none = [True, True], [False, False]
+        refusal = "a body is moving"
+        assert refusal in asked(both, none)
+        utils.update_config({"continual_moving_start_more_wins": True})
+        out = asked(both, None)
+        assert refusal in out and "or wins more, passes" in out
+        assert refusal in asked(both, both)
+        # The Wait lines ended before the scene did.
+        assert refusal in asked(both, none, moving=([], [0]))
+        out = asked([True, False], none, lost=(None, 0))
+        assert refusal not in out and "end the episode in GAME_OVER" in out
+        assert session.observe().ledger.level_steps == 0
+        assert "Nothing was charged" not in asked(both, none)
+        assert session.observe().ledger.level_steps > 0
+        utils.update_config({
+            "continual_rehearsal_still_start": False,
+            "continual_rehearsal_safe_plan": False,
+            "continual_moving_start_more_wins": False,
+        })
+        ctx.rehearsal_gate = None
+
+    driver.body = body
+    ContinualRun(env, approach, driver).run()
+
+
 def test_the_game_over_gate_refuses_a_request_its_draws_lose(
         tmp_path: Any) -> None:
     """Under continual_rehearsal_game_over_gate, a rehearsed request is
@@ -2204,6 +2284,99 @@ def test_strict_conditions_gate_a_motion_request(tmp_path: Any) -> None:
         assert "Nothing was charged" not in out
         assert session.observe().ledger.level_steps > steps
         utils.update_config({"continual_plan_conditions_strict": False})
+        ctx.rehearsal_gate = None
+
+    driver.body = body
+    ContinualRun(env, approach, driver).run()
+
+
+def test_a_test_level_refuses_only_what_could_lose(tmp_path: Any) -> None:
+    """Under continual_test_losses_only a request that few draws win runs once
+    its rehearsal shows how each draw ends.
+
+    The conditions and the rule against lost draws stay.
+    """
+    env, approach, ctx = _setup(tmp_path)
+    ctx.options = set(ctx.options) | {_wait_option()}
+    task = env.get_train_tasks()[0].task
+    line = _oracle_plan_text(approach, task).splitlines()[0]
+    goal = sorted(str(a) for a in task.goal)[0]
+    request = f"{line} during {{NOT {goal}}} -> {{{goal}}}"
+    during, end = (0, "during", f"NOT {goal}"), (0, "end", goal)
+    driver = _Driver()
+
+    def body(session: ProtocolSession) -> None:
+        utils.update_config({
+            "continual_plan_conditions_strict": True,
+            "continual_rehearsal_safe_plan": True,
+            "continual_test_losses_only": True,
+        })
+        ctx.rehearsal_gate = lambda: True
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+
+        def asked(wins: int,
+                  moving: Sequence[int] = (),
+                  waits: int = 20,
+                  broken: Sequence[int] = (),
+                  text: str = request,
+                  lost: Optional[int] = None,
+                  failed: Optional[int] = None) -> str:
+            """The answer to ``text`` after a rehearsal of it and a Wait, whose
+            draws ``moving`` still move at the end."""
+            ctx.live_rehearsals.clear()
+            ctx.live_rehearsals.append(
+                LiveRehearsal(session.observe().frame,
+                              f"{text}\nWait()[{waits}]",
+                              wins / 16,
+                              draw_conditions=[{
+                                  during: index not in broken,
+                                  end: True
+                              } for index in range(16)],
+                              wins=[index < wins for index in range(16)],
+                              lost_lines=[
+                                  1 if index == lost else None
+                                  for index in range(16)
+                              ],
+                              failed_lines=[
+                                  0 if index == failed else None
+                                  for index in range(16)
+                              ],
+                              scored=[True] * 16,
+                              lines_run=[[0, 1]] * 16,
+                              moving_lines=[[1] if index in moving else []
+                                            for index in range(16)]))
+            return _call(tools, "skills_invoke", skill=text)
+
+        # A draw that ends in motion leaves its end open.
+        out = asked(3, moving=[2, 7])
+        assert "1 of the 16 draws of this request's rehearsal end neither " \
+            "won nor lost" in out
+        assert "draw 8" in out and "Nothing was charged" in out
+        # The other rules stay.
+        assert "1 of the 16 draws of this plan's rehearsal end the episode " \
+            "in GAME_OVER" in asked(3, lost=9)
+        assert "holds in fewer than 15 of the 16 draws" in asked(3,
+                                                                 broken=[0, 1])
+        assert "would not show the failure" in asked(3, failed=9)
+        assert "a motion request carries" in asked(3, text=line)
+        steps = session.observe().ledger.level_steps
+        assert steps == 0
+        # No draw wins, and each comes to rest: an experiment that runs.
+        assert "Nothing was charged" not in asked(0)
+        assert session.observe().ledger.level_steps > steps
+        # So does one whose scene never rests, after a long Wait.
+        if session.observe().state.name == "NOT_FINISHED":
+            assert "neither won nor lost" not in asked(0,
+                                                       moving=range(16),
+                                                       waits=120)
+        utils.update_config({
+            "continual_plan_conditions_strict": False,
+            "continual_rehearsal_safe_plan": False,
+            "continual_test_losses_only": False,
+        })
         ctx.rehearsal_gate = None
 
     driver.body = body

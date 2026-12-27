@@ -993,7 +993,8 @@ class ContinualRun:
             count = max(int(CFG.continual_belief_velocity_frames), 1)
             belief = with_motion(belief,
                                  list(views)[-count:],
-                                 self._seconds_per_step())
+                                 self._seconds_per_step(),
+                                 bool(CFG.continual_belief_velocity_per_axis))
         return belief
 
     def branch_observer(self, start: State, from_observation: bool,

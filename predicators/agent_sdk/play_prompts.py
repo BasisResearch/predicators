@@ -81,6 +81,27 @@ def render(template: str, section: str, **values: str) -> str:
     return _render_shared(template, section, **values)
 
 
+def more_wins_text() -> str:
+    """What the still start adds to the plans that pass while the scene moves,
+    under ``continual_moving_start_more_wins``."""
+    if not CFG.continual_moving_start_more_wins:
+        return ""
+    return (", or wins in more draws than they do once their rehearsal shows "
+            "how each draw ends,")
+
+
+def _win_rule_text() -> str:
+    """The strict rule on what the rehearsed plan must reach: a share of wins,
+    or, under ``continual_test_losses_only``, no loss."""
+    win = f"{CFG.continual_rehearsal_win_share:.0%}"
+    if not CFG.continual_test_losses_only:
+        return render("play_system", "win_share_rule", win=win).strip()
+    return render("play_system",
+                  "losses_only_rule",
+                  win=win,
+                  wait=str(CFG.continual_rehearsal_still_wait)).strip()
+
+
 def _loaded(built: str, loaded: str) -> str:
     """The prompt section for a scene the harness loads
     (``scene_manifest_loader``), else the one for a scene the agent builds."""
@@ -186,7 +207,11 @@ def _hold_end_text() -> str:
         return text
     if CFG.continual_training_learn_prompt:
         return render("play_system", "training_hold_learn").strip()
-    return render("play_system", "training_hold_share",
+    return render("play_system",
+                  "training_hold_share",
+                  no_repair=("a step that could lose it does not run there"
+                             if CFG.continual_test_losses_only else
+                             "no experiment there can repair it"),
                   spent=f"{share:.0%}").strip()
 
 
@@ -462,6 +487,7 @@ def build_play_system_prompt(
                 sections.append(
                     render("play_system",
                            "rehearsal_still_start",
+                           more_wins=more_wins_text(),
                            wait=str(CFG.continual_rehearsal_still_wait)))
             if CFG.continual_rehearsal_runnable_plan:
                 sections.append(
@@ -476,7 +502,12 @@ def build_play_system_prompt(
                                else ", and on a training level after its "
                                "first reset,"),
                            kept=f"{CFG.continual_condition_kept_share:.0%}",
-                           win=f"{CFG.continual_rehearsal_win_share:.0%}"))
+                           win_rule=_win_rule_text(),
+                           failures=(
+                               "a GAME_OVER or a failed skill"
+                               if CFG.continual_test_losses_only else
+                               "a GAME_OVER, a failed skill, or a missed goal "
+                               "when the request ends the plan")))
             elif CFG.continual_plan_conditions_required:
                 sections.append(render("play_system", "plan_conditions"))
                 sections.append(
@@ -496,6 +527,11 @@ def build_play_system_prompt(
                 sections.append(
                     render("play_system",
                            "training_ready_gate",
+                           no_experiment=(
+                               "A test level cannot be reset, and a step "
+                               "that could lose it does not run there."
+                               if CFG.continual_test_losses_only else
+                               "A test level allows no experiment."),
                            win=f"{CFG.continual_training_win_share:.0%}",
                            otherwise=_ready_share_text()).rstrip())
             if CFG.continual_training_whole_plan_check:

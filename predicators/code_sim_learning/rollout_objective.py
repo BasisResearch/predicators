@@ -20,6 +20,7 @@ import numpy as np
 from predicators.code_sim_learning import side_by_side
 from predicators.code_sim_learning.config import SysIdConfig
 from predicators.code_sim_learning.fit_space import ParamSpec, to_fit_space
+from predicators.code_sim_learning.fit_time import check_time, note_scored
 from predicators.code_sim_learning.lm import solve_lm
 from predicators.code_sim_learning.replay_reuse import active_store, \
     traced_terms
@@ -103,9 +104,12 @@ def compute_rollout_sse(
     then dimensionless. All evaluations belonging to one fit must share
     the same ``scaling`` object or their SSEs are incomparable.
     """
-    return sum(r * r for r in _iter_rollout_residual_terms(
+    check_time()
+    sse = sum(r * r for r in _iter_rollout_residual_terms(
         base_env, trajectories, params, residual_features, physical_names,
         rules, latent_init, scaling, config))
+    note_scored(trajectories, params, sse)
+    return sse
 
 
 def compute_rollout_residuals(
@@ -131,12 +135,15 @@ def compute_rollout_residuals(
     that differs from how many were passed here: see
     :func:`_iter_rollout_residual_terms`.
     """
-    return np.asarray(list(
+    check_time()
+    residuals = np.asarray(list(
         _iter_rollout_residual_terms(base_env, trajectories, params,
                                      residual_features, physical_names, rules,
                                      latent_init, scaling, config,
                                      episode_count)),
-                      dtype=float)
+                           dtype=float)
+    note_scored(trajectories, params, float(np.dot(residuals, residuals)))
+    return residuals
 
 
 def _huberize(residual: float, delta: float) -> float:
@@ -624,6 +631,7 @@ def trajectory_terms_by_point(
     child failed on is scored here. Interval scoring and a shared env
     instance score pair by pair in this process.
     """
+    check_time()
     n = len(trajectories)
     if not points or not n:
         return [[] for _ in points]
@@ -720,7 +728,10 @@ def rollout_residuals_by_point(
     per_point = trajectory_terms_by_point(base_env, trajectories, points,
                                           residual_features, physical_names,
                                           rules, latent_init, scaling, config)
-    return [np.concatenate(per_trajectory) for per_trajectory in per_point]
+    residuals = [np.concatenate(terms) for terms in per_point]
+    for point, res in zip(points, residuals):
+        note_scored(trajectories, point, float(np.dot(res, res)))
+    return residuals
 
 
 def rollout_sse_by_point(
@@ -759,12 +770,15 @@ def rollout_sse_by_point(
     per_point = trajectory_terms_by_point(base_env, trajectories, points,
                                           residual_features, physical_names,
                                           rules, latent_init, scaling, config)
-    return [
+    sses = [
         float(
             sum(
                 float(r) * float(r) for terms in per_trajectory
                 for r in terms)) for per_trajectory in per_point
     ]
+    for point, sse in zip(points, sses):
+        note_scored(trajectories, point, sse)
+    return sses
 
 
 def _load_scored_track(config: SysIdConfig) -> Optional[Any]:

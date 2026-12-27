@@ -218,8 +218,11 @@ def _hold_over_text(ctx: ToolContext) -> str:
     return ("[check] You have won this level, but no whole plan has passed "
             f"its check. {training_check.shortfall(ctx)} {share} of the run's "
             "steps are used, so no more real steps are possible here, and "
-            "the next level opens once you stop. A test level allows no "
-            "experiment, so first improve your model on the recordings you "
+            "the next level opens once you stop. " +
+            ("A test level cannot be reset, so first"
+             if CFG.continual_test_losses_only else
+             "A test level allows no experiment, so first") +
+            " improve your model on the recordings you "
             "have, and rehearse again. Then write your notes and stop.")
 
 
@@ -762,7 +765,10 @@ def build_continual_tools(
         return _error_result(
             f"Training level: this plan wins in {won} of the {draws} draws "
             f"of its rehearsal, fewer than {share:.0%}. A win ends this "
-            "level, and a test level allows no experiment: the model you "
+            "level, and a test level " +
+            ("cannot be reset" if CFG.
+             continual_test_losses_only else "allows no experiment") +
+            ": the model you "
             "take there must already predict your plans. The draws that "
             "do not win are worlds your data still allow. Read what "
             "separates them from the others, then run an experiment that "
@@ -872,9 +878,9 @@ def build_continual_tools(
                    match: _RehearsalMatch) -> int:
         return sum(line is not None and line >= match.start for line in lines)
 
-    def _lost_waiting() -> Optional[int]:
-        """The lost draws of the newest rehearsal of Wait lines alone from the
-        current observation, or None without one."""
+    def _waiting_rehearsal() -> Optional[LiveRehearsal]:
+        """The newest rehearsal of Wait lines alone from the current
+        observation, or None without one."""
         current = session.observe().frame
         for rehearsal in reversed(ctx.live_rehearsals):
             if not states_close(rehearsal.observation, current):
@@ -885,10 +891,16 @@ def build_continual_tools(
             except ValueError:
                 continue
             if rehearsed and _motion_lines(rehearsed) == 0:
-                return sum(line is not None
-                           for line in (rehearsal.lost_lines +
-                                        rehearsal.added_lost_lines))
+                return rehearsal
         return None
+
+    def _lost_waiting() -> Optional[int]:
+        """The lost draws of that rehearsal, or None without one."""
+        rehearsal = _waiting_rehearsal()
+        if rehearsal is None:
+            return None
+        return sum(line is not None for line in rehearsal.lost_lines +
+                   rehearsal.added_lost_lines)
 
     def _safer_than_waiting(match: Optional[_RehearsalMatch]) -> bool:
         """Whether the scene moves and the request loses fewer draws than doing
@@ -896,6 +908,50 @@ def build_continual_tools(
         waiting = _lost_waiting()
         return (match is not None and waiting is not None and _scene_moving()
                 and _lost_draws(match) < waiting)
+
+    def _could_lose(rehearsal: LiveRehearsal) -> List[int]:
+        """The draws whose rehearsal leaves open whether they lose the level:
+        neither won nor lost, and with a body still moving where they ended.
+
+        A draw that ran every line of a plan whose closing Wait lines
+        ask for ``continual_rehearsal_still_wait`` steps counts as
+        shown, for a scene that never rests.
+        """
+        try:
+            rehearsed = parse_plan_lines(rehearsal.plan_text, ctx,
+                                         _level_task())
+        except ValueError:
+            rehearsed = []
+        waited = _wait_steps(rehearsed[_motion_lines(rehearsed):]) or 0
+        long_wait = (waited >= CFG.continual_rehearsal_still_wait
+                     and not rehearsal.open_ended)
+        unknown = []
+        for draw, won in enumerate(rehearsal.wins):
+            if won or rehearsal.lost_lines[draw] is not None:
+                continue
+            ran = (rehearsal.lines_run[draw]
+                   if draw < len(rehearsal.lines_run) else [])
+            scored = (draw < len(rehearsal.scored) and rehearsal.scored[draw])
+            if scored and ran and (
+                    ran[-1] not in rehearsal.moving_lines[draw] or
+                (long_wait and ran[-1] == len(rehearsed) - 1)):
+                continue
+            unknown.append(draw)
+        return unknown
+
+    def _wins_more_than_waiting(match: Optional[_RehearsalMatch]) -> bool:
+        """Under ``continual_moving_start_more_wins``, whether the request's
+        rehearsal wins in a larger share of draws than Wait lines alone do from
+        the current observation, by the newest rehearsal of them that shows how
+        each draw ends."""
+        if not CFG.continual_moving_start_more_wins or match is None:
+            return False
+        waiting = _waiting_rehearsal()
+        if waiting is None or not waiting.wins or _could_lose(waiting):
+            return False
+        wins = match.rehearsal.wins
+        return bool(wins) and (sum(wins) / len(wins) >
+                               sum(waiting.wins) / len(waiting.wins))
 
     def _unsafe_plan(
             parsed: List[Tuple[_Option, Set[GroundAtom], Set[GroundAtom]]],
@@ -914,6 +970,10 @@ def build_continual_tools(
         if lost == 0 or _safer_than_waiting(match):
             return None
         rehearsal = match.rehearsal
+        trying = _trying()
+        if trying and sum(rehearsal.wins) > lost:
+            # Not to act loses the level for certain.
+            return None
         total = len(rehearsal.lost_lines) + len(rehearsal.added_lost_lines)
         head = (f"Test level: {lost} of the {total} "
                 "draws of this plan's rehearsal end the episode in GAME_OVER, "
@@ -923,6 +983,9 @@ def build_continual_tools(
             head += (f"{added} of them ran at values that your declared "
                      "ranges no longer hold and the recordings still allow "
                      "(the rehearsal's note names them). ")
+        if trying:
+            head += ("In your last try a plan passes when more of its draws "
+                     f"win than lose, and {sum(rehearsal.wins)} of them win. ")
         if ctx.supplied_simulator:
             # The draws differ in their start state and planner seed alone.
             return _error_result(
@@ -980,6 +1043,14 @@ def build_continual_tools(
             "can run, rehearsed on their own, passes. Nothing was charged." +
             _footer())
 
+    def _trying() -> bool:
+        """Whether the agent plays its last try on the level in progress
+        (``continual_last_try_by_agent``)."""
+        record = session.level_card().last_try
+        return (bool(CFG.continual_last_try_by_agent) and record is not None
+                and record.get("by") == "agent"
+                and record.get("end") == "started")
+
     still_refused: Dict[str, int] = {}
 
     def _moving_start(
@@ -1000,7 +1071,8 @@ def build_continual_tools(
         if not _scene_moving():
             still_refused.clear()
             return None
-        if continuing is not None or _safer_than_waiting(match):
+        if continuing is not None or _safer_than_waiting(match) or \
+                _wins_more_than_waiting(match):
             return None
         steps = session.observe().ledger.run_steps
         first = still_refused.setdefault("first", steps)
@@ -1011,8 +1083,15 @@ def build_continual_tools(
             "Test level: a body is moving, so this new plan would start from "
             "a speed estimated from noisy frames. Send Wait lines until the "
             "scene rests, and rehearse the whole plan from rest. If waiting "
-            "itself is the danger, rehearse Wait lines alone from here: a "
-            "plan that loses fewer draws than they do passes. After "
+            "itself is the danger, " +
+            ("or loses the chance to win, " if CFG.
+             continual_moving_start_more_wins else "") +
+            "rehearse Wait lines alone from here" +
+            (", until the scene rests or for "
+             f"{CFG.continual_rehearsal_still_wait} steps: a plan that loses "
+             "fewer draws than they do, or wins more, passes. After " if CFG.
+             continual_moving_start_more_wins else
+             ": a plan that loses fewer draws than they do passes. After ") +
             f"{CFG.continual_rehearsal_still_wait} steps from this first "
             f"refusal ({waited} so far), any plan passes, for a scene that "
             "never rests. Nothing was charged." + _footer())
@@ -1204,6 +1283,11 @@ def build_continual_tools(
         breaks one of its conditions; with no such draw, the expected
         outcome must not hold already before the request.
 
+        Under ``continual_test_losses_only`` a test level asks for less.
+        In place of (3), no draw may leave open whether it loses
+        (:func:`_could_lose`), and in (4) a missed goal is no failure.
+        :func:`_unsafe_plan` refuses the lost draws themselves.
+
         A request of Wait lines alone commands no motion and passes.
         """
         motion = _motion_lines(parsed)
@@ -1278,7 +1362,22 @@ def build_continual_tools(
             if draw < len(rehearsal.wins) and rehearsal.wins[draw]
         ]
         share = float(CFG.continual_rehearsal_win_share)
-        if len(won) < share * len(reached) - 1e-9:
+        losses_only = CFG.continual_test_losses_only and not practising
+        if len(won) < share * len(reached) - 1e-9 and losses_only:
+            unknown = [] if _trying() else _could_lose(rehearsal)
+            if unknown:
+                return _error_result(
+                    f"{head} {len(unknown)} of the {total} draws of this "
+                    "request's rehearsal end neither won nor lost, with a "
+                    "body still moving, so they do not show whether this "
+                    "request can lose the level. Rehearse the request "
+                    "followed by Wait lines until the scene rests, or by "
+                    f"{CFG.continual_rehearsal_still_wait} steps of Wait for "
+                    "a scene that never rests. It passes when no draw is "
+                    "lost, however few win. Draws still moving: "
+                    f"{_draw_names(rehearsal, unknown)}. Nothing was "
+                    "charged." + _footer())
+        elif len(won) < share * len(reached) - 1e-9:
             stuck = [draw for draw in reached if draw not in won]
             branches = (
                 " If the right ending depends on what you would see after "
@@ -1308,7 +1407,7 @@ def build_continual_tools(
         # A plan function's draws go on after the lines they share, so a
         # request of those lines is a part of the plan.
         whole = (_motion_lines(rehearsed) <= end and not rehearsal.open_ended)
-        bad = []
+        bad, inside_draws = [], []
         for draw in range(total):
             lost = (rehearsal.lost_lines[draw]
                     if draw < len(rehearsal.lost_lines) else None)
@@ -1320,11 +1419,16 @@ def build_continual_tools(
                                     and rehearsal.wins[draw])
             if inside or missed:
                 bad.append(draw)
+            if inside:
+                inside_draws.append(draw)
         caught = [
             draw for draw in bad
             if not all(rehearsal.draw_conditions[draw].get(key, False)
                        for key in keys)
         ]
+        if losses_only and not caught:
+            # A missed goal alone is no failure: the level goes on.
+            bad = inside_draws
         if bad and not caught:
             return _error_result(
                 f"{head} {len(bad)} draws of this request's rehearsal fail "
@@ -1759,7 +1863,12 @@ def build_continual_tools(
             ctx.before_real_action()
         observer = observer or ExecutionObserver()
         observer.on_attempt = attempted
-        await session.executor.execute(request, progress, observer)
+        trying = _trying()
+        try:
+            await session.executor.execute(request, progress, observer)
+        finally:
+            if trying:
+                _record_try()
 
     def _skill_reporter(lines: List[str], total: int = 0) -> ExecutionObserver:
         before: Set[GroundAtom] = set()
@@ -2015,13 +2124,53 @@ def build_continual_tools(
             record(standing(), stop)
         return standing(), stop, source
 
+    def _record_try(stopped: bool = False) -> None:
+        """Bring the record of the agent's last try up to date: how many steps
+        it took, and how it ended, once it has.
+
+        ``stopped`` says that the agent gave up in it.
+        """
+        card = session.level_card()
+        record = dict(card.last_try or {})
+        record["steps"] = card.steps - record["from_step"]
+        if card.won or card.lost:
+            record["end"] = "won" if card.won else "lost"
+        elif stopped:
+            record["end"] = "neither"
+        session.record_last_try(record)
+
     async def _last_try(note: str) -> Optional[Dict[str, Any]]:
         """Under ``continual_last_try``, the answer to a give-up that a try of
-        the best rehearsed plan comes before; None when none does."""
+        the best rehearsed plan comes before; None when none does.
+
+        Under ``continual_last_try_by_agent`` the try is the agent's
+        own: the answer hands the level back, and the next give-up ends
+        it.
+        """
+        if _trying():
+            _record_try(stopped=True)
+            return None
         standing = (ctx.last_try_state()
                     if ctx.last_try_state is not None else None)
         plan = (last_try.best(ctx.last_try_plans, standing[0])
                 if standing is not None else None)
+        if standing is not None and CFG.continual_last_try_by_agent:
+            logging.info("[Continual] last try by the agent before a give-up")
+            session.record_last_try({
+                "by":
+                "agent",
+                "end":
+                "started",
+                "note":
+                note,
+                "best_plan":
+                None if plan is None else plan.summary(),
+                "from_step":
+                session.level_card().steps,
+                "steps":
+                0,
+            })
+            return _text_result(last_try.hand_back(plan) + _footer())
         if plan is None:
             return None
         logging.info(
@@ -2221,17 +2370,19 @@ def build_continual_tools(
         unrehearsed = _unrehearsed(parsed, match or continuing)
         if unrehearsed is not None:
             return unrehearsed
-        unrunnable = _unrunnable(parsed, match or continuing)
+        trying = _trying()
+        unrunnable = (None
+                      if trying else _unrunnable(parsed, match or continuing))
         if unrunnable is not None:
             return unrunnable
-        doubted = _doubted(parsed)
+        doubted = None if trying else _doubted(parsed)
         if doubted is not None:
             return doubted
         unconditioned = _unconditioned(parsed, match or continuing,
                                        str(args.get("skill", "")))
         if unconditioned is not None:
             return unconditioned
-        moving = _moving_start(parsed, match, continuing)
+        moving = (None if trying else _moving_start(parsed, match, continuing))
         if moving is not None:
             return moving
         unsafe = _unsafe_plan(parsed, match or continuing)
@@ -2246,7 +2397,7 @@ def build_continual_tools(
         unseen = _unseen_notes(match)
         if unseen is not None:
             return unseen
-        unclaimed = _unclaimed(parsed, match)
+        unclaimed = None if trying else _unclaimed(parsed, match)
         if unclaimed is not None:
             return unclaimed
         option, expected, absent = parsed[0]
@@ -2315,17 +2466,19 @@ def build_continual_tools(
         unrehearsed = _unrehearsed(parsed, match or continuing)
         if unrehearsed is not None:
             return unrehearsed
-        unrunnable = _unrunnable(parsed, match or continuing)
+        trying = _trying()
+        unrunnable = (None
+                      if trying else _unrunnable(parsed, match or continuing))
         if unrunnable is not None:
             return unrunnable
-        doubted = _doubted(parsed)
+        doubted = None if trying else _doubted(parsed)
         if doubted is not None:
             return doubted
         unconditioned = _unconditioned(parsed, match or continuing,
                                        str(args.get("plan", "")))
         if unconditioned is not None:
             return unconditioned
-        moving = _moving_start(parsed, match, continuing)
+        moving = (None if trying else _moving_start(parsed, match, continuing))
         if moving is not None:
             return moving
         unsafe = _unsafe_plan(parsed, match or continuing)
@@ -2340,7 +2493,7 @@ def build_continual_tools(
         unseen = _unseen_notes(match)
         if unseen is not None:
             return unseen
-        unclaimed = _unclaimed(parsed, match)
+        unclaimed = None if trying else _unclaimed(parsed, match)
         if unclaimed is not None:
             return unclaimed
         stop = bool(args.get("stop_on_divergence", True))

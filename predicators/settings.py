@@ -86,6 +86,15 @@ class GlobalSettings:
     # give-up ends the run. The agent is not told before it gives up, and
     # the scorecard keeps the try (LevelCard.last_try).
     continual_last_try = False
+    # Whether the agent plays that try itself, step by step, in place of the
+    # harness playing the kept plan with no correction. The first give-up on
+    # a test level that is still open is not taken: the agent hears that it
+    # has one last try, and its next give-up ends the run. A request then
+    # still needs its rehearsal and its conditions, and passes when no draw
+    # loses the level or more draws win than lose; the checks on the win
+    # share, on a plan the model cannot run, on a model in doubt, on a moving
+    # start and on claims do not apply. Needs continual_last_try.
+    continual_last_try_by_agent = False
     # Pooled step cap per run: this many low-level steps per level,
     # summed over the run's levels (4.8). A guard, not a scoring term.
     continual_steps_per_level = 5000
@@ -170,6 +179,13 @@ class GlobalSettings:
     # refusal, for a scene that never rests.
     continual_rehearsal_still_start = False
     continual_rehearsal_still_wait = 120
+    # Whether such a new plan also passes when it wins in a larger share of
+    # its draws than Wait lines alone do from the same observation. The
+    # still start takes waiting as the safe choice, and with a motor on it
+    # can be the losing one. The rehearsal of the Wait lines must show how
+    # each draw ends, and continual_rehearsal_safe_plan still refuses a plan
+    # with a lost draw.
+    continual_moving_start_more_wins = False
     # Whether the rehearsal gate on a test level also refuses, charging
     # nothing, a request whose rehearsal stopped at a failed skill in more
     # than half of its draws: the model could not run the plan, so its
@@ -232,6 +248,16 @@ class GlobalSettings:
     continual_strict_conditions_test_only = False
     continual_condition_kept_share = 0.9
     continual_rehearsal_win_share = 0.75
+    # Whether a test level then refuses only a request that could lose it.
+    # The rule on the win share goes, and a missed goal is no failure; the
+    # rules on the conditions stay, as does continual_rehearsal_safe_plan. In
+    # place of the win share, below it, each draw of the rehearsal must show
+    # how it ends: won, or with the scene at rest, or after
+    # continual_rehearsal_still_wait steps of closing Wait lines. The agent
+    # still sees P-hat and weighs it. A low share is doubt, and the refused
+    # step was often the one that would reduce it. The texts that say a test
+    # level allows no experiment change with it.
+    continual_test_losses_only = False
     # Whether a motion request on a training level waits, charging
     # nothing, when the plan of its rehearsal from the current observation
     # wins in some draws and in fewer than continual_training_win_share of
@@ -681,6 +707,13 @@ class GlobalSettings:
     # body's position needs does not stretch the line over a motion that
     # started a few frames ago.
     continual_belief_velocity_frames = 16
+    # Whether each axis of a body that moves gets its speed from all of those
+    # frames, by a line or, where its readings bend, by a parabola's slope at
+    # the end (observation_belief._speed_now). Off, all axes share one line,
+    # over the latest half of the frames once any axis changes speed, so a
+    # steady axis loses half its readings and a changing one lags. Which
+    # bodies move is judged the same way.
+    continual_belief_velocity_per_axis = False
     # A reached level's initial state as the agent's list of levels gives
     # it (ProtocolSession.observed_tasks). Off: episode zero's first noisy
     # frame. On, with the belief: the pooled belief over the opening frames
@@ -3206,6 +3239,14 @@ class GlobalSettings:
     # needs code_sim_learning_reuse_replays). The results are the same; it saves
     # time where a fit has more workers than one search keeps busy.
     code_sim_learning_side_by_side_starts = False
+
+    # Whether a fit whose search reaches its share of the fit call's time
+    # (agent_sdk_fit_call_timeout) stops there and goes on from the best point
+    # it has scored (fit_time.py), in place of running past the limit and
+    # returning nothing. The report and each rehearsal on that fit say that it
+    # is not settled, and it is not kept as the program's fit: the next call
+    # searches again. A search that ends in time gives the same fit.
+    code_sim_learning_fit_best_at_limit = False
 
     # Ablations A6+A7 combined ("no uncertainty"): when False, nothing
     # consumes a posterior over the model parameters. The physics-margin sigma

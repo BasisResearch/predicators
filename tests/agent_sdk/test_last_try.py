@@ -7,8 +7,10 @@ from typing import Any, Callable, Dict, List, Optional
 
 import pytest
 
+from predicators import utils
 from predicators.agent_sdk import last_try
 from predicators.agent_sdk.last_try import KeptPlan
+from predicators.agent_sdk.tools.context import LiveRehearsal
 from predicators.agent_sdk.tools.continual_tools import PlayState, \
     build_continual_tools
 from predicators.run.conditions import DURING, END, START
@@ -255,6 +257,78 @@ def test_a_try_that_settles_nothing_gives_control_back_once(
     assert tried is not None
     assert (tried["end"], tried["stop"], tried["lines"]) == ("neither",
                                                              "finished", 1)
+
+
+def test_the_agent_plays_the_last_try_itself(tmp_path: Any) -> None:
+    """Under continual_last_try_by_agent the first give-up plays nothing: it
+    hands the level back, and a request then needs its rehearsal and more won
+    draws than lost ones."""
+
+    def on_test(session: Any, tools: Any, state: PlayState, ctx: Any,
+                text: str) -> None:
+        utils.update_config({
+            "continual_rehearsal_safe_plan": True,
+            "continual_rehearsal_runnable_plan": True,
+        })
+        ctx.rehearsal_gate = lambda: True
+
+        def asked(wins: int, lost: int) -> str:
+            ctx.live_rehearsals.append(
+                LiveRehearsal(session.observe().frame,
+                              text,
+                              wins / 16,
+                              wins=[k < wins for k in range(16)],
+                              lost_lines=[None] * (16 - lost) + [0] * lost,
+                              failed_lines=[None] * 6 + [0] * 10,
+                              failures=[None] * 6 + ["slipped"] * 10))
+            return _call(tools, "skills_execute_plan", plan=text)
+
+        assert "cannot run this plan" in asked(6, 0)
+        _offer(ctx, session, text, wins=8, lost=2)
+        out = _call(tools, "give_up", note="stuck")
+        assert not out.startswith("ERROR") and "one last try" in out
+        assert "8 of 16 draws won, 2 lost" in out and text in out
+        assert state.pending_give_up is None
+        assert session.level_card().steps == 0
+        ctx.live_rehearsals.clear()
+        refused = _call(tools, "skills_execute_plan", plan=text)
+        assert "rehearse this on the joint belief" in refused
+        assert "more of its draws win than lose" in asked(3, 3)
+        assert "WIN" in asked(6, 2)
+        utils.update_config({
+            "continual_rehearsal_safe_plan": False,
+            "continual_rehearsal_runnable_plan": False,
+        })
+
+    card = _play(tmp_path, on_test, continual_last_try_by_agent=True)
+    assert card.end_reason == "all_levels_won"
+    tried = card.levels[1].last_try
+    assert tried is not None
+    assert (tried["by"], tried["end"], tried["note"]) == ("agent", "won",
+                                                          "stuck")
+    assert tried["steps"] == card.levels[1].steps > 0
+    assert tried["best_plan"]["wins"] == 8
+    again = RunCard.from_dict(json.loads(json.dumps(card.to_dict())))
+    assert again.levels[1].last_try == tried
+
+
+def test_giving_up_in_the_agent_s_last_try_ends_the_run(tmp_path: Any) -> None:
+    """The try needs no rehearsed plan, and there is one."""
+
+    def on_test(_session: Any, tools: Any, state: PlayState, _ctx: Any,
+                text: str) -> None:
+        out = _call(tools, "give_up", note="stuck")
+        assert "one last try" in out and "most wins" not in out
+        assert state.pending_give_up is None
+        _call(tools, "skills_execute_plan", plan=text.splitlines()[0])
+        assert "Give-up recorded" in _call(tools, "give_up", note="done")
+        assert state.pending_give_up is not None
+
+    card = _play(tmp_path, on_test, continual_last_try_by_agent=True)
+    assert card.end_reason == "agent_ended" and card.end_note == "done"
+    tried = card.levels[1].last_try
+    assert tried is not None and tried["end"] == "neither"
+    assert tried["steps"] == card.levels[1].steps > 0
 
 
 def test_giving_up_works_as_before_without_a_plan(tmp_path: Any) -> None:

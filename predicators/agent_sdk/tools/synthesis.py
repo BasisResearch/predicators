@@ -28,6 +28,11 @@ from predicators.agent_sdk.tools.snapshots import _ArtifactSnapshotter, \
 # score ~2x and beyond (seed4's scraping segments: 3-4x).
 _TRIM_BORDERLINE_FACTOR = 1.5
 
+# What a rehearsal on a fit whose time ran out says of it.
+_UNSETTLED_REMINDER = (
+    "The fit behind this model is not settled: its time ran out in its "
+    "search, and the values are the best it had tried.")
+
 
 def _format_parameter_belief(belief: Any) -> List[str]:
     """The ``sim.fit`` report's section on the joint belief's q(theta)."""
@@ -768,6 +773,8 @@ def create_synthesis_tools(
                 f"best-achievable RMS [{rms_str}] all above the "
                 f"trimming threshold {trim_threshold:.4g}). Scored "
                 f"features: {_scope_listing(residual_features, scope_note)}.",
+                *([outcome.fit_result.search_note] if outcome.fit_result.
+                  unsettled else []),
                 "",
                 "Parameters were left at their baselines; nothing was "
                 "applied to the planning base env.",
@@ -840,7 +847,11 @@ def create_synthesis_tools(
                               if outcome.belief is None else []),
                 belief=outcome.belief,
                 reach=reach_reminder(reach_found),
-                bounds=bound_reminder(bounds_found),
+                bounds=" ".join(
+                    filter(None, [
+                        bound_reminder(bounds_found), _UNSETTLED_REMINDER
+                        if outcome.fit_result.unsettled else None
+                    ])) or None,
                 cut_ranges=outcome.cut_ranges)
         kept_at_init = sorted(n for n in physical_names
                               if applied[n] != fitted[n])
@@ -976,6 +987,8 @@ def create_synthesis_tools(
             kind = "physical" if name in physical_names else "rule"
             lines.append(f"  {name:<28} [{kind:<8}] {init_val:.4f} -> "
                          f"{fit_val:.4f}  (delta={delta:+.4f}, {ppct:+.1f}%)")
+        if outcome.fit_result.unsettled:
+            lines.insert(1, outcome.fit_result.search_note)
         missed, reach = _reach_lines(approach, reach_kept, traj_idxs,
                                      reach_found)
         lines[1:1] = missed
@@ -986,7 +999,8 @@ def create_synthesis_tools(
             lines.extend(["", *_format_parameter_belief(outcome.belief), ""])
             if bounds_found:
                 lines.extend([*describe_bounds(bounds_found), ""])
-            if outcome.fit_result.search_note:
+            if outcome.fit_result.search_note and \
+                    not outcome.fit_result.unsettled:
                 lines.extend([outcome.fit_result.search_note, ""])
             if exploratory:
                 lines.append(

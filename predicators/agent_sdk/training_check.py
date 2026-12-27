@@ -390,7 +390,9 @@ def experiment_note(found: Sequence[Effect], passed: bool) -> Optional[str]:
             f"this plan does: {named}. ")
     if passed:
         return text + ("The plan passes here. The test level may be less "
-                       "forgiving and allows no experiment, so weigh "
+                       "forgiving and " +
+                       ("cannot be reset" if CFG.continual_test_losses_only
+                        else "allows no experiment") + ", so weigh "
                        "measuring them before you go on. Running this plan "
                        "for real measures them.")
     return text + ("Running this plan for real, or its first lines, measures "

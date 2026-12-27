@@ -253,7 +253,10 @@ def run_rollout_sysid(
                                 latent_init, anchors, rms_cache, config,
                                 belief_config, belief_free_specs,
                                 fit_cache_key, cut_ranges)
-        if fit_cache is not None and cache_key is not None:
+        # A fit whose time ran out is not this program's fit: the next call
+        # searches again, and may reuse the sweep.
+        if fit_cache is not None and cache_key is not None and \
+                not core.fit_result.unsettled:
             fit_cache[cache_key] = core
 
     fitted = dict(core.fit_result.point_estimate)

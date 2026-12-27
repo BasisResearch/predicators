@@ -1288,8 +1288,9 @@ def test_a_resting_body_averages_every_frame_its_window_allows(
     env, approach = _make("oracle")
     motion_frames: List[int] = []
 
-    def _with_motion(belief: Any, frames: Any, seconds_per_step: float) -> Any:
-        del seconds_per_step
+    def _with_motion(belief: Any, frames: Any, seconds_per_step: float,
+                     per_axis: bool) -> Any:
+        del seconds_per_step, per_axis
         motion_frames.append(len(frames))
         return belief
 

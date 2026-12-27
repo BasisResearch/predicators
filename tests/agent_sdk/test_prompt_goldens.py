@@ -683,6 +683,35 @@ def test_the_prompt_says_a_passed_plan_must_win_for_real() -> None:
     utils.reset_config({})
 
 
+def test_the_losses_only_prompt_replaces_the_win_share_rule() -> None:
+    """Under continual_test_losses_only the test rules name what could lose in
+    place of the share of wins, each rule on a line of its own."""
+
+    def prompt(**overrides: Any) -> str:
+        utils.reset_config({
+            "approach": "agent_continual_from_assets",
+            "belief_joint_draws": 16,
+            "continual_uncertainty_decisions": True,
+            "continual_rehearsal_gate": True,
+            "continual_obs_noise_position": 0.005,
+            "continual_plan_conditions_required": True,
+            "continual_plan_conditions_strict": True,
+            "continual_training_ready_gate": True,
+            **overrides,
+        })
+        return play_prompts.build_play_system_prompt(
+            ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES))
+
+    plain = prompt()
+    share = "\n- Of the draws that reach the expected outcome, at least 75% go"
+    assert share in plain and "\nA test level allows no experiment. " in plain
+    told = prompt(continual_test_losses_only=True)
+    assert share not in told and "allows no experiment" not in told
+    assert "\n- The rehearsal shows that the request does not lose" in told
+    assert "a missed goal when the request ends the plan" not in told
+    utils.reset_config({})
+
+
 def test_the_learn_prompt_names_no_share_of_the_steps() -> None:
     """Under continual_training_learn_prompt the agent hears what a failing
     plan calls for, and of no share of the run's steps that lets one pass or

@@ -6,6 +6,9 @@ an agent whose model is too pessimistic can end a run that it could have
 won. Under the flag, giving up on a test level first plays, once, the
 plan that won the most draws of a rehearsal from where the level stands.
 
+Under ``continual_last_try_by_agent`` the agent plays that try itself,
+step by step, so that it can correct what a plan played blind cannot.
+
 This module keeps those plans and chooses among them; the ``give_up``
 tool plays the chosen one (``tools/continual_tools.py``). The agent is
 not told beforehand, so that it does not give up to get past a refusal.
@@ -158,6 +161,29 @@ def play_report(plan: KeptPlan, end: str, stop: str) -> str:
     if end == "lost":
         return head + "It ended in GAME_OVER."
     return head + f"It did not win ({stop})."
+
+
+def hand_back(plan: Optional[KeptPlan]) -> str:
+    """What the agent is told when its give-up hands the level back for one try
+    of its own (``continual_last_try_by_agent``); ``plan`` is its best
+    rehearsed plan from here, if it has one."""
+    text = (
+        "The give-up is not taken yet: this level is not lost, and ending "
+        "the run now loses it for certain. So you have one last try at it, "
+        "and you play it yourself.\n"
+        "Play it in short requests: send the first lines of a plan, look at "
+        "what they did, correct the rest from there, and go on.\n"
+        "In this try a request still needs a rehearsal from the current "
+        "observation and its conditions. It passes when no draw of that "
+        "rehearsal loses the level, or when more of its draws win than lose. "
+        "The other checks no longer hold a request back.\n")
+    if plan is not None:
+        what = ("a plan function that starts with these lines"
+                if plan.function is not None else "this plan")
+        text += (f"Your rehearsal with the most wins from here ({plan.wins} "
+                 f"of {plan.draws} draws won, {plan.lost} lost) was of "
+                 f"{what}:\n{plan.text}\n")
+    return text + "Giving up again ends the run."
 
 
 def report(plan: KeptPlan, end: str) -> str:

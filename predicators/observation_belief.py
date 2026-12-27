@@ -681,8 +681,69 @@ def _line_velocity(
     return slope, error
 
 
-def with_motion(belief: BeliefFrame, frames: Sequence[State],
-                seconds_per_step: float) -> BeliefFrame:
+# When a refit over every frame takes a curve in place of a line (its bend is
+# this many standard errors from zero), and how much closer than that shape
+# two separate lines, one per half, may fit (in squared noise units) before
+# the change of speed counts as a sudden one. Chosen on simulated motion with
+# 2 mm and 5 mm noise: steady, speeding up, slowing down, struck and starting.
+_BEND_SIGMAS = 2.5
+_SUDDEN_CHANGE = 4.0
+# The fewest frames that refit takes: each half needs a line of its own.
+_MIN_PER_AXIS = 8
+
+
+def _straight(values: np.ndarray,
+              sigma: float) -> Tuple[float, float, np.ndarray]:
+    """The least-squares line through one axis's readings: its slope per step,
+    the slope's standard error, and what it leaves of each reading."""
+    centred = np.arange(len(values)) - (len(values) - 1) / 2.0
+    spread = float(np.sum(centred**2))
+    slope = float(centred @ values) / spread
+    return slope, sigma / np.sqrt(spread), (values - values.mean() -
+                                            slope * centred)
+
+
+def _speed_now(values: np.ndarray,
+               sigma: float) -> Optional[Tuple[float, float]]:
+    """One axis's speed at the last of ``values`` (one reading per step) and
+    its standard error, from all of them.
+
+    The slope of their line, or, where they bend, the slope at the end
+    of the parabola through them. None when neither explains them within
+    the noise (``_LINE_FIT_P``), or two lines explain them clearly
+    better, as after a hit: then only the latest readings tell the
+    speed.
+    """
+    count = len(values)
+    half = count // 2
+    slope, error, rest = _straight(values, sigma)
+    left = float(np.sum((rest / sigma)**2))
+    broken = sum(
+        float(np.sum((_straight(part, sigma)[2] / sigma)**2))
+        for part in (values[:half], values[half:]))
+    centred = np.arange(count) - (count - 1) / 2.0
+    square = centred**2 - np.mean(centred**2)
+    size = float(np.sqrt(np.sum(square**2)))
+    bend = float(square @ values) / (sigma * size)
+    allowed = broken + _SUDDEN_CHANGE
+    freedom = count - 2
+    if abs(bend) <= _BEND_SIGMAS:
+        allowed += _BEND_SIGMAS**2
+    else:
+        left -= bend**2
+        freedom -= 1
+        at_end = 2.0 * float(centred[-1]) * sigma / size
+        slope += bend * at_end
+        error = float(np.hypot(error, at_end))
+    if left > allowed or chi2.sf(left, freedom) <= _LINE_FIT_P:
+        return None
+    return slope, error
+
+
+def with_motion(belief: BeliefFrame,
+                frames: Sequence[State],
+                seconds_per_step: float,
+                per_axis: bool = False) -> BeliefFrame:
     """``belief`` with the linear velocity of each body it sees moving.
 
     The frames record positions only, so a rollout staged from them
@@ -702,6 +763,11 @@ def with_motion(belief: BeliefFrame, frames: Sequence[State],
     the body in the hand: it moves only with the hand, which a skill
     leaves at rest, so the line through its readings is the motion of
     the skill before.
+
+    With ``per_axis`` the same bodies move, but each axis then gets its
+    speed from all of ``frames`` where a line or a parabola through its
+    readings explains them (:func:`_speed_now`), so an axis that changes
+    speed neither costs the others their frames nor lags behind.
     """
     if not frames or seconds_per_step <= 0.0 or not isinstance(
             getattr(belief.frame, "simulator_state", None), dict):
@@ -729,6 +795,11 @@ def with_motion(belief: BeliefFrame, frames: Sequence[State],
             fit = _line_velocity(values[-span:], sigmas)
             if fit is not None:
                 velocity, error = fit
+                if per_axis and len(values) >= _MIN_PER_AXIS:
+                    for axis, sigma in enumerate(sigmas):
+                        speed = _speed_now(values[:, axis], float(sigma))
+                        if speed is not None:
+                            velocity[axis], error[axis] = speed
                 velocities[obj.name] = (velocity / seconds_per_step,
                                         error / seconds_per_step)
                 break

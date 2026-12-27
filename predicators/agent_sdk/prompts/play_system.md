@@ -286,7 +286,7 @@ Narrow a range when a recording supports it; the recording then excludes the res
 <!-- section: rehearsal_still_start -->
 Start a new plan only from rest: while the belief sees a body moving, a request that starts a new plan is refused, charging nothing, because its rehearsal would start from a speed estimated from noisy frames.
 Send `Wait` lines until the scene rests, rehearse the whole plan from rest, then send its lines in order with nothing in between; they need no new rehearsal while the scene moves.
-If waiting itself is the danger, a plan that loses fewer draws than `Wait` lines alone from the current observation passes.
+If waiting itself is the danger, a plan that loses fewer draws than `Wait` lines alone from the current observation__MORE_WINS__ passes.
 After __WAIT__ steps from the first refusal any plan passes.
 
 <!-- section: rehearsal_runnable_plan -->
@@ -345,12 +345,20 @@ A request of `Wait` lines alone passes.
 - Each motion line of the request carries a `during {...}` condition.
 - The last motion line of the request carries an expected outcome `-> {...}`.
 - Each condition of the request holds in at least __KEPT__ of all draws; a draw that did not reach the line counts as a failure, and so does a condition that the rehearsed plan does not carry.
-- Of the draws that reach the expected outcome, at least __WIN__ go on to win the rehearsed plan, so rehearse the request followed by the rest of your plan up to the goal.
-- When a draw fails during the request (a GAME_OVER, a failed skill, or a missed goal when the request ends the plan), at least one such draw breaks a condition of the request.
+- __WIN_RULE__
+- When a draw fails during the request (__FAILURES__), at least one such draw breaks a condition of the request.
 - When no draw fails during the request, the expected outcome does not hold already before the request runs.
 
 Each refusal names the draws it is about with their parameter values.
 A failed rule points to the plan, the model or the condition: read what differs in the named draws before you choose which to change.
+
+<!-- section: win_share_rule -->
+Of the draws that reach the expected outcome, at least __WIN__ go on to win the rehearsed plan, so rehearse the request followed by the rest of your plan up to the goal.
+
+<!-- section: losses_only_rule -->
+The rehearsal shows that the request does not lose the level.
+It may win in few draws or in none, so a request can also be an experiment or one part of a plan.
+When fewer than __WIN__ of the draws that reach the expected outcome win, each draw must end won, with the scene at rest, or after __WAIT__ steps of `Wait`, so rehearse the request followed by `Wait` lines until the scene rests.
 
 <!-- section: wait_condition -->
 ### Wait for a condition, then correct once the scene rests
@@ -423,7 +431,7 @@ Yield at most __LINES__ lines in one rollout, and bound each loop.
 <!-- section: training_ready_gate -->
 ### Leave a training level with a model that is ready
 
-A test level allows no experiment.
+__NO_EXPERIMENT__
 So the model you take to the test level must already predict your plans there.
 Once your model loads and has its values, a request with a motion line on a training level needs a rehearsal from the current observation first, as on a test level.
 A request whose rehearsal wins in some draws and in fewer than __WIN__ of them is refused, charging nothing.
@@ -486,7 +494,7 @@ So keep enough of it for the test level.
 
 <!-- section: training_hold_share -->
 When no plan has passed after __SPENT__ of the run's steps, no more real steps are possible on this level, and the next level opens once you stop.
-That is a last way out: you then take a model to the test level that has not shown it can plan the way there, and no experiment there can repair it.
+That is a last way out: you then take a model to the test level that has not shown it can plan the way there, and __NO_REPAIR__.
 The checks of the test level stay the same.
 
 <!-- section: training_hold_learn -->
