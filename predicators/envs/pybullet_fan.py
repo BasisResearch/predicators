@@ -1014,8 +1014,12 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
                                  "start length and ramp length")
             return [(0.51, 0.32), (0.87, 0.40),
                     (1.26, 0.38)], CFG.fan_ramp_rise
-        if not 0.14 <= start <= 0.32:
-            raise ValueError("Fan train start length must be in [0.14, 0.32]")
+        if not 0.14 <= start <= 0.50:
+            raise ValueError("Fan train start length must be in [0.14, 0.50]")
+        inset = CFG.fan_train_ball_inset
+        if inset and not 0.05 <= inset <= start - 0.05:
+            raise ValueError("Fan train ball inset must be 0 or in "
+                             "[0.05, start length - 0.05]")
         if not 0.04 <= ramp <= 0.40:
             raise ValueError("Fan train ramp length must be in [0.04, 0.40]")
         rise = CFG.fan_train_ramp_rise or CFG.fan_ramp_rise
@@ -1174,10 +1178,13 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
                     for boundary in self._boundaries:
                         del initial[boundary]
                 if CFG.fan_train_start_length > 0:
-                    # The ball starts in the middle of the short deck. The
-                    # target stands far from both the ramp and the fence, so
-                    # that a ball from either side needs a long free roll.
-                    initial[self._ball]["x"] = first[0]
+                    # The ball starts in the middle of the first deck, or at
+                    # the given distance from its outer end. The target
+                    # stands far enough past the ramp for a free roll.
+                    initial[self._ball]["x"] = (first[0] - first[1] / 2 +
+                                                CFG.fan_train_ball_inset
+                                                if CFG.fan_train_ball_inset
+                                                else first[0])
                     turn_x += self.train_long_deck_target_shift
                     if CFG.fan_train_open_edges:
                         turn_x += self.train_open_shift
