@@ -299,7 +299,8 @@ def declared_interval_fit_result(param_specs: List[ParamSpec],
     subsampling) yields members spread over the agent's plausible
     intervals rather than around a fitted point. A param without a
     finite box on both sides stays at its init in every sample: an
-    interval it never declared is not something to sample from.
+    interval it never declared is not something to sample from. A
+    ``discrete`` param takes each whole value in its box equally often.
     """
     assert num_samples >= 1
     names = [s.name for s in param_specs]
@@ -313,6 +314,13 @@ def declared_interval_fit_result(param_specs: List[ParamSpec],
                               size=(num_samples - 1, int(boxed.sum())))
         boxed_specs = [s for s, b in zip(param_specs, boxed) if b]
         samples[1:, boxed] = rows_from_fit_space(boxed_specs, draws_z)
+        for j, spec in enumerate(param_specs):
+            if not spec.discrete or not boxed[j]:
+                continue
+            assert spec.lo is not None and spec.hi is not None
+            lo, hi = int(np.ceil(spec.lo)), int(np.floor(spec.hi))
+            if lo <= hi:
+                samples[1:, j] = rng.integers(lo, hi + 1, num_samples - 1)
     log_probs = np.full(num_samples, -1.0)
     log_probs[0] = 0.0
     return FitResult(names=names,

@@ -36,6 +36,7 @@ namespace is unpacked:
 from __future__ import annotations
 
 import copy
+import dataclasses
 import inspect
 import logging
 from functools import lru_cache
@@ -546,6 +547,8 @@ def stamp_physical_spec_scales(specs: List, base_env: Any) -> List:
     box keeps its declared positive low end when the plausible range
     starts at zero: a log scale cannot reach zero, and its low end
     already stands for the values near it.
+
+    Everything else the agent declared (``discrete`` included) is kept.
     """
     getter = getattr(base_env, "get_physical_param_info", None)
     info = getter() if callable(getter) else {}
@@ -561,8 +564,7 @@ def stamp_physical_spec_scales(specs: List, base_env: Any) -> List:
                 lo = min(lo, floor)
             if hi is not None:
                 hi = max(hi, float(plausible[1]))
-        stamped.append(
-            ParamSpec(s.name, s.init_value, lo=lo, hi=hi, scale=scale))
+        stamped.append(dataclasses.replace(s, lo=lo, hi=hi, scale=scale))
     return stamped
 
 

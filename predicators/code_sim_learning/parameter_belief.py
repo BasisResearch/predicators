@@ -893,16 +893,12 @@ def build_parameter_belief(
         line = _LineEvaluator(spec, map_params, residuals, sse_min, k, prior,
                               weights)
         if spec.discrete:
-            values = _discrete_values(spec, config.line_max_evals)
+            values = _discrete_values(spec)
             if values is None:
                 held.append(spec.name)
                 continue
-            neg_log = [
-                line(scalar_to_fit_space(spec, float(v))) for v in values
-            ]
-            evaluations += line.count
-            discrete[spec.name] = DiscretePosterior.from_neg_log(
-                values, neg_log)
+            traced.append((spec, line, scalar_to_fit_space(spec, values[0]),
+                           scalar_to_fit_space(spec, values[-1])))
             continue
         lo_arr, hi_arr = fit_space_bounds([spec])
         traced.append((spec, line, float(lo_arr[0]), float(hi_arr[0])))
@@ -924,8 +920,14 @@ def build_parameter_belief(
         if index in unfinished:
             cut_short.append(spec.name)
             if spec.name in free or not _resolved(line):
-                lines[spec.name] = _prior_line(line, lo, hi)
+                if spec.discrete:
+                    discrete[spec.name] = _discrete_prior(spec, line.prior)
+                else:
+                    lines[spec.name] = _prior_line(line, lo, hi)
                 continue
+        if spec.discrete:
+            discrete[spec.name] = _discrete_line(line)
+            continue
         lines[spec.name] = LinePosterior.from_neg_log(grid,
                                                       [line(z) for z in grid])
     if cut_short:
@@ -1008,16 +1010,12 @@ def prior_belief(
         center = scalar_to_fit_space(spec, float(centers[spec.name]))
         sigma = float(prior_sigmas[spec.name])
         if spec.discrete:
-            values = _discrete_values(spec, config.line_max_evals)
-            if values is None:
+            if _discrete_values(spec) is None:
                 held.append(spec.name)
                 continue
-            zs = np.array(
-                [scalar_to_fit_space(spec, float(v)) for v in values])
-            neg_log = (0.5 * ((zs - center) / sigma)**2 if np.isfinite(sigma)
-                       and sigma > 0 else np.zeros_like(zs))
-            discrete[spec.name] = DiscretePosterior.from_neg_log(
-                values, neg_log)
+            discrete[spec.name] = _discrete_prior(
+                spec,
+                (center, sigma) if np.isfinite(sigma) and sigma > 0 else None)
             continue
         lo_arr, hi_arr = fit_space_bounds([spec])
         lo = max(float(lo_arr[0]), center - 6.0 * sigma)
@@ -1069,18 +1067,41 @@ def _with_draws(
         discrete=discrete)
 
 
-def _discrete_values(spec: ParamSpec, limit: int) -> Optional[np.ndarray]:
-    """The integer values a discrete parameter can take within its bounds.
-
-    None when a bound is missing or the set has more than ``limit``
-    values (each costs one objective pass).
-    """
+def _discrete_values(spec: ParamSpec) -> Optional[np.ndarray]:
+    """The integer values a discrete parameter can take within its bounds; None
+    when a bound is missing or no whole value lies between them."""
     if spec.lo is None or spec.hi is None:
         return None
     lo, hi = int(np.ceil(spec.lo)), int(np.floor(spec.hi))
-    if hi < lo or hi - lo + 1 > max(limit, 1):
+    if hi < lo:
         return None
     return np.arange(lo, hi + 1, dtype=float)
+
+
+def _discrete_prior(spec: ParamSpec,
+                    prior: Optional[Tuple[float, float]]) -> DiscretePosterior:
+    """A discrete parameter's prior alone: the Gaussian (centre and width in
+    fit space) at each whole value in its box, or uniform without one."""
+    values = _discrete_values(spec)
+    assert values is not None
+    zs = np.array([scalar_to_fit_space(spec, float(v)) for v in values])
+    if prior is None:
+        return DiscretePosterior.from_neg_log(values, np.zeros_like(zs))
+    return DiscretePosterior.from_neg_log(
+        values, 0.5 * ((zs - prior[0]) / prior[1])**2)
+
+
+def _discrete_line(line: _LineEvaluator) -> DiscretePosterior:
+    """A traced discrete parameter's posterior over the whole values its line
+    spans; a value the line skipped takes its neighbours' interpolated negative
+    log posterior."""
+    grid = line.points()
+    values = _discrete_values(line.spec)
+    assert values is not None
+    zs = np.array([scalar_to_fit_space(line.spec, float(v)) for v in values])
+    spanned = (zs >= grid[0] - 1e-9) & (zs <= grid[-1] + 1e-9)
+    neg_log = np.interp(zs[spanned], grid, [line(z) for z in grid])
+    return DiscretePosterior.from_neg_log(values[spanned], neg_log)
 
 
 class _LineEvaluator:
@@ -1160,6 +1181,14 @@ class _LineEvaluator:
         """The evaluated grid, sorted."""
         return sorted(self.sse)
 
+    def allowed(self, z: float) -> float:
+        """``z``, or for a discrete parameter the nearest whole value's
+        point."""
+        if not self.spec.discrete:
+            return z
+        return scalar_to_fit_space(
+            self.spec, float(np.round(scalar_from_fit_space(self.spec, z))))
+
 
 def _line_points(line: _LineEvaluator,
                  lo: float,
@@ -1179,6 +1208,12 @@ def _line_points(line: _LineEvaluator,
     bisects the grid interval holding the most mass. With
     ``flat_stop`` the line ends after the outward probes when none of
     them moves the likelihood by more than ``_FLAT_LIKELIHOOD``.
+
+    A discrete parameter is scored at whole values only: at every one of
+    them when the budget covers its box, since such values can be
+    unordered choices (which rule holds), else as above, like the count
+    a set that large must be. ``lo`` and ``hi`` are then its lowest and
+    highest whole values.
     """
 
     def value(z: float) -> Generator[float, None, float]:
@@ -1195,6 +1230,14 @@ def _line_points(line: _LineEvaluator,
         h0 = min(h0, (hi - lo) / 8.0)
     budget = config.line_max_evals
     cutoff = config.line_cutoff
+    if line.spec.discrete:
+        values = _discrete_values(line.spec)
+        assert values is not None
+        if values.size <= max(budget, 1):
+            for v in values:
+                yield from value(scalar_to_fit_space(line.spec, float(v)))
+            line.outward_done = True
+            return
     for side in (-1.0, 1.0):
         edge = lo if side < 0 else hi
         if (edge - z0) * side <= 0.0:
@@ -1206,6 +1249,7 @@ def _line_points(line: _LineEvaluator,
                 side: float = side
         ) -> Generator[float, None, Tuple[float, float]]:
             z = z0 + side * step
+            z = line.allowed(z)
             if (z - edge) * side > 0.0:
                 z = edge
             g = yield from value(z)
@@ -1226,29 +1270,39 @@ def _line_points(line: _LineEvaluator,
                          for sse in line.sse.values()):
         return
     while line.count < budget:
-        grid, mass = _interval_masses(line)
-        total = float(np.sum(mass))
+        grid, mass, total = _interval_masses(line)
         if total <= 0.0:
             return
         widest = int(np.argmax(mass))
         if mass[widest] / total <= _MAX_INTERVAL_MASS:
             return
-        mid = 0.5 * (grid[widest] + grid[widest + 1])
+        mid = line.allowed(0.5 * (grid[widest] + grid[widest + 1]))
         if mid in (grid[widest], grid[widest + 1]):
             return
         yield from value(float(mid))
 
 
-def _interval_masses(line: _LineEvaluator) -> Tuple[np.ndarray, np.ndarray]:
+def _interval_masses(
+        line: _LineEvaluator) -> Tuple[np.ndarray, np.ndarray, float]:
     """The line's evaluated grid and an upper bound on the posterior mass of
     each interval between its points (the larger end's density times the
-    interval's width); no intervals with fewer than two points."""
+    interval's width), and their total; no intervals with fewer than two
+    points.
+
+    An interval of a discrete parameter with no whole value inside has
+    nothing left to resolve: it counts in the total only.
+    """
     grid = np.array(line.points())
     if grid.size < 2:
-        return grid, np.zeros(0)
+        return grid, np.zeros(0), 0.0
     neg_log = np.array([line(z) for z in grid])
     dens = np.exp(-(neg_log - np.min(neg_log)))
-    return grid, np.diff(grid) * np.maximum(dens[:-1], dens[1:])
+    mass = np.diff(grid) * np.maximum(dens[:-1], dens[1:])
+    total = float(np.sum(mass))
+    if line.spec.discrete:
+        mids = [line.allowed(z) for z in 0.5 * (grid[:-1] + grid[1:])]
+        mass[[m in (a, b) for m, a, b in zip(mids, grid[:-1], grid[1:])]] = 0.0
+    return grid, mass, total
 
 
 def _resolved(line: _LineEvaluator) -> bool:
@@ -1258,8 +1312,7 @@ def _resolved(line: _LineEvaluator) -> bool:
     of the mass, so the refinement it missed would change its width little."""
     if not line.outward_done:
         return False
-    _, mass = _interval_masses(line)
-    total = float(np.sum(mass))
+    _, mass, total = _interval_masses(line)
     return total > 0.0 and float(np.max(mass)) / total <= \
         _CUT_LINE_MAX_INTERVAL_MASS
 
