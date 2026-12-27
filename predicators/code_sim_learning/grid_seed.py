@@ -10,6 +10,7 @@ for the identification problem these serve.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -369,12 +370,7 @@ def _grid_seed_physical_specs(
             (float(min(flat_values)), float(max(flat_values))),
             "resolved_interval": _resolved_interval(spec, pool, flat_values),
         }
-        seeded.append(
-            ParamSpec(spec.name,
-                      current[spec.name],
-                      lo=spec.lo,
-                      hi=spec.hi,
-                      scale=spec.scale))
+        seeded.append(dataclasses.replace(spec, init_value=current[spec.name]))
     return seeded, sweep_info
 
 

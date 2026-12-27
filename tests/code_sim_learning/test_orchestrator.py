@@ -22,6 +22,7 @@ from predicators.code_sim_learning.orchestrator import _build_belief, \
     _draw_shares, run_rollout_sysid
 from predicators.code_sim_learning.parameter_belief import BeliefConfig
 from predicators.code_sim_learning.rollout_env import num_rollouts_run
+from predicators.code_sim_learning.utils import stamp_physical_spec_scales
 from predicators.structs import Action, Object, State, Type
 
 _DOMINO_TYPE = Type("domino", ["x"])
@@ -416,3 +417,22 @@ def test_free_lines_wait_for_time_before_the_deadline():
                              belief_free_specs=[free])
     assert late.belief is not None and late.belief.names == ["gain"]
     assert late.belief.cut_short == ("gain", )
+
+
+def test_a_whole_number_parameter_stays_whole_from_program_to_draws():
+    """The mark an agent's program puts on a count survives the environment's
+    stamping and the fit, so the point and every draw are whole."""
+    env = _GainEnv()
+    declared = ParamSpec("gain", 3, lo=1, hi=10, discrete=True)
+    specs = stamp_physical_spec_scales([declared], env)
+    assert specs == [dataclasses.replace(declared, scale="log")]
+    outcome = run_rollout_sysid(env, [_trajectory(gain=2.0)],
+                                specs,
+                                _RESIDUAL_FEATURES,
+                                anchors={"gain": 3.0},
+                                rms_cache={},
+                                belief_config=BeliefConfig(num_draws=16))
+    assert outcome.fitted["gain"] == 2.0
+    assert outcome.belief is not None and not outcome.belief.held
+    draws = [d["gain"] for d in outcome.belief.draw_dicts()]
+    assert all(float(v).is_integer() for v in draws)
