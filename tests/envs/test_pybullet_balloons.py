@@ -178,6 +178,41 @@ def test_centred_pull_lifts_the_box_straight():
     assert shifts[True] < 0.001
 
 
+def test_without_side_walls_the_box_rises_as_before():
+    """``balloons_side_walls=False`` takes away only the two walls.
+
+    The ceiling's cap stays where it is, and with a centred pull the box
+    follows the same path to the same height.
+    """
+    paths, caps, n_walls = {}, {}, {}
+    for walls in (True, False):
+        _, env = _make_env(balloons_centred_pull=True,
+                           balloons_side_walls=walls)
+        try:
+            n_walls[walls] = len(env._chute_ids)
+            caps[walls] = env.ceiling_geometry()
+            # Pine box: blue is too weak alone, then green lifts the box.
+            state = env.level_state(0, [1, 2], (0.5, 0.6))
+            env._set_state(state)
+            env._current_observation = env._get_state()
+            path = []
+            for clip in env._clips[:2]:
+                env._set_clip_on(clip, True)
+                for _ in range(100):
+                    obs = env._step_once(_hold(env))
+                    path.append([obs.get(env._box, f) for f in "xyz"])
+            paths[walls] = np.array(path)
+        finally:
+            env.dispose()
+    assert n_walls == {True: 2, False: 0}
+    assert caps[True] == caps[False]
+    np.testing.assert_allclose(paths[True], paths[False], atol=1e-6, rtol=0)
+    assert paths[False][-1, 2] > paths[False][0, 2] + 0.2
+    # Nothing but the pull's line of action keeps the box in its column.
+    drift = np.abs(paths[False][:, :2] - paths[False][0, :2]).max()
+    assert drift < 1e-4
+
+
 def test_training_racks_whose_rests_identify_the_pulls():
     """Rest heights identify every pull and weight only when a colour links the
     two boxes and takes part in enough hanging sets."""
