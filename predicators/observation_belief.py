@@ -500,6 +500,12 @@ def initial_frame_belief(episodes: Sequence[Sequence[State]],
     noisy feature then pool by precision, each a Gaussian with its own
     spread (angles by their weighted circular mean). Exact features, and
     bodies of exact types, keep the first episode's first frame.
+
+    Poses from the agent's own tracker (``noise.tracked``) may name the
+    same pose in two ways, such as a box a half turn apart. An episode
+    that reads a body otherwise than the first does, by more than the
+    noise explains, is left out for that body: the mean of the two is a
+    pose at which it never stood.
     """
     openings = [
         list(frames[:max(int(window), 1)]) for frames in episodes if frames
@@ -515,12 +521,15 @@ def initial_frame_belief(episodes: Sequence[Sequence[State]],
     for obj in frame:
         if obj.type.name in EXACT_TYPES:
             continue
+        pooled = [(b, names[obj.name]) for b, names in zip(beliefs, by_name)
+                  if obj.name in names]
+        if noise.tracked:
+            pooled = [(b, body) for b, body in pooled if _reads_alike(
+                pooled[0][0].frame, pooled[0][1], b.frame, body, noise)]
         for feat in obj.type.feature_names:
             key = (obj.name, feat)
-            readings = [(float(b.frame.get(names[obj.name],
-                                           feat)), b.spread[key])
-                        for b, names in zip(beliefs, by_name)
-                        if key in b.spread and obj.name in names]
+            readings = [(float(b.frame.get(body, feat)), b.spread[key])
+                        for b, body in pooled if key in b.spread]
             if not readings:
                 continue
             values = np.array([v for v, _ in readings])
@@ -535,8 +544,18 @@ def initial_frame_belief(episodes: Sequence[Sequence[State]],
             frame.set(obj, feat, mean)
             out.spread[key] = float(1.0 / np.sqrt(weights.sum()))
         out.frames_used[obj.name] = sum(
-            b.frames_used.get(obj.name, 0) for b in beliefs)
+            b.frames_used.get(obj.name, 0) for b, _ in pooled)
     return out
+
+
+def _reads_alike(first: State, body: Object, other: State, again: Object,
+                 noise: ObservationNoise) -> bool:
+    """Whether two states give a body the same pose, up to the noise."""
+    return all(
+        _feature_gap(float(first.get(body, feat)), float(other.get(
+            again, feat))) <= _MOVED_SIGMAS *
+        noise.feature_sigma(body.type, feat) + _MOVED_ATOL
+        for feat in body.type.feature_names if feat in POSE_FEATURES)
 
 
 def stand_fixed(belief: BeliefFrame, poses: Mapping[str, Mapping[str, float]],
