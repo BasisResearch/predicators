@@ -344,13 +344,34 @@ A request of `Wait` lines alone passes.
 
 - Each motion line of the request carries a `during {...}` condition.
 - The last motion line of the request carries an expected outcome `-> {...}`.
-- Each condition of the request holds in at least __KEPT__ of all draws; a draw that did not reach the line counts as a failure, and so does a condition that the rehearsed plan does not carry.
+- __KEPT_RULE__
 - __WIN_RULE__
 - When a draw fails during the request (__FAILURES__), at least one such draw breaks a condition of the request.
 - When no draw fails during the request, the expected outcome does not hold already before the request runs.
 
 Each refusal names the draws it is about with their parameter values.
 A failed rule points to the plan, the model or the condition: read what differs in the named draws before you choose which to change.
+
+<!-- section: kept_rule -->
+Each condition of the request holds in at least __KEPT__ of all draws; a draw that did not reach the line counts as a failure, and so does a condition that the rehearsed plan does not carry.
+
+<!-- section: kept_rule_loose -->
+Each start and during condition of the request holds in at least __KEPT__ of all draws; a draw that did not reach the line counts as a failure. An expected outcome may fail in some draws, but the rehearsed plan carries it too.
+
+<!-- section: complete_outcomes -->
+### Say everything each step should achieve
+
+Give every motion line, each line other than a `Wait`, a complete expected outcome `-> {...}`, not only the last one.
+It names every fact that should hold once that skill has ended: what the skill changes, and what must stay true for the rest of your plan, such as a body that has to stay where it is.
+Write `NOT Atom(obj:type)` for what must be false, and define a predicate for a fact that none of yours says.
+A real plan always stops after the first line whose outcome does not hold.
+When that happens, look at the scene, find out why, and plan again from there; a fact you leave out goes unnoticed.
+
+You choose the facts.
+A rehearsal from the current observation helps: it lists, for each motion line, what all its draws agree on and the line leaves out.
+Get the outcomes ready on the training levels: there, improve the plan, the model or the predicate until each outcome holds in the draws and for real.
+On a test level an outcome that fails in some draws does not get a plan refused, but a motion line without one does.
+On a `Wait`, `-> {...}` is what ends the wait, so name only what you wait for there.
 
 <!-- section: win_share_rule -->
 Of the draws that reach the expected outcome, at least __WIN__ go on to win the rehearsed plan, so rehearse the request followed by the rest of your plan up to the goal.

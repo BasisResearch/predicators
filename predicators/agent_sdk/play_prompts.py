@@ -522,19 +522,27 @@ def build_play_system_prompt(
                 sections.append(render("play_system", "rehearsal_margins"))
             if CFG.continual_plan_conditions_strict:
                 sections.append(
-                    render("play_system",
-                           "plan_conditions_strict",
-                           reset_level=(
-                               "" if CFG.continual_strict_conditions_test_only
-                               else ", and on a training level after its "
-                               "first reset,"),
-                           kept=f"{CFG.continual_condition_kept_share:.0%}",
-                           win_rule=_win_rule_text(),
-                           failures=(
-                               "a GAME_OVER or a failed skill"
-                               if CFG.continual_test_losses_only else
-                               "a GAME_OVER, a failed skill, or a missed goal "
-                               "when the request ends the plan")))
+                    render(
+                        "play_system",
+                        "plan_conditions_strict",
+                        reset_level=(
+                            "" if CFG.continual_strict_conditions_test_only
+                            else ", and on a training level after its "
+                            "first reset,"),
+                        kept_rule=render(
+                            "play_system",
+                            "kept_rule_loose" if
+                            CFG.continual_complete_outcomes else "kept_rule",
+                            kept=f"{CFG.continual_condition_kept_share:.0%}").
+                        strip(),
+                        win_rule=_win_rule_text(),
+                        failures=(
+                            "a GAME_OVER or a failed skill"
+                            if CFG.continual_test_losses_only else
+                            "a GAME_OVER, a failed skill, or a missed goal "
+                            "when the request ends the plan")))
+                if CFG.continual_complete_outcomes:
+                    sections.append(render("play_system", "complete_outcomes"))
             elif CFG.continual_plan_conditions_required:
                 sections.append(render("play_system", "plan_conditions"))
                 sections.append(

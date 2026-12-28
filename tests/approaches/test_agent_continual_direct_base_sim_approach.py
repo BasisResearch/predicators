@@ -12,7 +12,8 @@ from predicators.agent_sdk.arms import ARM_SETTINGS, DIRECT, SCENE_ASSETS
 from predicators.agent_sdk.base_simulator_probe import BaseSimulator, \
     BaseSimulatorProbe, base_simulator_description
 from predicators.agent_sdk.belief_probe import _ProbeCore
-from predicators.agent_sdk.play_prompts import build_play_system_prompt
+from predicators.agent_sdk.play_prompts import build_play_system_prompt, \
+    step_length_text
 from predicators.agent_sdk.probe_results import ProbeResult
 from predicators.agent_sdk.rollout_probe import _RolloutCore
 from predicators.agent_sdk.tools.context import ToolContext
@@ -203,7 +204,10 @@ def test_prompt_is_the_direct_prompt_with_the_simulator_tool(
     assert [h for h in mine if h != extra] == list(direct)
     assert list(mine).index(extra) == list(mine).index("Working files") + 1
     # The sections that only ask it to solve the levels are the direct
-    # agent's, word for word.
+    # agent's, word for word, but for the physics steps of its simulator.
+    steps = step_length_text(True)[len(step_length_text(False)):]
+    assert steps in mine["Run rules"]
+    mine["Run rules"] = mine["Run rules"].replace(steps, "")
     for same in ("", "Run rules", "Reading observations", "Observation noise",
                  "Run memory", "Scene files"):
         assert mine[same] == direct[same], same

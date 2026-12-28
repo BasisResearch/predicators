@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING, Any, Callable, ContextManager, Dict, \
 from predicators import utils
 from predicators.agent_sdk import last_try, training_check
 from predicators.agent_sdk.config import RefinementConfig
+from predicators.agent_sdk.first_surprise import unnamed_facts
 from predicators.agent_sdk.parallel_rollouts import prefetch_parallel
 from predicators.agent_sdk.plan_function import PlanRun, PlanView, \
     check_choices, check_names, path_lines, shared_lines
@@ -58,6 +59,7 @@ from predicators.agent_sdk.tools.verdicts import ConditionKey, \
 from predicators.code_sim_learning.model_state import memory_written_note
 from predicators.code_sim_learning.range_history import losses_note
 from predicators.run.branch_view import BranchObserver
+from predicators.run.conditions import END
 from predicators.structs import Predicate, State, Task, \
     excluded_object_type_names
 
@@ -147,6 +149,8 @@ def _settled(env: Any, state: State) -> State:
 # How many live-observation rehearsals the context keeps for the
 # rehearsal gate; older ones were from earlier observations anyway.
 _LIVE_REHEARSALS_KEPT = 32
+# How many facts per plan line the note on unnamed facts lists.
+_UNNAMED_SHOWN = 8
 
 
 def _log_rehearsal(ctx: "ToolContext", plan_text: str,
@@ -639,10 +643,24 @@ class ProbeJointResult(_StrLikeResult):
             f"least {CFG.continual_condition_kept_share:.0%}; a draw that "
             "did not reach the line counts as a failure):"
         ]
+        loose = CFG.continual_complete_outcomes
+        if loose:
+            lines[0] = (
+                f"  Plan conditions on the {total} draws (a {real} request "
+                "may carry a start or during condition that held in at least "
+                f"{need} of them, at least "
+                f"{CFG.continual_condition_kept_share:.0%}, and any expected "
+                "outcome; a real plan stops after a line whose outcome does "
+                "not hold; a draw that did not reach the line counts as a "
+                "failure):")
         for (line, kind, text), (held, _) in sorted(table.items()):
             head = (f"    line {line + 1} "
                     f"{'-> ' if kind == 'end' else kind + ' '}{{{text}}}: "
                     f"held in {held} of {total} draws")
+            if loose and kind == END:
+                lines.append(head if held == total else head +
+                             " - the model does not expect it in every draw")
+                continue
             lines.append(head if held >= need else head +
                          f" - TOO FEW: a {request} with it is refused")
         return lines
@@ -2353,7 +2371,50 @@ class _ProbeCore(_RolloutCore):
                     ],
                     open_ended=open_ended))
             del ctx.live_rehearsals[:-_LIVE_REHEARSALS_KEPT]
+            # After the record: the note asks for a choice, so no gate waits
+            # for the agent to have read it.
+            unnamed = self._unnamed_note(ctx.live_rehearsals[-1])
+            if unnamed:
+                result.notes.append(unnamed)
         return result
+
+    def _unnamed_note(self, rehearsal: LiveRehearsal) -> str:
+        """Under ``continual_complete_outcomes``, the facts that all draws of
+        ``rehearsal`` agree on after a motion line and that the line's expected
+        outcome leaves out, or ""."""
+        # pylint: disable-next=import-outside-toplevel
+        from predicators.settings import CFG
+        if not CFG.continual_complete_outcomes:
+            return ""
+        ctx = self._ctx
+        try:
+            _, steps, predicates, _ = self._parse_sketch(rehearsal.plan_text)
+            named = [{
+                text
+                for (line, kind, text) in rehearsal.conditions
+                if line == index and kind == END
+            } for index in range(len(steps))]
+            left = unnamed_facts(rehearsal.observation, rehearsal.line_states,
+                                 rehearsal.draw_params, named, predicates,
+                                 ctx.joint_draw_scope)
+        except Exception as e:  # pylint: disable=broad-except
+            # The rehearsal stands without the list.
+            logging.warning("Listing the unnamed facts failed: %r", e)
+            return ""
+        parts = []
+        for index, (step, facts) in enumerate(zip(steps, left)):
+            if step.option.name == "Wait" or not facts:
+                continue
+            more = len(facts) - _UNNAMED_SHOWN
+            parts.append(f"line {index + 1}: " +
+                         ", ".join(facts[:_UNNAMED_SHOWN]) +
+                         (f", and {more} more" if more > 0 else ""))
+        if not parts:
+            return ""
+        return ("All draws agree on these facts after a line, and its "
+                "expected outcome leaves them out (what the line changed "
+                "comes first). Add the ones that should be achieved there. " +
+                "; ".join(parts) + ".")
 
     # More modes and results than the rollout core's ``run``: its arguments
     # sit among the modes', and each mode returns its own result class.

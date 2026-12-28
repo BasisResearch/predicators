@@ -246,6 +246,18 @@ class GlobalSettings:
     # check, continual_training_ready_gate and
     # continual_training_whole_plan_check do not change.
     continual_strict_conditions_test_only = False
+    # Whether, under continual_plan_conditions_strict, the agent states the
+    # complete expected outcome of every motion line, not of the last alone:
+    # what the skill changes and what must stay true. The prompt asks for it,
+    # a request with a motion line that has none is refused, and a rehearsal
+    # from the current observation lists the facts all its draws agree on that
+    # a line leaves out (agent_sdk/first_surprise.py). The agent still picks.
+    # A real plan then always stops at the first line whose outcome does not
+    # hold: neither the agent's stop_on_divergence nor an outcome that its own
+    # rehearsal broke lets it run on. In return a test level no longer refuses
+    # a request because an expected outcome holds in too few draws. The start
+    # and during conditions and the rules on what could lose the level stay.
+    continual_complete_outcomes = False
     continual_condition_kept_share = 0.9
     continual_rehearsal_win_share = 0.75
     # Whether a test level then refuses only a request that could lose it.

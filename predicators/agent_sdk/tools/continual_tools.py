@@ -1307,25 +1307,36 @@ def build_continual_tools(
             for index in range(motion)
             if parsed[index][0].name != "Wait" and not own[index].texts(DURING)
         ]
-        if not parsed[motion - 1][1] and not parsed[motion - 1][2]:
-            missing.append(
-                f"line {motion} has no expected outcome `-> {{...}}`")
+        every = bool(CFG.continual_complete_outcomes)
+        missing.extend(f"line {index + 1} has no expected outcome `-> {{...}}`"
+                       for index in range(0 if every else motion - 1, motion)
+                       if parsed[index][0].name != "Wait"
+                       and not parsed[index][1] and not parsed[index][2])
         if missing:
+            where = ("an expected outcome on each motion line" if every else
+                     "an expected outcome on its last motion line")
             return _error_result(
                 f"{head} a motion request carries a during-condition on each "
-                "motion line and an expected outcome on its last motion "
-                f"line: {'; '.join(missing)}. The during-condition says what "
-                "must stay true while the skill runs, and the real skill "
-                "stops when it fails; the expected outcome says what the "
-                "request must leave true for the rest of your plan. Write "
-                "them in the plan you rehearse and in the request. Nothing "
-                "was charged." + _footer())
+                f"motion line and {where}: {'; '.join(missing)}. The "
+                "during-condition says what must stay true while the skill "
+                "runs, and the real skill stops when it fails; the expected "
+                f"outcome says what the {'line' if every else 'request'} must "
+                "leave true for the rest of your plan. Write them in the plan "
+                "you rehearse and in the request. Nothing was charged." +
+                _footer())
         # (2) Each condition holds in enough of all draws.
         total = len(rehearsal.draw_conditions)
         need = kept_draws_needed(total)
         keys = _request_keys(parsed, own, match.start)
+        # On a test level a complete outcome may miss in some draws: the real
+        # plan stops where it does. It must still be a rehearsed one, or it
+        # would count below as broken in every failing draw.
+        loose = bool(CFG.continual_complete_outcomes) and not practising
         weak = []
         for key in keys:
+            if loose and key[1] == END and any(
+                    key in held for held in rehearsal.draw_conditions):
+                continue
             failed = [
                 draw for draw, held in enumerate(rehearsal.draw_conditions)
                 if not held.get(key, False)
@@ -1358,6 +1369,10 @@ def build_continual_tools(
             draw for draw, held in enumerate(rehearsal.draw_conditions) if all(
                 held.get(key, False) for key in outcome)
         ]
+        if loose:
+            # Few draws may reach a loose outcome, so the wins are counted
+            # over all of them.
+            reached = list(range(total))
         won = [
             draw for draw in reached
             if draw < len(rehearsal.wins) and rehearsal.wins[draw]
@@ -2480,19 +2495,22 @@ def build_continual_tools(
     @tool(
         "skills_execute_plan",
         "Execute a plan: one skill per line, in order. Stops at a failed "
-        "skill, at a divergence from an annotated expected outcome "
-        "(unless stop_on_divergence is false), at WIN or at GAME_OVER. "
-        "Counts the steps taken.", {
+        "skill, at a divergence from an annotated expected outcome" +
+        ("" if CFG.continual_complete_outcomes else
+         " (unless stop_on_divergence is false)") +
+        ", at WIN or at GAME_OVER. Counts the steps taken.", {
             "type": "object",
             "properties": {
                 "plan": {
                     "type": "string",
                     "description": "plan text, one skill per line"
                 },
-                "stop_on_divergence": {
-                    "type": "boolean",
-                    "description": "default true"
-                },
+                **({} if CFG.continual_complete_outcomes else {
+                       "stop_on_divergence": {
+                           "type": "boolean",
+                           "description": "default true"
+                       }
+                   }),
                 "note": {
                     "type": "string",
                     "description": "what this plan tests (recorded)"
@@ -2550,7 +2568,8 @@ def build_continual_tools(
         unclaimed = None if trying else _unclaimed(parsed, match)
         if unclaimed is not None:
             return unclaimed
-        stop = bool(args.get("stop_on_divergence", True))
+        stop = bool(CFG.continual_complete_outcomes
+                    or args.get("stop_on_divergence", True))
         note = str(args.get("note", ""))
         progress = ExecutionProgress()
         lines: List[str] = []

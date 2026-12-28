@@ -21,6 +21,7 @@ from typing import Any, Callable, Collection, Dict, FrozenSet, List, \
 from predicators.agent_sdk.plan_function import PlanView, check_choices
 from predicators.run.conditions import DURING, END, START, Conditions, \
     condition_text
+from predicators.settings import CFG
 from predicators.structs import GroundAtom, Predicate, State
 
 # How many plans are kept: more than one, for when the best can no longer
@@ -133,7 +134,13 @@ def reliable_conditions(plan: KeptPlan, line: int,
 def reliable_outcome(plan: KeptPlan, line: int, atoms: Collection[GroundAtom],
                      absent: bool) -> Set[GroundAtom]:
     """The expected outcome of plan line ``line`` less its unreliable atoms;
-    ``absent`` for the atoms expected not to hold."""
+    ``absent`` for the atoms expected not to hold.
+
+    Under ``continual_complete_outcomes`` the whole outcome, so the real
+    plan stops wherever one of its atoms does not come.
+    """
+    if CFG.continual_complete_outcomes:
+        return set(atoms)
     return {
         atom
         for atom in atoms

@@ -13,6 +13,7 @@ from typing import Callable, ContextManager, Dict, List, NamedTuple, \
     Optional, Sequence, Set
 
 from predicators import utils
+from predicators.run.conditions import condition_text
 from predicators.structs import GroundAtom, Predicate, State
 
 Scope = Callable[[Dict[str, float]], ContextManager[None]]
@@ -52,6 +53,59 @@ def _atoms(state: State, predicates: Set[Predicate], scope: Optional[Scope],
         return utils.abstract(bare, predicates)
     with scope(params):
         return utils.abstract(bare, predicates)
+
+
+def unnamed_facts(start: State,
+                  line_states: Sequence[Sequence[Optional[State]]],
+                  params: Sequence[Optional[Dict[str, float]]],
+                  named: Sequence[Set[str]],
+                  predicates: Set[Predicate],
+                  scope: Optional[Scope] = None) -> List[List[str]]:
+    """Per plan line, the facts all draws agree on after it that ``named``, the
+    texts of the line's expected outcome, leaves out.
+
+    A fact is an atom that holds in every draw, or ``NOT`` an atom that
+    held in every draw before the line and holds in none after it. The
+    facts the line changed come first. A line that some draw did not run
+    cleanly has none.
+    """
+    facts = observable_predicates(predicates)
+    draws = len(line_states)
+    own = [params[k] if k < len(params) else None for k in range(draws)]
+    before: Set[GroundAtom] = set()
+    if draws:
+        before = set.intersection(
+            *[_atoms(start, facts, scope, p) for p in own])
+    out: List[List[str]] = []
+    for index, texts in enumerate(named):
+        states = [
+            run[index] if index < len(run) else None for run in line_states
+        ]
+        after = [
+            _atoms(state, facts, scope, p) for state, p in zip(states, own)
+            if state is not None
+        ]
+        if not after or len(after) < draws:
+            out.append([])
+            before = set()
+            continue
+        agreed: Set[GroundAtom] = set.intersection(*after)
+        possible = {atom for atoms in after for atom in atoms}
+        found = [
+            condition_text(atom, False)
+            for atom in sorted(agreed - before, key=str)
+        ]
+        found += [
+            condition_text(atom, True)
+            for atom in sorted(before - possible, key=str)
+        ]
+        found += [
+            condition_text(atom, False)
+            for atom in sorted(agreed & before, key=str)
+        ]
+        out.append([text for text in found if text not in texts])
+        before = agreed
+    return out
 
 
 def find_surprise(predicted: Sequence[Optional[State]],
