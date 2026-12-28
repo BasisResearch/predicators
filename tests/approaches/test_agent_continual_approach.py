@@ -451,13 +451,15 @@ RESIDUAL_ENV = Counter
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("from_last_fit", [False, True])
 def test_a_model_fitted_on_the_same_data_is_not_fitted_again(
-        tmp_path: Any, monkeypatch: Any) -> None:
+        tmp_path: Any, monkeypatch: Any, from_last_fit: bool) -> None:
     """sim.fit() answers from its last fit of the same code on the same
     recordings, whatever version tag the file has: after an edited comment and
     after an earlier version put back.
 
-    New code or a new recording is fitted.
+    New code or a new recording is fitted. This also holds when a fit
+    starts from the last fit's values too, which change with every fit.
     """
     # pylint: disable=import-outside-toplevel,protected-access
     from predicators.code_sim_learning import orchestrator
@@ -471,6 +473,8 @@ def test_a_model_fitted_on_the_same_data_is_not_fitted_again(
 
     monkeypatch.setattr(orchestrator, "_compute_fit", counted)
     _config(tmp_path)
+    utils.update_config(
+        {"code_sim_learning_start_from_last_fit": from_last_fit})
     env, approach = _make_approach()
     source = '''
 class Counter(BaseSimulator):
@@ -485,6 +489,7 @@ class Counter(BaseSimulator):
 RESIDUAL_ENV = Counter
 '''
     counts: List[int] = []
+    results: List[Dict[str, float]] = []
 
     def fake_query(*_args: Any, **_kwargs: Any) -> List[Dict[str, Any]]:
         path = os.path.join(approach._tool_context.sandbox_dir, "simulator.py")
@@ -500,7 +505,9 @@ RESIDUAL_ENV = Counter
                 file.write(text)
             output = _call(approach, "run_python", code="print(sim.fit())")
             assert "SYSTEM-ID FIT" in output, output
-            assert approach._probe_fit_state().get("fit_result") is not None
+            result = approach._probe_fit_state().get("fit_result")
+            assert result is not None
+            results.append(dict(result.point_estimate))
             counts.append(len(fits))
 
         step()
@@ -517,6 +524,8 @@ RESIDUAL_ENV = Counter
     approach.prepare_for_continual(Dataset([]))
     ContinualRun(env, approach, create_level_player(env, approach)).run()
     assert counts == [1, 1, 2, 2, 3]
+    # The first code, put back after another was fitted, has its own result.
+    assert results[0] == results[1] == results[3]
 
 
 @pytest.mark.slow

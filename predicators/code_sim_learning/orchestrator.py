@@ -227,9 +227,12 @@ def run_rollout_sysid(
                                                    config=config)
         # The settings are part of the key: the same program and data give
         # another fit under another trimming limit or belief. The deadline
-        # is a clock time, not a setting.
-        cache_key = (fit_cache_key, repr(replace(config, deadline=None)),
-                     repr(belief_config),
+        # is a clock time, not a setting, and the last fit's values are only
+        # a place to start: they change with every fit, so with them in the
+        # key no program would ever find its own fit again.
+        cache_key = (fit_cache_key,
+                     repr(replace(config, deadline=None,
+                                  last_fit=())), repr(belief_config),
                      _explainability_cache_key(physical_specs, rule_specs,
                                                rollouts, anchors,
                                                scaling_for_key,
