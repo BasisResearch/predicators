@@ -2582,6 +2582,73 @@ def test_last_fit_start_carries_values_by_name():
     assert _last_fit_start(
         dataclasses.replace(config, last_fit=(("kept", 1.0), ("gone", 2.0))),
         physical, rules) is None
+    # A new parameter takes its declared start value, not the one the grid
+    # sweep seeded in the specs.
+    swept = [dataclasses.replace(s, init_value=3.5) for s in physical]
+    started = _last_fit_start(config, swept, rules,
+                              {s.name: s.init_value
+                               for s in physical})
+    assert started is not None
+    # pylint: disable-next=unpacking-non-sequence
+    physical_started, _ = started
+    assert [s.init_value for s in physical_started] == [3.0, 1.5, 2.0, 3.5]
+
+
+def test_a_version_with_a_new_parameter_starts_at_the_last_fits_error(
+        monkeypatch):
+    """A version adds the parameter ``mix``; at its declared value 0 the model
+    is the old version.
+
+    The grid sweep moves ``mix`` with the other parameter at its
+    declared value. The start from the last fit takes ``mix`` at its
+    declared value, so it starts at the old version's error (0 here),
+    runs first and gives the result.
+    """
+    import dataclasses
+
+    from predicators.code_sim_learning.config import SysIdConfig
+
+    def sse_of(point):
+        return (point["a"] - 8.0)**2 + 1000.0 * point["mix"]**2
+
+    ran = []
+
+    def fake_lm(_env, _trajectories, physical_specs, *_args, **_kwargs):
+        start = [s.init_value for s in physical_specs]
+        ran.append(start)
+        return np.array(start), None
+
+    def fake_grid(_env, _trajectories, physical_specs, *_args, **_kwargs):
+        return [
+            dataclasses.replace(s, init_value=0.5) if s.name == "mix" else s
+            for s in physical_specs
+        ], {}
+
+    monkeypatch.setattr(physical_sysid, "fit_map_lm_rollout", fake_lm)
+    monkeypatch.setattr(physical_sysid, "_grid_seed_physical_specs", fake_grid)
+    monkeypatch.setattr(physical_sysid, "compute_rollout_sse",
+                        lambda *_a, **_k: 0.0)
+    monkeypatch.setattr(
+        physical_sysid, "rollout_sse_by_point",
+        lambda _env, _trajs, points, *_a, **_k: [sse_of(pt) for pt in points])
+    config = dataclasses.replace(SysIdConfig.from_cfg(),
+                                 grid_seed_points=3,
+                                 grid_flat_frac=0.0,
+                                 global_design_points=0,
+                                 anchors_are_guesses=False,
+                                 interval_belief=False,
+                                 start_from_last_fit=True,
+                                 last_fit=(("a", 8.0), ))
+    result = physical_sysid.fit_params_rollout(
+        None, [("states", [None] * 10)], [
+            ParamSpec("a", 1.0, lo=0.0, hi=10.0),
+            ParamSpec("mix", 0.0, lo=0.0, hi=1.0)
+        ], {"domino": ["x"]},
+        noise_sigma=0.05,
+        config=config)
+    assert ran[0] == [8.0, 0.0]
+    assert sse_of(dict(zip(["a", "mix"], ran[0]))) == 0.0
+    assert result.point_estimate == {"a": 8.0, "mix": 0.0}
 
 
 def _two_basin_fit(monkeypatch, config, declared, last, now=None):

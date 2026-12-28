@@ -241,18 +241,24 @@ def _snap_discrete(
 
 
 def _last_fit_start(
-    config: SysIdConfig, physical_specs: Sequence[ParamSpec],
-    rule_specs: Sequence[ParamSpec]
+    config: SysIdConfig,
+    physical_specs: Sequence[ParamSpec],
+    rule_specs: Sequence[ParamSpec],
+    declared: Optional[Dict[str, float]] = None
 ) -> Optional[Tuple[List[ParamSpec], List[ParamSpec]]]:
     """The specs with the last published fit's values as their start values
     (``config.last_fit``, under ``config.start_from_last_fit``); None when that
     gives no other start than the specs' own.
 
     Values carry over by parameter name. A value outside the range now
-    declared moves to its nearest end; a parameter the last fit did not
-    have keeps its own start value, and one that is gone is ignored. A
-    discrete parameter keeps its own start value: its choice is made by
-    :func:`_snap_discrete`, not by the local fit.
+    declared moves to its nearest end, and a parameter that is gone is
+    ignored. A parameter the last fit did not have takes its declared
+    start value (``declared``, by name), not the value the grid sweep
+    seeded in the specs: the sweep moved it with the other parameters at
+    their declared values, and a version that adds a parameter whose
+    declared value leaves the model as it was then starts at the last
+    fit's error. A discrete parameter keeps its own start value: its
+    choice is made by :func:`_snap_discrete`, not by the local fit.
     """
     if not config.start_from_last_fit or not config.last_fit:
         return None
@@ -264,8 +270,12 @@ def _last_fit_start(
         out = []
         for spec in specs:
             value = last.get(spec.name)
-            if value is None or spec.discrete or not np.isfinite(value):
+            if spec.discrete:
                 out.append(spec)
+                continue
+            if value is None or not np.isfinite(value):
+                own = (declared or {}).get(spec.name, spec.init_value)
+                out.append(dataclasses.replace(spec, init_value=float(own)))
                 continue
             value = float(
                 np.clip(value, -np.inf if spec.lo is None else spec.lo,
@@ -454,7 +464,11 @@ def fit_params_rollout(
                        List[ParamSpec]]] = [("the declared start values",
                                              list(lm_physical_specs),
                                              list(rule_specs))]
-    last_start = _last_fit_start(config, lm_physical_specs, rule_specs)
+    last_start = _last_fit_start(
+        config, lm_physical_specs, rule_specs, {
+            s.name: float(s.init_value)
+            for s in list(physical_specs) + list(rule_specs)
+        })
     cost_fn = None
     if last_start is not None and trajectories:
         cost_fn = _map_cost_fn(base_env, trajectories, all_specs,
