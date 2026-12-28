@@ -497,10 +497,13 @@ def fit_params_rollout(
                 lm_notes[:] = notes2
                 lm_flat[:] = flat2
             lm_seconds = max(lm_seconds, seconds2)
+            same = abs(cost2 - cost1) <= 1e-3 * max(cost1, cost2, 1e-12)
             start_note = (
                 "The fit ran from the declared start values and from the "
                 f"last fit's values; the result is the one from "
-                f"{starts[winner][0]}, which fits better.")
+                f"{starts[winner][0]}, " +
+                ("and the other start ended at the same fit."
+                 if same else "which fits better."))
         logger.info("Rollout sysID last-fit start: %s", start_note)
     # Box-flat verdicts from the LM bracket grid: for params without
     # grid-sweep coverage (rule params, or fits run with the grid
