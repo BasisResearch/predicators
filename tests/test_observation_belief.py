@@ -192,6 +192,32 @@ def test_a_level_start_pools_every_episode_s_opening_rest():
     assert only.spread[("b0", "x")] == pytest.approx(0.01)
 
 
+def test_a_level_start_never_mixes_two_readings_of_one_tracked_body():
+    """An agent's own tracker may name a box's axes a half turn apart in two
+    episodes.
+
+    Both readings are right, but their mean is a heading a quarter turn
+    off, at which the body never stood. The first episode's reading
+    stays, and the bodies both episodes read alike are pooled as before.
+    """
+    noise = ObservationNoise(position=0.002, orientation=0.02, tracked=True)
+    half = np.pi / 2
+    first = _frames([0.5] * 6, [0.7] * 6, yaw=half - 0.004)
+    second = _frames([0.5] * 6, [0.7] * 6, yaw=half)
+    for frame in second:
+        frame.set(_b0, "yaw", -half)
+    belief = initial_frame_belief([first, second],
+                                  noise,
+                                  window=64,
+                                  hazard=0.02)
+    assert belief.frame.get(_b0, "yaw") == pytest.approx(half - 0.004,
+                                                         abs=1e-3)
+    assert belief.frames_used["b0"] == 6
+    assert belief.frame.get(_b1, "yaw") == pytest.approx(half - 0.002,
+                                                         abs=1e-3)
+    assert belief.frames_used["b1"] == 12
+
+
 def test_change_point_jump_moves_the_mass_to_the_latest_frame():
     """A jump after a rest leaves only the latest frame in the run."""
     rng = np.random.default_rng(4)
