@@ -274,12 +274,11 @@ def _last_fit_start(
                 out.append(spec)
                 continue
             if value is None or not np.isfinite(value):
-                own = (declared or {}).get(spec.name, spec.init_value)
-                out.append(dataclasses.replace(spec, init_value=float(own)))
-                continue
-            value = float(
-                np.clip(value, -np.inf if spec.lo is None else spec.lo,
-                        np.inf if spec.hi is None else spec.hi))
+                value = float((declared or {}).get(spec.name, spec.init_value))
+            else:
+                value = float(
+                    np.clip(value, -np.inf if spec.lo is None else spec.lo,
+                            np.inf if spec.hi is None else spec.hi))
             if value != float(spec.init_value):
                 moved = True
             out.append(dataclasses.replace(spec, init_value=value))

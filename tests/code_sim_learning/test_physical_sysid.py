@@ -2592,6 +2592,21 @@ def test_last_fit_start_carries_values_by_name():
     # pylint: disable-next=unpacking-non-sequence
     physical_started, _ = started
     assert [s.init_value for s in physical_started] == [3.0, 1.5, 2.0, 3.5]
+    # That alone makes another start: here the specs hold the last fit's
+    # value already, and only the new parameter was moved by the sweep.
+    specs = [
+        ParamSpec("kept", 3.0, lo=0.0, hi=5.0),
+        ParamSpec("new", 0.4, lo=0.0, hi=1.0)
+    ]
+    started = _last_fit_start(
+        dataclasses.replace(config, last_fit=(("kept", 3.0), )), specs, [], {
+            "kept": 3.0,
+            "new": 0.0
+        })
+    assert started is not None
+    # pylint: disable-next=unpacking-non-sequence
+    physical_started, _ = started
+    assert [s.init_value for s in physical_started] == [3.0, 0.0]
 
 
 def test_a_version_with_a_new_parameter_starts_at_the_last_fits_error(
