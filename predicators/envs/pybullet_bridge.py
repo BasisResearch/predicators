@@ -92,14 +92,12 @@ from predicators.structs import Action, DerivedPredicate, EnvironmentTask, \
     GroundAtom, Object, Observation, Predicate, State, StepOption, \
     TaskEvaluator
 
-
 # A glued row that is let go and falls further than this (metres, by its
 # centre) breaks. Letting go just above the seat stays well below it.
 DROP_BREAK_HEIGHT = 0.03
 
 # The drop rule of a test level in words.
 DROP_RULE_TEXT = "If a glued row is dropped, the level is lost."
-
 
 # Two block ends closer than this (metres) belong to one row.
 _ROW_END_GAP = 0.03
@@ -497,9 +495,19 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
         fingers still straddle the row; with
         ``bridge_goal_robot_clearance`` set, the certificate waits until
         every robot link is clear of every block, so the settle below
-        judges the structure and not a gripper leaning on it.
+        judges the structure and not a gripper leaning on it. A dropped
+        row on a test level with the drop rule ends the episode at once.
         """
-        if not super().episode_terminated(observations):
+        if self._lost_by_drop():
+            return True
+        evaluator = self._current_task.evaluator
+        last = observations[-1] if observations else None
+        if isinstance(evaluator, BridgeDropEvaluator) and \
+                isinstance(last, State):
+            reached = evaluator.terminated(last)
+        else:
+            reached = super().episode_terminated(observations)
+        if not reached:
             return False
         clearance = CFG.bridge_goal_robot_clearance
         if clearance <= 0:
@@ -551,18 +559,6 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
         """Whether a dropped row has lost the current level."""
         return self._assembly_dropped and isinstance(
             self._current_task.evaluator, BridgeDropEvaluator)
-
-    def episode_terminated(self, observations: Sequence[Observation]) -> bool:
-        """A dropped row on a test level with the drop rule ends the episode at
-        once."""
-        if self._lost_by_drop():
-            return True
-        evaluator = self._current_task.evaluator
-        last = observations[-1] if observations else None
-        if isinstance(evaluator, BridgeDropEvaluator) and \
-                isinstance(last, State):
-            return evaluator.terminated(last)
-        return super().episode_terminated(observations)
 
     def check_episode_trajectory(
             self, observations: Sequence[Observation],
@@ -1784,10 +1780,12 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
         return self._add_pybullet_state_to_tasks(tasks)
 
     def _stage_transfer_objects(
-            self, rng: np.random.Generator, legs: List[Object],
-            spans: List[Object],
-            site_xs: Tuple[float, float],
-            cabinet_x: Optional[float] = None
+        self,
+        rng: np.random.Generator,
+        legs: List[Object],
+        spans: List[Object],
+        site_xs: Tuple[float, float],
+        cabinet_x: Optional[float] = None
     ) -> Dict[Object, Tuple[float, float]]:
         """Pack the larger roster by finite search over grasp-clear grid slots.
 
@@ -1813,9 +1811,9 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
             # Nothing starts in the gap between the sites or beside the
             # cabinet's covered end, where the arm has little room.
             hand_room = self.cabinet_top_dims[0] / 2 + .16
-            slots = [(x, y) for x, y in slots if y == front or (
-                abs(x - cabinet_x) >= hand_room
-                and not site_xs[0] < x < site_xs[1])]
+            slots = [(x, y) for x, y in slots
+                     if y == front or (abs(x - cabinet_x) >= hand_room
+                                       and not site_xs[0] < x < site_xs[1])]
         # A leg already standing on its pad needs a hand-width gap to any
         # block lying beside it.
         beside_leg = {(x, y)
