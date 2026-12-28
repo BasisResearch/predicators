@@ -263,20 +263,19 @@ def render_grammar(tool_names: Iterable[str]) -> str:
                   joint_order=joint_order(tool_names))
 
 
-def build_play_system_prompt(
-    tool_names: Sequence[str],
-    base_sim_refs: Sequence[str] = (),
-    model_contract: str = "",
-    frozen_section: str = "",
-    frozen_model_supplied: bool = False,
-    oracle_dynamics: bool = False,
-    scene_built: bool = False,
-    scene_package: bool = False,
-    fit_gate: bool = False,
-    frozen_scene: bool = False,
-    base_simulator: bool = False,
-    simulator_source_refs: Sequence[str] = ()
-) -> str:
+def build_play_system_prompt(tool_names: Sequence[str],
+                             base_sim_refs: Sequence[str] = (),
+                             model_contract: str = "",
+                             frozen_section: str = "",
+                             frozen_model_supplied: bool = False,
+                             oracle_dynamics: bool = False,
+                             scene_built: bool = False,
+                             scene_package: bool = False,
+                             fit_gate: bool = False,
+                             frozen_scene: bool = False,
+                             base_simulator: bool = False,
+                             simulator_source_refs: Sequence[str] = (),
+                             rule_facts: str = "") -> str:
     """The system prompt of the run's conversation.
 
     The tool surface selects the variant: an arm with ``run_python``
@@ -325,7 +324,8 @@ def build_play_system_prompt(
     ``continual_provide_reward_model``, the one on the reward model in
     ``run_python``. ``simulator_source_refs`` are the agent-visible
     paths of that simulator's source, which its section lists for
-    reference when there are any.
+    reference when there are any. ``rule_facts`` lists what the win rule
+    reads beside poses, for an arm that tracks objects in camera frames.
 
     Under ``agent_sim_learn_fit_invisible`` (EMPIRIC from assets without
     harness fitting) every section that names a harness fit gives way to
@@ -364,6 +364,9 @@ def build_play_system_prompt(
                 "rgbd_perception",
                 pose_sigma=f"{CFG.continual_rgbd_pose_sigma * 1000:g}",
                 angle_sigma=f"{CFG.continual_rgbd_angle_sigma:g}")
+            if rule_facts:
+                observations += "\n\n" + render(
+                    "play_system", "rgbd_rule_facts", facts=rule_facts)
     else:
         observations = render("play_system", "observations" + variant)
     sections = [

@@ -150,7 +150,11 @@ class AgentContinualFromAssetsApproach(RGBDPerceptionMixin,
     # -- The prompt ---------------------------------------------------------
 
     def _play_prompt_options(self) -> Dict[str, Any]:
-        return {"scene_built": True, "fit_gate": self._belief_over_guesses}
+        return {
+            "scene_built": True,
+            "fit_gate": self._belief_over_guesses,
+            "rule_facts": self._rule_facts_text(),
+        }
 
     def _play_model_contract(self, **options: Any) -> str:
         options.setdefault("sampled_materials", self._belief_over_guesses)

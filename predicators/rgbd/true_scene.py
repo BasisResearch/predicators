@@ -22,6 +22,7 @@ import numpy as np
 import pybullet as p
 
 from predicators.observation_noise import EXACT_TYPES
+from predicators.rgbd import rule_facts
 from predicators.rgbd.channel import HELD_FEATURE, is_tracked
 from predicators.run.recording import sanitize_state
 from predicators.structs import Action, Array, GroundAtom, Object, \
@@ -82,10 +83,17 @@ class TrueScene:
     def to_true(self, state: State) -> State:
         """A model state with the true features' names and frames.
 
-        A feature the agent does not track keeps its value at the start
-        of the episode.
+        The facts that the win rule reads
+        (``predicators/rgbd/rule_facts.py``) come from the agent's
+        features. Any other feature keeps its value at the start of the
+        episode.
         """
-        return self._translate(state, self._true, self._offsets)
+        out = self._translate(state, self._true, self._offsets)
+        own = {obj.name: obj for obj in state}
+        for obj in out:
+            if obj.name in own:
+                rule_facts.write_true(out, obj, state, own[obj.name])
+        return out
 
     def to_tracked(self, state: State) -> State:
         """The inverse of :meth:`to_true`."""
