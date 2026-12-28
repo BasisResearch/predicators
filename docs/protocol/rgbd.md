@@ -72,10 +72,16 @@ Some pixels at the edges of objects have no reading.
   A run with another arm stops at once with an error.
 - A frame takes about 1.7 MB at 640 by 480 with four cameras, and the sandbox holds a second copy.
   EMPIRIC stores one for every step.
-- Tracking six boxes takes about 0.2 seconds a frame on a laptop, and a changed `./perception.py` reads every frame again.
+- Tracking six boxes takes about 0.2 seconds a frame on a laptop.
+  On a busy pod with 16 cores a frame took 1.5 to 2 seconds, rendering included, and a changed `./perception.py` reads every frame again.
 - A wrong pose on the first frame of an episode puts the same error in every translated pose of that episode.
 - The box tracker loses an object that few pixels show, such as a domino that fell off the table.
-- EMPIRIC has been tried in Domino only.
+- Agent runs of EMPIRIC have used Domino only.
+  A scripted agent, with no model calls, has also run tracking, fit and rehearsal on Balloons, Boil, Fan and Bridge.
+- In Fan the floor pieces differ in height by as little as 0.5 mm, and a rehearsal moves every tracked pose by the assumed error.
+  A model that reads the floor from its noisy poses opens small steps that stop the ball.
+  Keep fixed geometry in the agent's own features, which count as exact.
+- An object that moves fast, or that few pixels show, can slip by several centimetres for a frame.
 - The skills must take no object, so the general skill library is needed.
 - The reward model tool is left out, since it scores object features.
 - Object names and type names still say what an object is, such as `domino_0:domino`.
