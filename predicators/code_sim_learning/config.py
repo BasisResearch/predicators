@@ -108,6 +108,12 @@ class SysIdConfig:
     # Whether its local searches run side by side
     # (code_sim_learning_side_by_side_starts).
     side_by_side_starts: bool = False
+    # Whether the local fit also starts from the values of the last
+    # published fit (code_sim_learning_start_from_last_fit), and those
+    # values as (name, value) pairs: per-call data, like ``deadline``, set
+    # by the caller that knows the last fit.
+    start_from_last_fit: bool = False
+    last_fit: Tuple[Tuple[str, float], ...] = ()
     # Whether the basins of the global search are weighed per recorded
     # segment (belief_segment_temperature), as the parameter belief's lines
     # are.
@@ -190,6 +196,7 @@ class SysIdConfig:
                 CFG.code_sim_learning_rollout_global_design_points),
             global_starts=CFG.code_sim_learning_rollout_global_starts,
             side_by_side_starts=CFG.code_sim_learning_side_by_side_starts,
+            start_from_last_fit=(CFG.code_sim_learning_start_from_last_fit),
             best_at_limit=CFG.code_sim_learning_fit_best_at_limit,
             segment_temperature=CFG.belief_segment_temperature,
         )

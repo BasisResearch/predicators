@@ -2538,3 +2538,152 @@ def test_plausible_widening_keeps_a_log_scale_box_positive():
         _Registry())
     assert (linear[0].lo, linear[0].hi, linear[0].scale) == (0.0, 0.1,
                                                              "linear")
+
+
+# ── A further start from the last fit's values ────────────────────
+
+
+def test_last_fit_start_carries_values_by_name():
+    """The last fit's values become start values by parameter name: a value
+    outside the declared range moves to its nearest end, a new parameter and a
+    discrete one keep their own start values, and a parameter that is gone is
+    ignored."""
+    import dataclasses
+
+    from predicators.code_sim_learning.config import SysIdConfig
+    from predicators.code_sim_learning.physical_sysid import _last_fit_start
+    physical = [
+        ParamSpec("kept", 1.0, lo=0.0, hi=4.0),
+        ParamSpec("narrowed", 1.0, lo=0.5, hi=1.5),
+        ParamSpec("new", 2.0, lo=0.0, hi=4.0),
+        ParamSpec("law", 0.0, lo=0.0, hi=1.0, discrete=True),
+    ]
+    rules = [ParamSpec("gain", 1.0, lo=0.1, hi=10.0, scale="log")]
+    last = (("kept", 3.0), ("narrowed", 9.0), ("gone", 5.0), ("law", 1.0),
+            ("gain", 0.2))
+    config = dataclasses.replace(SysIdConfig.from_cfg(),
+                                 start_from_last_fit=True,
+                                 last_fit=last)
+    started = _last_fit_start(config, physical, rules)
+    assert started is not None
+    # pylint: disable-next=unpacking-non-sequence
+    physical_started, rules_started = started
+    assert [s.init_value for s in physical_started] == [3.0, 1.5, 2.0, 0.0]
+    assert [s.init_value for s in rules_started] == [0.2]
+    # Ranges and scales are the ones declared now.
+    assert (physical_started[1].lo, physical_started[1].hi) == (0.5, 1.5)
+    assert rules_started[0].scale == "log"
+    # Off, without a last fit, or with nothing to move: no further start.
+    assert _last_fit_start(
+        dataclasses.replace(config, start_from_last_fit=False), physical,
+        rules) is None
+    assert _last_fit_start(dataclasses.replace(config, last_fit=()), physical,
+                           rules) is None
+    assert _last_fit_start(
+        dataclasses.replace(config, last_fit=(("kept", 1.0), ("gone", 2.0))),
+        physical, rules) is None
+
+
+def _two_basin_fit(monkeypatch, config, declared, last, now=None):
+    """A fit of one parameter whose error has a shallow basin at 2 (SSE 1) and
+    a deep one at 8 (SSE 0), with a local search that ends at the bottom of the
+    basin it starts in.
+
+    Returns the result and the start values the local search ran from.
+    """
+    import dataclasses
+
+    def sse_of(value):
+        return min((value - 2.0)**2 + 1.0, (value - 8.0)**2)
+
+    ran = []
+
+    def fake_lm(_env, _trajectories, physical_specs, *_args, **_kwargs):
+        start = physical_specs[0].init_value
+        ran.append(start)
+        if now is not None:
+            now[0] += 100.0
+        return np.array([2.0 if start < 5.0 else 8.0]), None
+
+    monkeypatch.setattr(physical_sysid, "fit_map_lm_rollout", fake_lm)
+    monkeypatch.setattr(
+        physical_sysid, "rollout_sse_by_point", lambda _env, _trajs, points, *
+        _a, **_k: [sse_of(pt["a"]) for pt in points])
+    config = dataclasses.replace(config,
+                                 grid_seed_points=0,
+                                 grid_flat_frac=0.0,
+                                 global_design_points=0,
+                                 anchors_are_guesses=False,
+                                 interval_belief=False,
+                                 last_fit=last)
+    result = physical_sysid.fit_params_rollout(
+        None, [("states", [None] * 10)],
+        [ParamSpec("a", declared, lo=0.0, hi=10.0)], {"domino": ["x"]},
+        noise_sigma=0.05,
+        config=config)
+    return result, ran
+
+
+def test_fit_keeps_the_better_of_the_declared_and_the_last_fit_start(
+        monkeypatch):
+    """Under ``start_from_last_fit`` the local fit runs from the declared start
+    value and from the last fit's value, and the result is the one that fits
+    better; the declared start still wins where it is the better one."""
+    import dataclasses
+
+    from predicators.code_sim_learning.config import SysIdConfig
+    on = dataclasses.replace(SysIdConfig.from_cfg(), start_from_last_fit=True)
+    off = dataclasses.replace(on, start_from_last_fit=False)
+    # Off: only the declared start, which ends in the shallow basin.
+    result, ran = _two_basin_fit(monkeypatch, off, 1.0, (("a", 7.0), ))
+    assert result.point_estimate == {"a": 2.0}
+    assert ran == [1.0]
+    assert result.search_note == ""
+    # On: the last fit's value is in the deep basin, fits better at its
+    # start, runs first and gives the result.
+    result, ran = _two_basin_fit(monkeypatch, on, 1.0, (("a", 7.0), ))
+    assert result.point_estimate == {"a": 8.0}
+    assert ran == [7.0, 1.0]
+    assert "the last fit's values, which fits better" in result.search_note
+    # On, with the last fit in the shallow basin: the declared start wins.
+    result, ran = _two_basin_fit(monkeypatch, on, 9.0, (("a", 3.0), ))
+    assert result.point_estimate == {"a": 8.0}
+    assert ran == [9.0, 3.0]
+    assert "the declared start values, which fits better" in \
+        result.search_note
+    # On, without a last fit: as off.
+    result, ran = _two_basin_fit(monkeypatch, on, 1.0, ())
+    assert result.point_estimate == {"a": 2.0}
+    assert ran == [1.0]
+    assert result.search_note == ""
+
+
+def test_fit_with_little_time_runs_only_the_start_that_fits_better(
+        monkeypatch):
+    """When a second local fit would not end inside the search's share of the
+    fit's time, only the start that fits the recordings better runs, and the
+    report says so."""
+    import dataclasses
+
+    from predicators.code_sim_learning.config import SysIdConfig
+    now = [1000.0]
+    monkeypatch.setattr(physical_sysid.time, "monotonic", lambda: now[0])
+    # Each local fit takes 100 s; half of the 300 s budget allows one.
+    config = dataclasses.replace(SysIdConfig.from_cfg(),
+                                 start_from_last_fit=True,
+                                 deadline=1300.0)
+    result, ran = _two_basin_fit(monkeypatch,
+                                 config,
+                                 1.0, (("a", 7.0), ),
+                                 now=now)
+    assert ran == [7.0]
+    assert result.point_estimate == {"a": 8.0}
+    assert "allowed no second local fit" in result.search_note
+    # With the time for both, both run.
+    now[0] = 1000.0
+    result, ran = _two_basin_fit(monkeypatch,
+                                 dataclasses.replace(config, deadline=1500.0),
+                                 1.0, (("a", 7.0), ),
+                                 now=now)
+    assert ran == [7.0, 1.0]
+    assert result.point_estimate == {"a": 8.0}

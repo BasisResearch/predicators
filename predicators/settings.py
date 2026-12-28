@@ -3273,6 +3273,19 @@ class GlobalSettings:
     # time where a fit has more workers than one search keeps busy.
     code_sim_learning_side_by_side_starts = False
 
+    # Start a fit's local search also from the values the last published fit
+    # ended at, next to the declared start values, and keep the result that
+    # fits better. Values carry over by parameter name, moved into the range
+    # now declared; a new parameter keeps its declared start value. The
+    # start that fits the recordings better runs first, and the other one
+    # only when it would end inside the search's share of the fit's time, so
+    # a fit with little time costs two more replays of the recordings. In
+    # round es4's Balloons seed 1 a model version that contained the one
+    # before it, started from the same declared values, ended at 2.3 times
+    # its error and lost the evidence comparison by 2,201; 45 of that run's
+    # 87 fits had no time for the whole-box search. Off by default.
+    code_sim_learning_start_from_last_fit = False
+
     # Whether a fit whose search reaches its share of the fit call's time
     # (agent_sdk_fit_call_timeout) stops there and goes on from the best point
     # it has scored (fit_time.py), in place of running past the limit and

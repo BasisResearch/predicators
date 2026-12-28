@@ -93,6 +93,12 @@ class SynthesisBackend(Protocol):
         """The widest range of each parameter that an earlier version declared
         wider, under ``belief_keep_cut_ranges``."""
 
+    def last_fit_values(
+            self, specs: Sequence[ParamSpec]) -> Tuple[Tuple[str, float], ...]:
+        """The values the last published fit ended at for the parameters of
+        ``specs`` that it had, under
+        ``code_sim_learning_start_from_last_fit``."""
+
     # ── Vocabulary / engine accessors ────────────────────────────
     def _get_all_predicates(self) -> Set[Predicate]:
         ...

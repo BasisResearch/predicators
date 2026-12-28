@@ -965,6 +965,28 @@ class AgentSimLearningApproach(AgentBaseApproach):
         history.note(specs)
         return history.cut_from(specs) or None
 
+    def last_fit_values(
+            self, specs: Sequence[ParamSpec]) -> Tuple[Tuple[str, float], ...]:
+        """Under ``code_sim_learning_start_from_last_fit``, the values the last
+        published fit ended at for the parameters of ``specs`` that it had, as
+        (name, value) pairs; empty without such a fit.
+
+        The last fit may be of an earlier version of simulator.py: a
+        parameter keeps its name across an edit, and the fit puts a
+        value that left the declared range back inside it. A publish
+        that ran no fit (``pinned``) has only the declared values and
+        gives nothing.
+        """
+        if not CFG.code_sim_learning_start_from_last_fit:
+            return ()
+        state = self._probe_fit_state()
+        fit = state.get("fit_result")
+        if fit is None or state.get("pinned", False):
+            return ()
+        point = fit.point_estimate
+        return tuple(
+            (s.name, float(point[s.name])) for s in specs if s.name in point)
+
     def added_draw_values(self, num: int) -> List[Dict[str, float]]:
         """The parameter changes of a rehearsal's added draws: at most ``num``,
         at the cut values the canonical fit of the current file found the

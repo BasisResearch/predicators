@@ -240,6 +240,45 @@ def _snap_discrete(
     return theta
 
 
+def _last_fit_start(
+    config: SysIdConfig, physical_specs: Sequence[ParamSpec],
+    rule_specs: Sequence[ParamSpec]
+) -> Optional[Tuple[List[ParamSpec], List[ParamSpec]]]:
+    """The specs with the last published fit's values as their start values
+    (``config.last_fit``, under ``config.start_from_last_fit``); None when that
+    gives no other start than the specs' own.
+
+    Values carry over by parameter name. A value outside the range now
+    declared moves to its nearest end; a parameter the last fit did not
+    have keeps its own start value, and one that is gone is ignored. A
+    discrete parameter keeps its own start value: its choice is made by
+    :func:`_snap_discrete`, not by the local fit.
+    """
+    if not config.start_from_last_fit or not config.last_fit:
+        return None
+    last = dict(config.last_fit)
+    moved = False
+
+    def started(specs: Sequence[ParamSpec]) -> List[ParamSpec]:
+        nonlocal moved
+        out = []
+        for spec in specs:
+            value = last.get(spec.name)
+            if value is None or spec.discrete or not np.isfinite(value):
+                out.append(spec)
+                continue
+            value = float(
+                np.clip(value, -np.inf if spec.lo is None else spec.lo,
+                        np.inf if spec.hi is None else spec.hi))
+            if value != float(spec.init_value):
+                moved = True
+            out.append(dataclasses.replace(spec, init_value=value))
+        return out
+
+    physical, rule = started(physical_specs), started(rule_specs)
+    return (physical, rule) if moved else None
+
+
 def fit_params_rollout(
     base_env: Any,
     trajectories: List[RolloutTrajectory],
@@ -385,21 +424,84 @@ def fit_params_rollout(
     # info-seeking explorer's calibrated ensemble.
     lm_notes: List[str] = []
     lm_flat: List[str] = []
-    lm_t0 = time.monotonic()
-    lm_theta, lm_jac = fit_map_lm_rollout(base_env,
-                                          trajectories,
-                                          lm_physical_specs,
-                                          residual_features,
-                                          rules,
-                                          rule_specs,
-                                          latent_init,
-                                          scaling=scaling,
-                                          prior_centers=center_int,
-                                          prior_sigmas=prior_sigma,
-                                          noise_sigma=noise_sigma,
-                                          notes_out=lm_notes,
-                                          flat_params_out=lm_flat)
-    lm_seconds = time.monotonic() - lm_t0
+
+    def lm_from(
+        start_physical: Sequence[ParamSpec], start_rules: Sequence[ParamSpec]
+    ) -> Tuple[np.ndarray, Optional[np.ndarray], List[str], List[str], float]:
+        """The LM from these specs' ``init_value``s: its result, Jacobian,
+        notes, box-flat parameters and seconds."""
+        notes: List[str] = []
+        flat: List[str] = []
+        t0 = time.monotonic()
+        theta, jac = fit_map_lm_rollout(base_env,
+                                        trajectories,
+                                        start_physical,
+                                        residual_features,
+                                        rules,
+                                        start_rules,
+                                        latent_init,
+                                        scaling=scaling,
+                                        prior_centers=center_int,
+                                        prior_sigmas=prior_sigma,
+                                        noise_sigma=noise_sigma,
+                                        notes_out=notes,
+                                        flat_params_out=flat)
+        return theta, jac, notes, flat, time.monotonic() - t0
+
+    # The starts of the local fit: the guesses (grid-seeded), and under
+    # start_from_last_fit the values the last published fit ended at.
+    starts: List[Tuple[str, List[ParamSpec],
+                       List[ParamSpec]]] = [("the declared start values",
+                                             list(lm_physical_specs),
+                                             list(rule_specs))]
+    last_start = _last_fit_start(config, lm_physical_specs, rule_specs)
+    cost_fn = None
+    if last_start is not None and trajectories:
+        cost_fn = _map_cost_fn(base_env, trajectories, all_specs,
+                               physical_names, residual_features, rules,
+                               latent_init, scaling, noise_sigma, center_int,
+                               prior_sigma)
+        starts.append(("the last fit's values", ) + last_start)
+        start_costs = cost_fn([
+            np.array([s.init_value for s in physical + rule], dtype=float)
+            for _, physical, rule in starts
+        ])
+        # The start that fits better goes first: when the time allows only
+        # one local fit, it is the one that runs.
+        if start_costs[1] < start_costs[0]:
+            starts.reverse()
+    lm_theta, lm_jac, first_notes, first_flat, lm_seconds = lm_from(
+        starts[0][1], starts[0][2])
+    lm_notes.extend(first_notes)
+    lm_flat.extend(first_flat)
+    start_note = ""
+    if len(starts) > 1:
+        assert cost_fn is not None
+        clock = _SearchClock(config.deadline, fit_t0, n_start, lm_seconds)
+        if not clock.allows(lm_seconds):
+            start_note = (
+                f"The fit started from {starts[0][0]}, which fit the "
+                f"recordings better than {starts[1][0]} did; the time left "
+                "allowed no second local fit from the other start.")
+        else:
+            theta2, jac2, notes2, flat2, seconds2 = lm_from(
+                starts[1][1], starts[1][2])
+            cost1, cost2 = cost_fn([
+                np.asarray(lm_theta, dtype=float),
+                np.asarray(theta2, dtype=float)
+            ])
+            winner = 0
+            if cost2 < cost1:
+                winner = 1
+                lm_theta, lm_jac = theta2, jac2
+                lm_notes[:] = notes2
+                lm_flat[:] = flat2
+            lm_seconds = max(lm_seconds, seconds2)
+            start_note = (
+                "The fit ran from the declared start values and from the "
+                f"last fit's values; the result is the one from "
+                f"{starts[winner][0]}, which fits better.")
+        logger.info("Rollout sysID last-fit start: %s", start_note)
     # Box-flat verdicts from the LM bracket grid: for params without
     # grid-sweep coverage (rule params, or fits run with the grid
     # disabled), a measured flat-across-the-box SSE at the MAP is the
@@ -460,7 +562,8 @@ def fit_params_rollout(
                        basins=basins,
                        misfit=misfit,
                        noise_sse=noise_sse if noise_sse > 0.0 else None,
-                       search_note=search_note)
+                       search_note=" ".join(
+                           filter(None, [start_note, search_note])))
     n_lm = num_rollouts_run() - n_start - n_grid
     # The ablation pins moved parameters back to their anchors, which
     # only calibrated baselines warrant; a guess has no claim beyond the

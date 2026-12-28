@@ -674,7 +674,11 @@ def create_synthesis_tools(
         fit_config = dataclasses.replace(
             SysIdConfig.from_cfg(),
             deadline=(time.monotonic() +
-                      fit_timeout if fit_timeout > 0 else None))
+                      fit_timeout if fit_timeout > 0 else None),
+            # An exploratory fit is of a part of the recordings, which the
+            # last fit's values were not fitted to.
+            last_fit=(() if exploratory else approach.last_fit_values(
+                list(physical_specs) + list(rule_specs))))
         try:
             with suspend_budget_watchdog(fit_timeout):
                 outcome = run_rollout_sysid(
