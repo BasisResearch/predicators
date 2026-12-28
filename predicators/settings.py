@@ -3039,6 +3039,13 @@ class GlobalSettings:
     # residuals are the ones a plain replay would give, to the bit, so the
     # fit is the same in less time.
     code_sim_learning_reuse_replays = False
+    # Whether each rollout-fit segment starts from its first frame after the
+    # quasi-static settle that a rehearsal's state draws take
+    # (PyBulletEnv.settle_state). A segment starts at a noisy estimate of a
+    # rest pose, which can lie a little inside a support or a wall. The
+    # engine then pushes the body out, and the replay moves something that
+    # lay still in the recording. Off, a segment starts at the estimate.
+    code_sim_learning_settle_fit_starts = False
 
     # Ablations A6+A7 combined ("no uncertainty"): when False, nothing
     # consumes a posterior over the model parameters. The physics-margin sigma

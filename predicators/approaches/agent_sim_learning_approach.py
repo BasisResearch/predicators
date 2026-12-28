@@ -60,7 +60,7 @@ from predicators.code_sim_learning.parameter_belief import BeliefConfig, \
 from predicators.code_sim_learning.range_history import CutRange, Range, \
     RangeHistory
 from predicators.code_sim_learning.rollout_env import RolloutTrajectory, \
-    dispose_env, physical_param_anchors
+    dispose_env, physical_param_anchors, settled_start
 from predicators.code_sim_learning.rollout_objective import compute_rollout_sse
 from predicators.code_sim_learning.trajectory_prep import \
     split_at_rest_points, truncate_settled_tail
@@ -1877,6 +1877,11 @@ class AgentSimLearningApproach(AgentBaseApproach):
                 logger.warning(
                     "Rollout sysID: segmentation found no scored motion; "
                     "keeping the whole trajectories.")
+            if CFG.code_sim_learning_settle_fit_starts:
+                make = self._get_rollout_fit_env()
+                rollouts = [([settled_start(make, states[0]),
+                              *states[1:]], actions)
+                            for states, actions in rollouts]
         return rollouts
 
     def _apply_identified_physical_params(

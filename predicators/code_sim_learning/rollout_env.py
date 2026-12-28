@@ -10,6 +10,7 @@ teacher-forcing per step.
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, \
     Sequence, Tuple
@@ -21,6 +22,8 @@ from predicators.code_sim_learning.physics_reuse import replay_physics
 from predicators.code_sim_learning.replay_reuse import TracedParams, \
     trace_world
 from predicators.structs import Action, State
+
+logger = logging.getLogger(__name__)
 
 # (states, actions) with len(states) == len(actions) + 1 and states[0] at rest.
 RolloutTrajectory = Tuple[List[State], List[Action]]
@@ -216,6 +219,41 @@ def dispose_env(env: Any) -> None:
         return
     client_id = env._physics_client_id  # pylint: disable=protected-access
     p.disconnect(physicsClientId=client_id)
+
+
+_POSITIONS = ("x", "y", "z")
+
+
+def settled_start(factory: Callable[[], Any], start: State) -> State:
+    """``start`` after its engine's quasi-static settle, in a world of its own.
+
+    The world is not the one a rollout then runs in: a model may build
+    its attachments once per world, and setting the state twice there
+    would lose them. Only poses are taken from the settle: the arm is
+    held through it, and a joint it touches, such as a switch's, can be
+    pushed to where no replay could start. ``start`` itself when the
+    engine has no ``settle_state`` or the settle fails.
+    """
+    env = factory()
+    try:
+        settle = getattr(env, "settle_state", None)
+        if settle is None:
+            return start
+        placed = settle(start)
+        settled = start.copy()
+        for obj in start:
+            angles = getattr(obj.type, "angular_features", ())
+            for feat in obj.type.feature_names:
+                if feat in _POSITIONS or feat in angles:
+                    settled.set(obj, feat, placed.get(obj, feat))
+        return settled
+    except Exception as e:  # pylint: disable=broad-except
+        logger.warning(
+            "Settling a segment's start failed, so its replays "
+            "start from the frame as read: %s", e)
+        return start
+    finally:
+        dispose_env(env)
 
 
 def rollout_states(
