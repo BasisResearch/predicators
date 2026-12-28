@@ -57,6 +57,9 @@ class ObservationNoise:
     exact_first: bool = False
     # Names of features that carry no noise although their class does.
     exact_features: FrozenSet[str] = frozenset()
+    # Whether the poses are the agent's own estimates from camera images;
+    # the sigmas are then the errors that the fit and the belief assume.
+    tracked: bool = False
 
     @classmethod
     def from_cfg(cls) -> "ObservationNoise":
@@ -68,8 +71,10 @@ class ObservationNoise:
             tracks = bool(CFG.continual_rgbd_perception)
             return cls(
                 float(CFG.continual_rgbd_pose_sigma) if tracks else 0.0,
-                float(CFG.continual_rgbd_angle_sigma) if tracks else 0.0, 0.0,
-                bool(CFG.continual_obs_noise_declared))
+                float(CFG.continual_rgbd_angle_sigma) if tracks else 0.0,
+                0.0,
+                bool(CFG.continual_obs_noise_declared),
+                tracked=tracks)
         return cls(position=float(CFG.continual_obs_noise_position),
                    orientation=float(CFG.continual_obs_noise_orientation),
                    scalar=float(CFG.continual_obs_noise_scalar),
@@ -162,6 +167,17 @@ class ObservationNoise:
                 "sensor feature) sigma "
                 f"{self.scalar:g} in the reading's own units, additive and "
                 "unclipped, so a level can read outside its nominal range")
+        if self.tracked:
+            return ("The poses in your states are the estimates that "
+                    "`./perception.py` makes from the images. Fits and "
+                    "rehearsals assume Gaussian errors in them: " +
+                    "; ".join(parts) + ". Your real errors can be larger, and "
+                    "can stay the same over many frames. Switch states and "
+                    "all other features of the objects are your own reading "
+                    "of the images: fits and rehearsals take them as exact, "
+                    "but they can be wrong. The robot's own state is exact. "
+                    "There is one frame per env step, so re-reading an "
+                    "observation without stepping returns the same images")
         return ("Gaussian observation noise on every non-robot object: " +
                 "; ".join(parts) + "; " +
                 "".join(f"{name}, " for name in sorted(self.exact_features)) +

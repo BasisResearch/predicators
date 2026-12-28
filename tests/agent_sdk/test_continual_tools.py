@@ -281,6 +281,7 @@ def test_tools_divergence_reset_and_errors(tmp_path: Any) -> None:
         annotated = plan[0] + " -> {" + goal + "}"
         out = _call(tools, "skills_execute_plan", plan=annotated)
         assert "DIVERGENCE" in out and "expected but absent" in out
+        assert "your own tracks" not in out
         assert "[render] ./img.png" in out
         assert session.level_card().divergences == 1
         # A NOT expectation that holds is a divergence too.
