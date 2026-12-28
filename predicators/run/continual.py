@@ -1371,9 +1371,8 @@ class ContinualRun:
         generator, as the channel draws the agent's frames, so it shows
         what the agent's rule would have inferred from frames it could
         as well have seen. The text names memory entries alone. With
-        cameras it perturbs the agent's own tracks instead: a comparison
-        with the true states would tell the agent where its perception is
-        off.
+        cameras it perturbs the agent's own tracks, since a comparison
+        with the true states would show the agent its perception errors.
         """
         revision = self._approach.model_state_revision()
         if (self._noise is None or redraws <= 0 or revision is None
