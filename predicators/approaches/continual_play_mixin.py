@@ -50,8 +50,8 @@ import logging
 import os
 import shutil
 import time
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Set, \
-    Tuple
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, \
+    Sequence, Set, Tuple
 
 from predicators.agent_sdk import journal as journal_mod
 from predicators.agent_sdk import training_check
@@ -67,7 +67,8 @@ from predicators.agent_sdk.tools.digests import render_options_digest, \
 from predicators.run import paths
 from predicators.run.recording import RGBD_DIRNAME
 from predicators.settings import CFG
-from predicators.structs import Dataset, LowLevelTrajectory, Predicate
+from predicators.structs import Dataset, LowLevelTrajectory, Predicate, \
+    State, Type
 
 if TYPE_CHECKING:  # pragma: no cover - the run package imports approaches
     from predicators.agent_sdk.session_manager import SessionManagerProtocol
@@ -450,13 +451,23 @@ class ContinualPlayMixin:
                     if "skills_list" in self._continual_tool_names() else
                     "(none)"),
             predicates=self._render_predicates(),
-            types=render_types_digest(ctx.types),
+            types=render_types_digest(
+                self._shown_types(ctx.types, obs.frame)),
             model=self._model_status(session),
             model_heading=self._model_status_heading(),
             journal=journal_mod.read_journal(sandbox),
             attempts=journal_mod.read_journal(
                 sandbox, filename=journal_mod.ATTEMPTS_FILENAME),
         )
+
+    @staticmethod
+    def _shown_types(types: Iterable[Type], state: State) -> List[Type]:
+        """The types without the cabinet that only a later level has: naming it
+        in training would tell what the test level holds."""
+        present = {o.type.name for o in state}
+        return [
+            t for t in types if t.name != "cabinet" or t.name in present
+        ]
 
     def _render_predicates(self) -> str:
         # By identity: a kept env predicate is the env's own object, an

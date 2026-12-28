@@ -190,10 +190,10 @@ def test_a_built_moving_body_gets_its_volume_at_the_nominal_density(
         p.disconnect(env._physics_client_id)
 
 
-def _fan_levels(tmp_path: Path) -> Tuple[Any, State, State]:
-    """A sandbox ``reference/`` holding the scenes of Fan's training level and
-    its test level, and a scene base bound to it."""
-    env = _benchmark_env("fan")
+def _two_levels(key: str, tmp_path: Path) -> Tuple[Any, State, State]:
+    """A sandbox ``reference/`` holding the scenes of a domain's training level
+    and its test level, and a scene base bound to it."""
+    env = _benchmark_env(key)
     reference = tmp_path / "reference"
     states = [env.reset("train", 0), env.reset("test", 0)]
     levels = reference / "scene" / "levels"
@@ -210,9 +210,9 @@ def _fan_levels(tmp_path: Path) -> Tuple[Any, State, State]:
             scene_manifest_text(record), encoding="utf-8")
         (reference / "scene" / "scene_manifest.json").write_text(
             scene_manifest_text(manifest), encoding="utf-8")
-    types = env.types
+    types, env_name = env.types, env.get_name()
     p.disconnect(env._physics_client_id)
-    base: Any = scene_base_class("pybullet_fan", types,
+    base: Any = scene_base_class(env_name, types,
                                  str(reference / "assets"))
     return base, states[0], states[1]
 
@@ -233,7 +233,7 @@ def test_a_scene_base_holds_the_scene_of_the_state_s_level(
     scene: its ramp, its platforms, a body for every object, at the
     observed poses.
     """
-    base, train, test = _fan_levels(tmp_path)
+    base, train, test = _two_levels("fan", tmp_path)
     loads: List[str] = []
 
     class Scene(base):  # type: ignore[misc,valid-type]
@@ -274,6 +274,34 @@ def test_a_scene_base_holds_the_scene_of_the_state_s_level(
         p.disconnect(scene._physics_client_id)
 
 
+def test_a_rehearsal_scene_holds_the_bridge_test_level_s_cabinet(
+        tmp_path: Path) -> None:
+    """The cabinet is solid where the test level has it, and the training
+    level's scene has none."""
+    base, train, test = _two_levels("bridge_cabinet_general", tmp_path)
+    scene = base(use_gui=False)
+    try:
+        for state in (test, train, test):
+            scene._set_state(state)
+            assert not scene._last_unreconstructible_features
+            parts = [o for o in state if o.type.name == "cabinet"]
+            assert len(parts) == (2 if state is test else 0)
+            for part in parts:
+                body = scene.body(part.name)
+                low, high = p.getAABB(body,
+                                      physicsClientId=scene._physics_client_id)
+                for axis, name in enumerate("xyz"):
+                    assert (low[axis] + high[axis]) / 2 == pytest.approx(
+                        state.get(part, name), abs=1e-3)
+                    assert high[axis] - low[axis] == pytest.approx(
+                        state.get(part, f"{name}_len"), abs=5e-3)
+                assert p.getDynamicsInfo(
+                    body, -1,
+                    physicsClientId=scene._physics_client_id)[0] == 0.0
+    finally:
+        p.disconnect(scene._physics_client_id)
+
+
 def test_a_static_object_stands_where_its_level_s_scene_has_it(
         tmp_path: Path) -> None:
     """An observation reads a platform's height with noise.
@@ -283,7 +311,7 @@ def test_a_static_object_stands_where_its_level_s_scene_has_it(
     shows it moved by more than the noise explains moves it. With the
     flag off, each state's own reading places it.
     """
-    base, train, _ = _fan_levels(tmp_path)
+    base, train, _ = _two_levels("fan", tmp_path)
     utils.update_config({"continual_obs_noise_position": 0.005})
     scene = base(use_gui=False)
     try:

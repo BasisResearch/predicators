@@ -89,7 +89,107 @@ from predicators.envs.pybullet_bridge_base import ATTACH_SLOTS, GLUE_FACES, \
     PyBulletBridgeBaseEnv
 from predicators.settings import CFG
 from predicators.structs import Action, DerivedPredicate, EnvironmentTask, \
-    GroundAtom, Object, Observation, Predicate, State
+    GroundAtom, Object, Observation, Predicate, State, StepOption, \
+    TaskEvaluator
+
+
+# A glued row that is let go and falls further than this (metres, by its
+# centre) breaks. Letting go just above the seat stays well below it.
+DROP_BREAK_HEIGHT = 0.03
+
+# The drop rule of a test level in words.
+DROP_RULE_TEXT = "If a glued row is dropped, the level is lost."
+
+
+# Two block ends closer than this (metres) belong to one row.
+_ROW_END_GAP = 0.03
+# The blocks of a glued row keep their distances to within this (metres).
+_ROW_SHAPE_TOL = 0.01
+
+
+def _block_ends(state: State, blk: Object) -> np.ndarray:
+    """The centres of the two ends of a block, as a (2, 3) array."""
+    center = np.array([state.get(blk, f) for f in ("x", "y", "z")])
+    quat = p.getQuaternionFromEuler(
+        [state.get(blk, f) for f in ("roll", "pitch", "yaw")])
+    axis = np.array(p.getMatrixFromQuaternion(quat)).reshape(3, 3)[:, 0]
+    reach = state.get(blk, "half_x") * axis
+    return np.array([center - reach, center + reach])
+
+
+def carried_row(state: State, held: Object) -> List[Object]:
+    """The held block and every block joined to it end to end."""
+    ends = {o: _block_ends(state, o) for o in state if o.type.name == "block"}
+    row = [held]
+    for blk in row:
+        for other, other_ends in ends.items():
+            gaps = np.linalg.norm(ends[blk][:, None] - other_ends[None],
+                                  axis=2)
+            if other not in row and gaps.min() < _ROW_END_GAP:
+                row.append(other)
+    return row
+
+
+def _row_shape(state: State, row: Sequence[Object]) -> np.ndarray:
+    """The distances between the centres of all blocks of a row."""
+    centers = np.array([[state.get(b, f) for f in ("x", "y", "z")]
+                        for b in row])
+    return np.linalg.norm(centers[:, None] - centers[None], axis=2)
+
+
+def row_dropped(states: Sequence[State]) -> bool:
+    """Whether a row of blocks was carried, let go and then fell in one piece
+    by more than ``DROP_BREAK_HEIGHT``, flat or tipped."""
+    if not states:
+        return False
+    blocks = [o for o in states[0] if o.type.name == "block"]
+    row: List[Object] = []
+    shape = np.zeros((0, 0))
+    height = 0.0
+    last_held: Optional[Object] = None
+    for i, state in enumerate(states):
+        held = next((b for b in blocks if state.get(b, "is_held") > 0.5), None)
+        if held is None and last_held is not None:
+            row = carried_row(states[i - 1], last_held)
+            shape = _row_shape(states[i - 1], row)
+            height = float(np.mean([states[i - 1].get(b, "z") for b in row]))
+        last_held = held
+        if held in row:
+            row = []
+        if len(row) < 2:
+            continue
+        now = float(np.mean([state.get(b, "z") for b in row]))
+        height = max(height, now)
+        if height - now > DROP_BREAK_HEIGHT:
+            if np.abs(_row_shape(state, row) - shape).max() < _ROW_SHAPE_TOL:
+                return True
+            row = []  # a loose block fell, not a glued row
+    return False
+
+
+class BridgeDropEvaluator(TaskEvaluator):
+    """The bridge goal on a test level where dropping a glued row loses.
+
+    On the real level the env knows the glued joints and judges the drop
+    itself (see ``PyBulletBridgeEnv.episode_terminated``). A rehearsal
+    has only its states, so there the row that was carried is read from
+    where the blocks are.
+    """
+
+    def terminated_trajectory(self, states: Sequence[State]) -> bool:
+        return super().terminated_trajectory(states) or row_dropped(states)
+
+    def _certify(self,
+                 states: Sequence[State],
+                 step_options: Optional[Sequence[StepOption]],
+                 sim_env: Optional[Any] = None) -> Tuple[bool, str]:
+        del step_options, sim_env
+        if row_dropped(states):
+            return False, "A glued row was dropped."
+        return True, ""
+
+    def objective_description(self) -> str:
+        return DROP_RULE_TEXT
 
 
 class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
@@ -267,6 +367,11 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
         # Live wet-glue tacks (see _sync_wet_joint_tacks):
         # frozenset({body_id_a, body_id_b}) -> constraint id.
         self._tack_constraints: Dict[FrozenSet[int], int] = {}
+        # Per glued assembly (its body ids), the height of its centre that
+        # a drop is measured from (see _break_dropped_assemblies), and
+        # whether one broke since the state was last set.
+        self._assembly_heights: Dict[FrozenSet[int], float] = {}
+        self._assembly_dropped = False
 
         super().__init__(use_gui, **kwargs)
 
@@ -442,6 +547,23 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
             sorted(map(str, utils.abstract(state, self.predicates))),
         }
 
+    def _lost_by_drop(self) -> bool:
+        """Whether a dropped row has lost the current level."""
+        return self._assembly_dropped and isinstance(
+            self._current_task.evaluator, BridgeDropEvaluator)
+
+    def episode_terminated(self, observations: Sequence[Observation]) -> bool:
+        """A dropped row on a test level with the drop rule ends the episode at
+        once."""
+        if self._lost_by_drop():
+            return True
+        evaluator = self._current_task.evaluator
+        last = observations[-1] if observations else None
+        if isinstance(evaluator, BridgeDropEvaluator) and \
+                isinstance(last, State):
+            return evaluator.terminated(last)
+        return super().episode_terminated(observations)
+
     def check_episode_trajectory(
             self, observations: Sequence[Observation],
             actions: Sequence[Action]) -> Tuple[bool, str]:
@@ -466,6 +588,8 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
         before its next use); the settled scene is what the runner
         records, and the certificate logs its before/after diagnostics.
         """
+        if self._lost_by_drop():
+            return False, "A glued row was dropped and broke."
         ok, reason = super().check_episode_trajectory(observations, actions)
         if not ok:
             return ok, reason
@@ -585,6 +709,8 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
         # its option models) keeps the sync.
         if not self._skip_domain_specific_dynamics:
             self._sync_welds_to_state(state)
+        self._assembly_heights = {}
+        self._assembly_dropped = False
 
     # -------------------------------------------------------------------------
     # Weld constraint lifecycle
@@ -885,6 +1011,81 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
                                  1,
                                  physicsClientId=self._physics_client_id)
 
+    def _weld_components(self) -> List[Set[int]]:
+        """The glued assemblies, as sets of body ids."""
+        adjacency: Dict[int, Set[int]] = {}
+        for key in self._weld_constraints:
+            body_a, body_b = tuple(key)
+            adjacency.setdefault(body_a, set()).add(body_b)
+            adjacency.setdefault(body_b, set()).add(body_a)
+        components: List[Set[int]] = []
+        seen: Set[int] = set()
+        for root in adjacency:
+            if root in seen:
+                continue
+            component = {root}
+            frontier = [root]
+            while frontier:
+                for nxt in adjacency[frontier.pop()]:
+                    if nxt not in component:
+                        component.add(nxt)
+                        frontier.append(nxt)
+            seen |= component
+            components.append(component)
+        return components
+
+    def _break_assembly(self, component: Set[int]) -> None:
+        """Break every joint of a glued assembly.
+
+        The broken faces are dry and free again, so the blocks can be
+        glued once more.
+        """
+        for key in list(self._weld_constraints):
+            if key <= component:
+                self._remove_weld(key)
+        for tack_key in list(self._tack_constraints):
+            if tack_key & component:
+                self._drop_tack(tack_key)
+        members = [blk for blk in self._task_blocks() if blk.id in component]
+        indices = {self._block_index[blk.name] for blk in members}
+        for blk in members:
+            for slot in ATTACH_SLOTS:
+                partner = int(round(self._attr(blk, f"attached_{slot}", -1.0)))
+                if partner not in indices:
+                    continue
+                self._set_attr(blk, f"attached_{slot}", -1.0)
+                if slot in GLUE_FACES:
+                    self._set_attr(blk, f"glue_{slot}", 0.0)
+                    self._set_attr(blk, f"cure_{slot}", 0.0)
+
+    def _break_dropped_assemblies(self) -> None:
+        """Break every joint of a glued assembly that was dropped.
+
+        An assembly is dropped when no block of it is held and its
+        centre is more than ``DROP_BREAK_HEIGHT`` below where it was let
+        go (or below its highest point since), whether it
+        lands flat or tips.
+        """
+        if not CFG.bridge_drop_breaks:
+            return
+        state = self._get_state()
+        by_id = {blk.id: blk for blk in state.get_objects(self._block_type)}
+        heights: Dict[FrozenSet[int], float] = {}
+        for component in self._weld_components():
+            blocks = [by_id[body] for body in component if body in by_id]
+            height = float(np.mean([state.get(blk, "z") for blk in blocks]))
+            key = frozenset(component)
+            if not any(state.get(blk, "is_held") > 0.5 for blk in blocks):
+                height = max(height, self._assembly_heights.get(key, height))
+                fall = height - float(
+                    np.mean([state.get(blk, "z") for blk in blocks]))
+                if fall > DROP_BREAK_HEIGHT:
+                    self._break_assembly(component)
+                    self._assembly_dropped = True
+                    continue
+            heights[key] = height
+        self._assembly_heights = heights
+
     def _weld_constraint_edges(self) -> Dict[FrozenSet[int], int]:
         """Extend the base registry with this env's native glue welds, so the
         held-assembly pin (see PyBulletEnv._pin_welds_to_held_root) covers both
@@ -973,7 +1174,10 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
         # 3. Anti-creep: re-anchor welds whose assembly rests free.
         self._relax_resting_welds()
 
-        # 4. Visuals.
+        # 4. A dropped assembly breaks.
+        self._break_dropped_assemblies()
+
+        # 5. Visuals.
         self._update_glue_patches(state)
 
     def _find_mate(self, state: State, blk: Object,
@@ -1373,12 +1577,18 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
     def _generate_test_tasks(self) -> List[EnvironmentTask]:
         return self._make_tasks(num_tasks=CFG.num_test_tasks,
                                 rng=self._test_rng,
-                                n_spans=CFG.bridge_test_span_blocks)
+                                n_spans=CFG.bridge_test_span_blocks,
+                                legs_at_sites=CFG.bridge_test_legs_at_sites,
+                                cabinet=CFG.bridge_test_cabinet,
+                                lose_on_drop=CFG.bridge_drop_breaks)
 
     def _make_tasks(self,
                     num_tasks: int,
                     rng: np.random.Generator,
-                    n_spans: int = 3) -> List[EnvironmentTask]:
+                    n_spans: int = 3,
+                    legs_at_sites: bool = False,
+                    cabinet: bool = False,
+                    lose_on_drop: bool = False) -> List[EnvironmentTask]:
         tasks = []
         for _ in range(num_tasks):
             legs = self._legs
@@ -1412,7 +1622,19 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
             # Staging: assign objects to jittered grid slots; the span
             # row is assembled in place at span0's slot, growing in +x
             # along the front row (see _stage_objects).
-            stage_xy = self._stage_objects(rng, legs, spans, site_xs)
+            cabinet_x: Optional[float] = None
+            if cabinet:
+                covered_side = -1 if rng.random() < 0.5 else 1
+                cabinet_x = mid_x + covered_side * self.cabinet_x_offset
+            if legs_at_sites or cabinet:
+                stage_xy = self._stage_transfer_objects(
+                    rng, [] if legs_at_sites else legs, spans, site_xs,
+                    cabinet_x)
+                if legs_at_sites:
+                    for leg, sx in zip(legs, site_xs):
+                        stage_xy[leg] = (sx, self.site_y)
+            else:
+                stage_xy = self._stage_objects(rng, legs, spans, site_xs)
 
             # Per-task color draws from the role families, without
             # replacement within each role.
@@ -1480,6 +1702,21 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
                 "is_held": 0.0,
             }
 
+            if cabinet_x is not None:
+                for part, dims, y, z in zip(
+                        self._cabinet_parts,
+                    (self.cabinet_top_dims, self.cabinet_back_dims),
+                    (self.cabinet_top_y, self.cabinet_back_y),
+                    (self.cabinet_top_z, self.cabinet_back_z)):
+                    init_dict[part] = {
+                        "x": cabinet_x,
+                        "y": y,
+                        "z": z,
+                        "x_len": dims[0],
+                        "y_len": dims[1],
+                        "z_len": dims[2],
+                    }
+
             init_state = utils.create_state_from_dict(init_dict)
             if CFG.partially_observable:
                 init_state.privileged = {
@@ -1519,20 +1756,39 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
                 f"sites: stand a leg on each site pad, join the {n_spans} "
                 "span blocks end-to-end into one rigid span, and seat "
                 "it resting across the two leg tops.")
+            if legs_at_sites:
+                goal_nl = (
+                    "Finish the n-shaped bridge at the two marked sites, "
+                    "where the two legs already stand: join the "
+                    f"{n_spans} span blocks end-to-end into one rigid "
+                    "span, and seat it resting across the two leg tops.")
+            if cabinet:
+                goal_nl += (" A fixed cabinet hangs over one leg and the "
+                            "gap between the legs.")
+            evaluator: Optional[TaskEvaluator] = None
+            if lose_on_drop:
+                evaluator = BridgeDropEvaluator(goal_atoms)
             if CFG.bridge_goal_robot_clearance > 0:
                 goal_nl += (" Finish with the robot at least "
                             f"{CFG.bridge_goal_robot_clearance:g} m away "
                             "from every block.")
 
+            if lose_on_drop:
+                goal_nl += " " + DROP_RULE_TEXT
             tasks.append(
-                EnvironmentTask(init_state, goal_atoms, goal_nl=goal_nl))
+                EnvironmentTask(init_state,
+                                goal_atoms,
+                                goal_nl=goal_nl,
+                                evaluator=evaluator))
 
         return self._add_pybullet_state_to_tasks(tasks)
 
     def _stage_transfer_objects(
             self, rng: np.random.Generator, legs: List[Object],
             spans: List[Object],
-            site_xs: Tuple[float, float]) -> Dict[Object, Tuple[float, float]]:
+            site_xs: Tuple[float, float],
+            cabinet_x: Optional[float] = None
+    ) -> Dict[Object, Tuple[float, float]]:
         """Pack the larger roster by finite search over grasp-clear grid slots.
 
         Random rejection becomes unreliable when the extra block and
@@ -1553,6 +1809,18 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
         slots = [(x, y) for x in self.stage_cols for y in (front, middle, back)
                  if reachable(x, y) and (y == front or all(
                      abs(x - sx) >= .07 for sx in site_xs))]
+        if cabinet_x is not None:
+            # Nothing starts in the gap between the sites or beside the
+            # cabinet's covered end, where the arm has little room.
+            hand_room = self.cabinet_top_dims[0] / 2 + .16
+            slots = [(x, y) for x, y in slots if y == front or (
+                abs(x - cabinet_x) >= hand_room
+                and not site_xs[0] < x < site_xs[1])]
+        # A leg already standing on its pad needs a hand-width gap to any
+        # block lying beside it.
+        beside_leg = {(x, y)
+                      for x, y in slots if not legs and y != front and any(
+                          abs(x - sx) < .1 for sx in site_xs)}
         starts = [
             x for x in self.stage_cols
             if (x, front) in slots and reachable(x + row_len, front) and x +
@@ -1567,6 +1835,8 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
                 return True
             obj = rest[index]
             for x, y in remaining:
+                if obj in span_set and (x, y) in beside_leg:
+                    continue
                 if any(
                         abs(x - px) <= .08 and .02 < abs(y - py) < .12 or (
                             x, y) == (px, py) or (
