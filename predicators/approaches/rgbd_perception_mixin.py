@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
 from predicators.agent_sdk.tools.sandbox_guard import model_file_import_refusal
 from predicators.observation_noise import EXACT_TYPES
+from predicators.rgbd import rule_facts
 from predicators.rgbd.channel import tracked_types
 from predicators.rgbd.perception import PERCEPTION_FILE, Perception, \
     PerceptionError, PoseTracks
@@ -98,7 +99,8 @@ class RGBDPerceptionMixin(_Base):
                 typ.name
                 for typ in self._named_types if typ.name not in EXACT_TYPES
             }
-            perception = Perception(code, names, path)
+            perception = Perception(code, names, path,
+                                    rule_facts.facts_of(self._named_types))
             perception.poses(session.opening_frame(), None)
         except PerceptionError as e:
             self._perception_problem = str(e)
@@ -134,6 +136,12 @@ class RGBDPerceptionMixin(_Base):
         self._export_sandbox_data()
 
     # -- What the agent is told ----------------------------------------------
+
+    def _rule_facts_text(self) -> str:
+        """The facts beside poses that the win rule reads; "" for none."""
+        if not CFG.continual_rgbd_perception:
+            return ""
+        return rule_facts.describe(rule_facts.facts_of(self._named_types))
 
     def _perception_status(self) -> str:
         """Which version of the file is in use, and what went wrong."""

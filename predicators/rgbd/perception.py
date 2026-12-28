@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, NamedTuple, \
 
 import numpy as np
 
-from predicators.rgbd import rgbd_tools
+from predicators.rgbd import rgbd_tools, rule_facts
 from predicators.rgbd.channel import HELD_FEATURE, MASK_FEATURE, POSE_FEATURES
 
 PERCEPTION_FILE = "perception.py"
@@ -66,10 +66,13 @@ def _own_features(declared: Any,
 class Perception:
     """One version of the agent's ``perception.py``."""
 
-    def __init__(self,
-                 code: str,
-                 known_types: Iterable[str],
-                 filename: str = PERCEPTION_FILE) -> None:
+    def __init__(
+        self,
+        code: str,
+        known_types: Iterable[str],
+        filename: str = PERCEPTION_FILE,
+        facts: Optional[Mapping[str, Mapping[str, rule_facts.RuleFact]]] = None
+    ) -> None:
         self.digest = hashlib.sha256(code.encode()).hexdigest()
         namespace: Dict[str, Any] = {
             "np": np,
@@ -87,6 +90,10 @@ class Perception:
         self._track: Callable[..., Any] = track
         self.features = _own_features(namespace.get(_OWN_FEATURES, {}),
                                       known_types)
+        lacking = rule_facts.missing(facts or {}, self.features)
+        if lacking:
+            raise PerceptionError(f"`{_OWN_FEATURES}` lacks what the win rule "
+                                  f"reads: {', '.join(lacking)}")
 
     def poses(self, frame: Frame, previous: Optional[Poses]) -> Poses:
         """The pose and own features of every object of ``frame``.

@@ -948,6 +948,15 @@ def track(views, mask_ids, robot, previous):
 - The goal test, the win rule and the skills read the objects through a link that the harness keeps from your first frame of each episode. A wrong pose there makes every rehearsal wrong.
 - The harness takes a changed file into use at your next tool call, reads all recordings again, and reports when it refuses the file or when `track` fails on a frame.
 
+<!-- section: rgbd_rule_facts -->
+The win rule also reads facts that no pose gives:
+
+__FACTS__
+
+Name each of them in `FEATURES` under its type, and return your estimate of it from the images.
+Your model must produce them too, since a rehearsal is judged on the values that your model gives.
+The real level is judged on the true scene, so compare your estimates with what the real level does.
+
 <!-- section: scene_refs_cameras -->
 ### Engine and camera tools
 
