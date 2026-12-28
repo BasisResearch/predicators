@@ -176,6 +176,8 @@ class PyBulletBalloonsBaseEnv(PyBulletEnv):
     # an off-centre, torque-unbalanced set of balloons makes it do -
     # catches a wall and jams below the band. The gap is just wider than
     # the box, so only a balanced set that rises straight threads it.
+    # With ``balloons_side_walls`` False there are no walls: the column is
+    # open on all sides, and only the ceiling's cap marks it.
     chute_half_gap: ClassVar[float] = 0.048
     chute_wall_half_thickness: ClassVar[float] = 0.004
     chute_wall_half_depth: ClassVar[float] = 0.08
@@ -306,6 +308,8 @@ class PyBulletBalloonsBaseEnv(PyBulletEnv):
                   cls.box_xy[1], float(CFG.balloons_hatch_z)))
                 for sign in (-1.0, 1.0)
             ]
+        if not CFG.balloons_side_walls:
+            return []
         half = (cls.chute_wall_half_thickness, cls.chute_wall_half_depth,
                 (cls.chute_z_hi - cls.chute_z_lo) / 2.0)
         z = (cls.chute_z_lo + cls.chute_z_hi) / 2.0
@@ -317,8 +321,9 @@ class PyBulletBalloonsBaseEnv(PyBulletEnv):
             cls) -> Tuple[Pose3D, Pose3D, Tuple[float, float, float, float]]:
         """Half extents, centre and colour of the ceiling picture.
 
-        In the chute scene it is a cap spanning the chute walls; in the
-        hatch scene, a plate over the table.
+        In the chute scene it is a cap over the box's column, as wide as
+        the chute with its walls, also when the walls are left out; in
+        the hatch scene, a plate over the table.
         """
         if CFG.balloons_scene == "hatch":
             return (cls.ceiling_half_extents, (cls.x_mid, 1.35, cls.ceiling_z),
@@ -526,7 +531,7 @@ class PyBulletBalloonsBaseEnv(PyBulletEnv):
             physicsClientId=physics_client_id)
         # The chute walls: real collision bodies, but filtered below to
         # collide only with the box. Centred on the box's column, one on
-        # each side of the slot.
+        # each side of the slot. None without ``balloons_side_walls``.
         chute_ids = []
         for wall_half, wall_position in cls.obstacle_geometry():
             wall_col = p.createCollisionShape(

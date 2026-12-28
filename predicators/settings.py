@@ -2022,6 +2022,11 @@ class GlobalSettings:
     # balloons attach side by side, by rack place, and one that is too weak to
     # lift the box can still tip it and drag it against the chute wall.
     balloons_centred_pull = False
+    # Stand two fixed walls beside the column in which the box rises. They
+    # touch only the box. With ``balloons_centred_pull`` the box rises
+    # straight and does not need them. When False, the chute scene has no
+    # walls; the ceiling, the bands and the levels stay the same.
+    balloons_side_walls = True
     # Redraw the training levels until the heights at which their boxes can
     # hang pin down every colour's pull relative to every box's weight. The
     # racks then share a colour across the boxes. When False, two racks may
