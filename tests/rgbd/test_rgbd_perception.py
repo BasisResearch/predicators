@@ -2,7 +2,8 @@
 # pylint: disable=protected-access
 import asyncio
 import os
-from typing import Any, Dict, List
+from types import SimpleNamespace
+from typing import Any, Dict, List, cast
 
 import numpy as np
 import pytest
@@ -19,7 +20,7 @@ from predicators.rgbd.perception import Frame, Perception, PerceptionError, \
     PoseTracks
 from predicators.run.continual import ContinualRun
 from predicators.run.level_players import create_level_player
-from predicators.structs import Dataset, Type
+from predicators.structs import Dataset, State, Type
 from tests.approaches.test_agent_continual_approach import _bare_arm_flags
 from tests.approaches.test_agent_continual_direct_approach import _call, \
     _config, _result
@@ -296,3 +297,48 @@ def test_empiric_agent_models_from_frames(tmp_path: Any) -> None:
     prompt = approach._play_system_prompt()
     assert "./perception.py" in prompt and "manifest" not in prompt
     assert "You choose which features to use" in prompt
+
+
+def test_memory_redraws_start_from_the_tracks() -> None:
+    """With cameras, the re-draws behind the memory note perturb what the
+    agent's perception tracks, never the simulator's true states."""
+    thing = Type("thing", ["x"])
+    obj = thing("thing0")
+    true = [State({obj: np.array([float(k)])}) for k in range(3)]
+    tracked = [State({obj: np.array([10.0 + k])}) for k in range(3)]
+    fed: List[float] = []
+
+    class _Tracker:
+        failed = False
+        latent = {"count": 1}
+
+        def attach(self, state: State, action: Any) -> None:
+            """Keep what the tracker was fed."""
+            del action
+            fed.append(state.get(obj, "x"))
+
+    run = SimpleNamespace(
+        _approach=SimpleNamespace(model_state_revision=lambda: 1,
+                                  make_latent_tracker=_Tracker),
+        _noise=SimpleNamespace(perturb=lambda state, rng, first: state.copy()),
+        _level_episodes=[{
+            "episode": 0,
+            "states": true,
+            "actions": [None, None]
+        }],
+        _require_level=lambda: (SimpleNamespace(observation=lambda: true[-1],
+                                                num_steps=2),
+                                SimpleNamespace(index=0)),
+        _observed=lambda state, level, episode, step: tracked[step],
+        _execution_frame=lambda frame: State(frame.data,
+                                             latent={"count": 1}),
+        _episode_index=lambda: 0,
+        _redraw_tracker_key=None,
+        _rgbd=object())
+    utils.reset_config({"seed": 0})
+    ContinualRun.memory_noise_note(cast(Any, run), 1)
+    assert fed == [10.0, 11.0, 12.0]
+    fed.clear()
+    run._rgbd, run._redraw_tracker_key = None, None
+    ContinualRun.memory_noise_note(cast(Any, run), 1)
+    assert fed == [0.0, 1.0, 2.0]
