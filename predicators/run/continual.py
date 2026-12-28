@@ -1370,7 +1370,10 @@ class ContinualRun:
         Each re-draw perturbs the episode's true states with its own
         generator, as the channel draws the agent's frames, so it shows
         what the agent's rule would have inferred from frames it could
-        as well have seen. The text names memory entries alone.
+        as well have seen. The text names memory entries alone. With
+        cameras it perturbs the agent's own tracks instead: a comparison
+        with the true states would tell the agent where its perception is
+        off.
         """
         revision = self._approach.model_state_revision()
         if (self._noise is None or redraws <= 0 or revision is None
@@ -1389,10 +1392,12 @@ class ContinualRun:
         states, actions = episode["states"], episode["actions"]
         for index in range(self._redraw_tracker_count, len(states)):
             action = None if index == 0 else actions[index - 1]
+            source = states[index] if self._rgbd is None else self._observed(
+                states[index], lv.index, episode["episode"], index)
             for k, tracker in enumerate(self._redraw_trackers):
                 if tracker is None or tracker.failed:
                     continue
-                view = self._noise.perturb(states[index],
+                view = self._noise.perturb(source,
                                            step_rng(CFG.seed, lv.index,
                                                     episode["episode"], index,
                                                     (7, k)),
