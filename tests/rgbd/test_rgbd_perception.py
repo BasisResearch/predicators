@@ -20,7 +20,7 @@ from predicators.rgbd.perception import Frame, Perception, PerceptionError, \
     PoseTracks
 from predicators.run.continual import ContinualRun
 from predicators.run.level_players import create_level_player
-from predicators.structs import Dataset, State, Type
+from predicators.structs import Dataset, Object, State, Type
 from tests.approaches.test_agent_continual_approach import _bare_arm_flags
 from tests.approaches.test_agent_continual_direct_approach import _call, \
     _config, _result
@@ -303,7 +303,7 @@ def test_memory_redraws_start_from_the_tracks() -> None:
     """With cameras, the re-draws behind the memory note perturb what the
     agent's perception tracks, never the simulator's true states."""
     thing = Type("thing", ["x"])
-    obj = thing("thing0")
+    obj = Object("thing0", thing)
     true = [State({obj: np.array([float(k)])}) for k in range(3)]
     tracked = [State({obj: np.array([10.0 + k])}) for k in range(3)]
     fed: List[float] = []
@@ -326,12 +326,11 @@ def test_memory_redraws_start_from_the_tracks() -> None:
             "states": true,
             "actions": [None, None]
         }],
-        _require_level=lambda: (SimpleNamespace(observation=lambda: true[-1],
-                                                num_steps=2),
-                                SimpleNamespace(index=0)),
+        _require_level=lambda:
+        (SimpleNamespace(observation=lambda: true[-1], num_steps=2),
+         SimpleNamespace(index=0)),
         _observed=lambda state, level, episode, step: tracked[step],
-        _execution_frame=lambda frame: State(frame.data,
-                                             latent={"count": 1}),
+        _execution_frame=lambda frame: State(frame.data, latent={"count": 1}),
         _episode_index=lambda: 0,
         _redraw_tracker_key=None,
         _rgbd=object())
