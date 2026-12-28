@@ -39,6 +39,10 @@ It can name more features of its own per type in `FEATURES`, such as a size, a c
   The status that the agent reads counts these failures.
 - The agent builds every body in `./simulator.py` itself, from what it measured.
   It gets the engine wrapper, the scene base and the camera tools, and no manifest or asset.
+- Some win rules read facts that no pose gives, such as a burst balloon, the water in a jug, or a fan that is on.
+  The prompt lists these facts for the domain, and the agent returns its own estimate of each one as a feature (`predicators/rgbd/rule_facts.py`).
+  A rehearsal is judged on the values that the agent's model gives.
+- The note about the model's memory perturbs the agent's tracks, never the true states.
 - `continual_rgbd_pose_sigma` and `continual_rgbd_angle_sigma` are the pose errors that the fit and the belief assume.
   The agent's own features count as exact.
 
