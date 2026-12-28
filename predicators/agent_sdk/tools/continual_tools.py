@@ -21,6 +21,7 @@ import numpy as np
 
 from predicators import utils
 from predicators.agent_sdk import last_try, training_check
+from predicators.agent_sdk.first_surprise import find_surprise
 from predicators.agent_sdk.plan_function import PlanRun, PlanView
 from predicators.agent_sdk.predictive_check import check_prediction, \
     point_predicts
@@ -42,7 +43,7 @@ from predicators.observation_noise import ObservationNoise
 from predicators.run.conditions import DURING, END, START, Conditions, \
     condition_text
 from predicators.run.episode import EpisodeOver, EpisodeState
-from predicators.run.interaction import UNMET_WAIT, ExecutePlan, \
+from predicators.run.interaction import SURPRISE, UNMET_WAIT, ExecutePlan, \
     ExecuteSkill, ExecutionObserver, ExecutionProgress, ExecutionRequest, \
     GiveUp, PrimitiveAction, RequestReset, SkillExecution, \
     raw_control_disallowed
@@ -1546,6 +1547,58 @@ def build_continual_tools(
                          _raise_doubt(rehearsal, summary))
         return ("\n" + "\n".join(notes)) if notes else ""
 
+    def _surprise(match: Optional[_RehearsalMatch], index: int) -> str:
+        """Under ``continual_stop_at_surprise``: what the real level, after
+        line ``index`` of the request that just ran it, contradicts of what
+        every draw of the request's rehearsal agreed on; "" for nothing, and
+        for a line the rehearsal does not cover.
+
+        Never raises, since the line has run and been charged.
+        """
+        if not CFG.continual_stop_at_surprise or match is None or \
+                index >= match.lines:
+            return ""
+        line = match.start + index
+        rehearsal = match.rehearsal
+        try:
+            found = find_surprise([
+                states[line] if line < len(states) else None
+                for states in rehearsal.line_states
+            ], rehearsal.draw_params,
+                                  session.observed_draws(
+                                      len(rehearsal.line_states)),
+                                  ctx.predicates, ctx.joint_draw_scope)
+        except Exception:  # pylint: disable=broad-except
+            logging.exception("Surprise check failed")
+            return ""
+        if not found:
+            return ""
+        what = found.describe()
+        logging.info("Surprise after plan line %d: %s", line, what)
+        return what
+
+    def _surprise_note(match: Optional[_RehearsalMatch],
+                       progress: ExecutionProgress) -> str:
+        """:func:`_surprise` of the last line of a request that ran to its end,
+        as a note.
+
+        It ends the request's place in the rehearsed plan, so the lines
+        after it wait for a new rehearsal.
+        """
+        if progress.stop_reason or not progress.skills:
+            return ""
+        result = progress.skills[-1].result
+        if result.status != "succeeded" or result.outcome.episode_state \
+                is not EpisodeState.NOT_FINISHED:
+            return ""
+        what = _surprise(match, len(progress.skills) - 1)
+        if not what:
+            return ""
+        plan_cursor.clear()
+        return ("\nSurprise: after this request every draw of its rehearsal "
+                f"was wrong on what you observe: {what}. Rehearse again from "
+                "here before you go on with the plan.")
+
     def _current_program() -> Optional[str]:
         """The fitted program the joint draws come from now, or None."""
         provider = ctx.prediction_basis_provider
@@ -2417,6 +2470,7 @@ def build_continual_tools(
             text = "\n".join(lines[:1] + left_out) + _condition_note(
                 scored, progress) + _prediction_note(scored, progress)
             _advance_cursor(scored, len(parsed), progress)
+            text += _surprise_note(scored, progress)
             text = "\n".join(
                 [text, *_image_lines(f"invoke_{state.charged_calls:04d}")])
             return _text_result(text + _footer())
@@ -2500,6 +2554,7 @@ def build_continual_tools(
         note = str(args.get("note", ""))
         progress = ExecutionProgress()
         lines: List[str] = []
+        surprise = ""
 
         try:
             scored = _wait_rehearsal(str(args.get("plan", "")), parsed, match
@@ -2507,11 +2562,18 @@ def build_continual_tools(
             conditions, left_out = _enforced(
                 parse_plan_conditions(str(args.get("plan", "")), ctx,
                                       _level_task()), scored)
+
+            def surprised(index: int) -> bool:
+                nonlocal surprise
+                surprise = _surprise(scored, index)
+                return bool(surprise)
+
             request = ExecutePlan(
                 tuple(
                     ExecuteSkill(option, expected, note, absent, own)
                     for (option, expected,
-                         absent), own in zip(parsed, conditions)), stop)
+                         absent), own in zip(parsed, conditions)), stop,
+                surprised if stop else None)
             plan_cursor.clear()
             await _execute(request, progress,
                            _skill_reporter(lines, len(parsed)))
@@ -2525,6 +2587,14 @@ def build_continual_tools(
                     "anything the plan had started is still running. No time "
                     "passes until your next request: look at the scene and "
                     "decide first what to do about that.")
+            elif progress.stop_reason == SURPRISE:
+                lines.append(
+                    f"plan stopped after skill {count}: a surprise. Every "
+                    "draw of the plan's rehearsal was wrong on what you "
+                    f"observe: {surprise}. The lines after it did not run, so "
+                    "anything the plan had started is still running. No time "
+                    "passes until your next request: find out why, then "
+                    "rehearse a plan from here.")
             elif progress.stop_reason not in ("", "terminal"):
                 lines.append(f"plan stopped: skill {count} "
                              f"{progress.stop_reason}")
@@ -2532,6 +2602,7 @@ def build_continual_tools(
             checked = (_condition_note(scored, progress) +
                        _prediction_note(scored, progress))
             _advance_cursor(scored, len(parsed), progress)
+            checked += _surprise_note(scored, progress)
             if checked:
                 lines.append(checked.lstrip("\n"))
             lines.extend(_image_lines(f"plan_{state.charged_calls:04d}"))

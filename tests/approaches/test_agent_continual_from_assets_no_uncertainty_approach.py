@@ -236,6 +236,7 @@ REFUSED_SWITCHES = (
     "continual_rehearsal_win_first",
     "continual_rehearsal_game_over_gate",
     "continual_moving_start_more_wins",
+    "continual_stop_at_surprise",
     "continual_test_losses_only",
     "continual_practise_after_reset",
     "continual_claim_check",

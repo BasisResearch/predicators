@@ -8,6 +8,7 @@ cannot drift.
 """
 from __future__ import annotations
 
+from fractions import Fraction
 from typing import Any, Iterable, List, Mapping, Optional, Sequence
 
 from predicators.agent_sdk.prompt_templates import load_sections
@@ -135,13 +136,39 @@ def _without(text: str, passage: str, replacement: str = "") -> str:
     return text.replace(passage, replacement)
 
 
-def render_protocol(advice: bool = True) -> str:
+# The physics steps in a simulated second: PyBullet's default time step,
+# which no env changes. PyBulletEnv.seconds_per_step reads the engine's own;
+# the tests hold the two together.
+PHYSICS_STEPS_PER_SECOND = 240
+
+
+def step_length_text(simulator: bool) -> str:
+    """How long one environment step lasts and, for an agent with a
+    ``simulator`` built on the engine, the physics steps in it; "" for an env
+    that is not on the engine."""
+    if not CFG.env.startswith("pybullet"):
+        return ""
+    substeps = int(CFG.pybullet_sim_steps_per_action)
+    length = Fraction(substeps, PHYSICS_STEPS_PER_SECOND)
+    text = (f"One environment step lasts {length} s (about "
+            f"{float(length):.2g} s) of real time.")
+    if simulator:
+        text += (f" Your simulator covers one step with {substeps} physics "
+                 f"steps of 1/{PHYSICS_STEPS_PER_SECOND} s.")
+    return text
+
+
+def render_protocol(advice: bool = True, simulator: bool = True) -> str:
     """The run rules.
 
     They leave out the ``advice`` for the direct agents, and the time
-    when the run has no limit on it.
+    limit when the run has none. ``simulator`` False is for an agent
+    with no simulator on the engine (see :func:`step_length_text`).
     """
-    text = render("play_system", "protocol")
+    length = step_length_text(simulator)
+    text = render("play_system",
+                  "protocol",
+                  step_length=" " + length if length else "")
     if not advice:
         text = _without(text, _PROTOCOL_ADVICE)
     if not CFG.continual_wall_clock_hours:
@@ -339,7 +366,7 @@ def build_play_system_prompt(
         observations = render("play_system", "observations" + variant)
     sections = [
         render("play_system", identity),
-        render_protocol(advice=model),
+        render_protocol(advice=model, simulator=model or base_simulator),
         observations,
     ]
     noise = ObservationNoise.from_cfg()
@@ -516,6 +543,8 @@ def build_play_system_prompt(
                 sections.append(render("play_system", "wait_condition"))
             if CFG.continual_unmet_wait_stops:
                 sections.append(render("play_system", "unmet_wait"))
+            if CFG.continual_stop_at_surprise:
+                sections.append(render("play_system", "stop_at_surprise"))
             if CFG.continual_wait_reads_observation:
                 sections.append(render("play_system", "observed_wait"))
             if CFG.continual_plan_function:

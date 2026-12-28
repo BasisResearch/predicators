@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 
 # Why a plan stopped at a Wait whose condition never came.
 UNMET_WAIT = "unmet wait"
+# Why a plan stopped where every draw of its rehearsal was wrong on a fact.
+SURPRISE = "surprise"
 
 RAW_CONTROL_DISALLOWED = ("off", "test", "all")
 
@@ -65,6 +67,9 @@ class ExecutePlan:
     """Run skills in order until a stop condition is reached."""
     skills: Tuple[ExecuteSkill, ...]
     stop_on_divergence: bool = True
+    # Under continual_stop_at_surprise: whether the outcome of the skill at
+    # this index, just run, contradicts the plan's rehearsal.
+    surprised: Optional[Callable[[int], bool]] = None
 
 
 @dataclass(frozen=True)
@@ -203,6 +208,11 @@ class InteractionExecutor:
                     if result.outcome.episode_state is not \
                             EpisodeState.NOT_FINISHED:
                         progress.stop_reason = "terminal"
+                        break
+                    if request.surprised is not None and \
+                            index + 1 < len(request.skills) and \
+                            request.surprised(index):
+                        progress.stop_reason = SURPRISE
                         break
             else:
                 raise TypeError(f"Unknown execution request: {type(request)}")

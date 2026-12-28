@@ -26,7 +26,7 @@ Solve every level while minimizing real environment steps and resets.
   `env_reset` restarts it, counts one step and one reset, and preserves your accumulated data and files.
   Recover in place when possible; inspect why an attempt failed before resetting.
 - Every low-level environment step counts toward the run's pooled step cap, including steps inside skills or policies.
-  Sandbox computation costs no environment steps or resets, but uses wall-clock time.
+  Sandbox computation costs no environment steps or resets, but uses wall-clock time.__STEP_LENGTH__
 - Read `[ledger]` for remaining steps, reset availability, wall-clock time, and any episode horizon.
   There is no episode horizon unless one is stated; reaching one produces `GAME_OVER` even if run steps remain.
 - `NOT_FINISHED`: continue acting.
@@ -389,6 +389,12 @@ Start that count from an event you can observe, and add a margin where extra wai
 When the condition of a `Wait` does not come by its count, the plan stops there if lines are left, in each draw of a rehearsal as for real.
 Whatever the plan had started, such as a motor it turned on, is then still running.
 No time passes until your next request, so look at the scene and plan the way out from there.
+
+<!-- section: stop_at_surprise -->
+A real plan of several lines also stops after the first line that surprises your model: every draw of its rehearsal agreed on whether a predicate holds after that line, and your observations show the opposite.
+Only predicates that read the observed state count, not one that reads `latent`.
+The lines left do not run, and what the plan had started is still running.
+No time passes until your next request, so find out why, then rehearse a plan from there.
 
 <!-- section: observed_wait -->
 A `Wait` reads its condition on your observations, not on the exact scene, and ends once the condition has held on two steps in a row.

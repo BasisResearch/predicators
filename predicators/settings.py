@@ -334,6 +334,12 @@ class GlobalSettings:
     # the next line. Off, the real plan stops through the divergence check and
     # the rehearsal goes on, so it scores lines the real plan never runs.
     continual_unmet_wait_stops = False
+    # Whether a real plan stops, with lines left, after the first line whose
+    # outcome contradicts every draw of the plan's rehearsal on a yes-or-no
+    # fact (agent_sdk/first_surprise.py). The real fact is read from the
+    # observations, on predicates that read no model memory. Off, only the
+    # outcomes the plan's lines name are compared.
+    continual_stop_at_surprise = False
     # Whether a Wait reads its condition as during-conditions are read: on the
     # frame the agent would act on (the noisy views, the belief over them and
     # the inferred memory), and only once it has held on two steps in a row.

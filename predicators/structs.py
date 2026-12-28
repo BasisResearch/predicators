@@ -524,6 +524,11 @@ class Predicate:
         raise ValueError("Cannot instantiate Atom with mix of "
                          "variables and objects")
 
+    @property
+    def reads_latent(self) -> bool:
+        """Whether the classifier reads the model's memory (``latent``)."""
+        return _classifier_accepts_latent(self._classifier)
+
     @cached_property
     def _hash(self) -> int:
         return hash(str(self))

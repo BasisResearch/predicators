@@ -148,7 +148,8 @@ class AgentContinualProgramWorldModelApproach(ContinualPlayMixin,
         invent = CFG.program_world_model_invent_predicates
         sections = [
             render("play_system", "identity_model_free"),
-            render_protocol(),
+            # The world model this arm writes is its own code, not the engine.
+            render_protocol(simulator=False),
             # With no invented predicate, the reading of the atoms the
             # direct arms have.
             render("play_system",

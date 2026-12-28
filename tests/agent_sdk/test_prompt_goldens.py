@@ -445,7 +445,8 @@ def test_wait_condition_section_follows_the_flag():
     assert stops not in system and reads not in system
     utils.update_config({
         "continual_unmet_wait_stops": True,
-        "continual_wait_reads_observation": True
+        "continual_wait_reads_observation": True,
+        "continual_stop_at_surprise": True
     })
     system = play_prompts.build_play_system_prompt(model)
     assert stops in system and reads in system

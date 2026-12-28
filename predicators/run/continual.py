@@ -384,6 +384,14 @@ class ProtocolSession:
             (3, ))
         return self._run.joint_atom_fractions(num, rng)
 
+    def observed_draws(self, num: int) -> List[State]:
+        """``num`` draws of the current state from the observations alone (see
+        :meth:`ContinualRun.observed_draws`).
+
+        Free.
+        """
+        return self._run.observed_draws(num)
+
     def memory_noise_note(self, redraws: int) -> Optional[str]:
         """Which entries of the model's memory another draw of the observation
         noise changes (see :meth:`ContinualRun.memory_noise_note`).
@@ -918,6 +926,25 @@ class ContinualRun:
         belief = self._belief_over(self._latest_views(), lv.index,
                                    self._unmoved_poses())
         return replace(belief, frame=self._execution_frame(belief.frame))
+
+    def observed_draws(self, num: int) -> List[State]:
+        """``num`` draws of the current state from the observed views alone,
+        with no memory a model infers; the view itself, once, where the channel
+        leaves no belief over it.
+
+        The draws are fixed per decision point.
+        """
+        runner, lv = self._require_level()
+        if not self._belief_on or not self._level_episodes:
+            return [
+                self._observed(runner.observation(), lv.index,
+                               self._episode_index(), runner.num_steps)
+            ]
+        belief = self._belief_over(self._latest_views(), lv.index,
+                                   self._unmoved_poses())
+        rng = step_rng(CFG.seed, lv.index, self._episode_index(),
+                       runner.num_steps, (8, ))
+        return [belief_draw(belief, rng) for _ in range(num)]
 
     @staticmethod
     def _views_needed() -> int:
