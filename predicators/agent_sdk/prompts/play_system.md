@@ -379,7 +379,7 @@ Of the draws that reach the expected outcome, at least __WIN__ go on to win the 
 <!-- section: losses_only_rule -->
 The rehearsal shows that the request does not lose the level.
 It may win in few draws or in none, so a request can also be an experiment or one part of a plan.
-When fewer than __WIN__ of the draws that reach the expected outcome win, each draw must end won, with the scene at rest, or after __WAIT__ steps of `Wait`, so rehearse the request followed by `Wait` lines until the scene rests.
+When fewer than __WIN__ of the draws__REACHED__ win, each draw must end won, with the scene at rest, or after __WAIT__ steps of `Wait`, so rehearse the request followed by `Wait` lines until the scene rests.
 
 <!-- section: wait_condition -->
 ### Wait for a condition, then correct once the scene rests

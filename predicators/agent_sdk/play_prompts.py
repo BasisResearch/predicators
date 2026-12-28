@@ -100,6 +100,8 @@ def _win_rule_text() -> str:
     return render("play_system",
                   "losses_only_rule",
                   win=win,
+                  reached=("" if CFG.continual_complete_outcomes else
+                           " that reach the expected outcome"),
                   wait=str(CFG.continual_rehearsal_still_wait)).strip()
 
 

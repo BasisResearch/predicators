@@ -189,6 +189,7 @@ def test_the_prompt_asks_for_complete_outcomes(on: bool) -> None:
         "continual_rehearsal_gate": True,
         "continual_plan_conditions_required": True,
         "continual_plan_conditions_strict": True,
+        "continual_test_losses_only": True,
         "continual_complete_outcomes": on,
     })
     text = play_prompts.build_play_system_prompt(["run_python"] +
@@ -199,6 +200,8 @@ def test_the_prompt_asks_for_complete_outcomes(on: bool) -> None:
             in text) == (not on)
     assert ("- Each start and during condition of the request holds in at "
             "least 90%" in text) == on
+    # The wins count over all draws where few may reach an outcome.
+    assert ("fewer than 75% of the draws win" in text) == on
     if on:
         section = text.split(title)[1].split("\n### ")[0].lower()
         for word in ("fan", "ball", "switch", "water", "balloon", "glue",
