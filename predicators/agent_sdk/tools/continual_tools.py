@@ -2245,12 +2245,22 @@ def build_continual_tools(
             "[Continual] last try before a give-up: %d of %d draws won, %d "
             "lost", plan.wins, plan.draws, plan.lost)
         try:
-            end, _, _ = await _play_kept_plan(plan, note,
-                                              session.record_last_try)
+            lines: List[str] = []
+            end, stop, source = await _play_kept_plan(plan, note,
+                                                      session.record_last_try,
+                                                      _skill_reporter(lines))
+            details = ""
+            if end == "neither":
+                # From the observation, never the true state; camera frames
+                # alone (continual_rgbd_observation) carry no such reading.
+                held = (None if CFG.continual_rgbd_observation else
+                        last_try.held_objects(session.observe().frame))
+                details = last_try.play_details(plan, lines, source.lines,
+                                                stop, held)
             tag = f"last_try_{state.charged_calls:04d}"
-            return _text_result(
-                "\n".join([last_try.report(plan, end), *_image_lines(tag)]) +
-                _footer())
+            return _text_result("\n".join(
+                [last_try.report(plan, end, details), *_image_lines(tag)]) +
+                                _footer())
         except Exception as e:  # pylint: disable=broad-except
             return _protocol_error(e)
 

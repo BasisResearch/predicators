@@ -21,6 +21,7 @@ from typing import Any, Callable, Collection, Dict, FrozenSet, List, \
 from predicators.agent_sdk.plan_function import PlanView, check_choices
 from predicators.run.conditions import DURING, END, START, Conditions, \
     condition_text
+from predicators.run.interaction import UNMET_WAIT
 from predicators.settings import CFG
 from predicators.structs import GroundAtom, Predicate, State
 
@@ -193,8 +194,51 @@ def hand_back(plan: Optional[KeptPlan]) -> str:
     return text + "Giving up again ends the run."
 
 
-def report(plan: KeptPlan, end: str) -> str:
-    """What the agent is told once the plan has run."""
+def held_objects(frame: State) -> Optional[List[str]]:
+    """The objects that ``frame``, an observation, shows in the hand, by their
+    ``is_held`` reading; None when no object has one."""
+    readable = [o for o in frame if "is_held" in o.type.feature_names]
+    if not readable:
+        return None
+    return sorted(str(o) for o in readable if frame.get(o, "is_held") > 0.5)
+
+
+def play_details(plan: KeptPlan, played: Sequence[str], source: Sequence[str],
+                 stop: str, held: Optional[Sequence[str]]) -> str:
+    """What a play that did not end the level did: the results of the lines it
+    ``played``, why it stopped, the lines that did not run, and what the hand
+    holds (``held``; None when no reading says so).
+
+    ``source`` is the lines the plan gave in the play. A plan function
+    may have chosen others than those of its rehearsal.
+    """
+    text = "What it did:\n" + ("\n".join(played) or "No line ran.")
+    reason = {
+        "finished": "it had no more lines",
+        "failed": "this skill failed",
+        "unstarted": "its start condition did not hold",
+        "stopped": "its during-condition failed",
+        "divergence": "its expected outcome did not hold",
+        UNMET_WAIT: "the condition of this Wait did not come",
+    }.get(stop, stop)
+    after = f" after line {len(played)}" if played else ""
+    text += f"\nThe plan stopped{after}: {reason}."
+    ran = len(played)
+    known = list(source) if len(source) > ran else [
+        line.strip() for line in plan.text.splitlines() if line.strip()
+    ]
+    rest = known[ran:]
+    if stop != "finished" and rest:
+        text += "\nLines that did not run:\n" + "\n".join(rest)
+    if held is not None:
+        text += ("\nYour observation now shows in the hand: " +
+                 (", ".join(held) or "nothing") + ".")
+    return text
+
+
+def report(plan: KeptPlan, end: str, details: str = "") -> str:
+    """What the agent is told once the plan has run; ``details`` is
+    :func:`play_details`, for a play that leaves the level open."""
     head = (f"Before the run ends, your plan with the most rehearsal wins "
             f"from here ({plan.wins} of {plan.draws} draws won, {plan.lost} "
             "lost) was played once in the real level.")
@@ -206,4 +250,4 @@ def report(plan: KeptPlan, end: str) -> str:
     return head + (" It did not win, and the level is not lost, so the "
                    "give-up does not count: the run goes on from here, and "
                    "what the plan did is recorded. Giving up again ends the "
-                   "run.")
+                   "run." + (f"\n{details}" if details else ""))

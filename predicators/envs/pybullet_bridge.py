@@ -118,13 +118,15 @@ def _block_ends(state: State, blk: Object) -> np.ndarray:
 def carried_row(state: State, held: Object) -> List[Object]:
     """The held block and every block joined to it end to end."""
     ends = {o: _block_ends(state, o) for o in state if o.type.name == "block"}
-    row = [held]
-    for blk in row:
+    row, unchecked = [held], [held]
+    while unchecked:
+        blk = unchecked.pop(0)
         for other, other_ends in ends.items():
             gaps = np.linalg.norm(ends[blk][:, None] - other_ends[None],
                                   axis=2)
             if other not in row and gaps.min() < _ROW_END_GAP:
                 row.append(other)
+                unchecked.append(other)
     return row
 
 

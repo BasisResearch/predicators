@@ -13,6 +13,7 @@ from predicators.agent_sdk.last_try import KeptPlan
 from predicators.agent_sdk.tools.context import LiveRehearsal
 from predicators.agent_sdk.tools.continual_tools import PlayState, \
     build_continual_tools
+from predicators.envs import create_new_env
 from predicators.run.conditions import DURING, END, START
 from predicators.run.continual import ContinualRun, RunEnded
 from predicators.run.scorecard import LevelCard, RunCard
@@ -239,6 +240,9 @@ def test_a_try_that_settles_nothing_gives_control_back_once(
         _offer(ctx, session, first)
         out = _call(tools, "give_up", note="stuck")
         assert "the give-up does not count" in out
+        assert f"What it did:\n{first.split('[')[0]}" in out
+        assert "stopped after line 1: it had no more lines." in out
+        assert "did not run" not in out
         assert state.pending_give_up is None
         steps = session.level_card().steps
         assert steps > 0
@@ -257,6 +261,66 @@ def test_a_try_that_settles_nothing_gives_control_back_once(
     assert tried is not None
     assert (tried["end"], tried["stop"], tried["lines"]) == ("neither",
                                                              "finished", 1)
+
+
+def test_the_report_says_what_a_try_left_undone(tmp_path: Any) -> None:
+    """The result of each line that ran, why the plan stopped, and the lines
+    that did not run."""
+
+    def on_test(session: Any, tools: Any, state: PlayState, ctx: Any,
+                text: str) -> None:
+        del state
+        goal = sorted(session.observe().level.task.goal, key=str)[0]
+        lines = text.splitlines()
+        assert len(lines) > 1
+        _offer(ctx, session,
+               "\n".join([f"{lines[0]} -> {{{goal}}}", *lines[1:]]))
+        out = _call(tools, "give_up", note="stuck")
+        assert f"DIVERGENCE: expected but absent: {goal}" in out
+        assert "stopped after line 1: its expected outcome did not hold" in out
+        assert "Lines that did not run:\n" + "\n".join(lines[1:]) in out
+
+    _play(tmp_path, on_test)
+
+
+def test_the_rest_of_a_plan_function_comes_from_its_rehearsal() -> None:
+    """A function that yields one line at a time has not named the next one, so
+    the lines its rehearsal shared stand in."""
+    plan = _plan("A()[1]\nB()[2]\nC()[3]")
+    text = last_try.play_details(plan, ["A: succeeded", "B: failed"],
+                                 ["A()[1]", "B()[2]"], "failed", [])
+    assert "after line 2: this skill failed." in text
+    assert text.endswith("Lines that did not run:\nC()[3]\n"
+                         "Your observation now shows in the hand: nothing.")
+    # The lines that the function did choose come before those.
+    text = last_try.play_details(plan, ["A: failed"], ["A()[1]", "D()[4]"],
+                                 "failed", None)
+    assert "did not run:\nD()[4]" in text and "in the hand" not in text
+
+
+@pytest.mark.parametrize("env_name", [
+    "pybullet_domino", "pybullet_boil", "pybullet_bridge", "pybullet_balloons",
+    "pybullet_fan"
+])
+def test_the_hand_is_read_from_the_observation(env_name: str) -> None:
+    """In any domain: each object with an ``is_held`` reading, one at a
+    time."""
+    utils.reset_config({
+        "env": env_name,
+        "num_train_tasks": 1,
+        "num_test_tasks": 0
+    })
+    env = create_new_env(env_name, do_cache=False)
+    try:
+        frame = env.reset("train", 0).copy()
+        readable = [o for o in frame if "is_held" in o.type.feature_names]
+        assert last_try.held_objects(frame) == ([] if readable else None)
+        for obj in readable:
+            held = frame.copy()
+            held.set(obj, "is_held", 1.0)
+            assert last_try.held_objects(held) == [str(obj)]
+    finally:
+        env.dispose()
 
 
 def test_the_agent_plays_the_last_try_itself(tmp_path: Any) -> None:
