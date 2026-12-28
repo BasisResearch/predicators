@@ -85,6 +85,12 @@ class Scene(SceneBase):
 RESIDUAL_ENV = Scene
 '''
 
+FALLEN = '''
+LEARNED_PREDICATES = [
+    Predicate("Fallen", [domino_type], lambda s, o: s.get(o[0], "z") < 0.44)
+]
+'''
+
 
 def _python(approach: Any, code: str) -> str:
     """All that ``run_python`` returns for ``code``."""
@@ -286,6 +292,17 @@ def test_empiric_agent_models_from_frames(tmp_path: Any) -> None:
         assert len(states) == 4
         assert all("yaw" in o.type.feature_names for o in states[-1]
                    if o.type.name == "domino")
+        # An unmet outcome says that the agent's own tracks judged it.
+        with open(os.path.join(sandbox, "predicates.py"),
+                  "w",
+                  encoding="utf-8") as f:
+            f.write(FALLEN)
+        assert "Fallen" in _python(approach, "print(sim.predicates())")
+        out = _call(approach,
+                    "skills_execute_plan",
+                    plan="Wait(robot:robot)[2] -> "
+                    f"{{Fallen({names[0]}:domino)}}")
+        assert "DIVERGENCE" in out and "judged on your own tracks" in out, out
         _call(approach, "give_up", note="enough")
         return _result()
 
@@ -297,6 +314,28 @@ def test_empiric_agent_models_from_frames(tmp_path: Any) -> None:
     prompt = approach._play_system_prompt()
     assert "./perception.py" in prompt and "manifest" not in prompt
     assert "You choose which features to use" in prompt
+    assert "they can be wrong" in prompt
+    assert "switch states and the robot's own state are exact" not in prompt
+
+
+def test_noise_text_with_and_without_cameras() -> None:
+    """Only an agent that tracks from images reads that its switch states are
+    its own reading."""
+    utils.reset_config({"continual_obs_noise_position": 0.01})
+    text = ObservationNoise.from_cfg().describe()
+    assert "switch states and the robot's own state are exact" in text
+    assert "perception.py" not in text
+    utils.reset_config({
+        "continual_rgbd_observation": True,
+        "continual_rgbd_perception": True
+    })
+    text = ObservationNoise.from_cfg().describe()
+    assert "sigma 0.002 m" in text and "sigma 0.02 rad" in text
+    assert "they can be wrong" in text
+    assert "The robot's own state is exact" in text
+    # The Direct agent tracks nothing, so no error is assumed for it.
+    utils.reset_config({"continual_rgbd_observation": True})
+    assert not ObservationNoise.from_cfg().enabled
 
 
 def test_memory_redraws_start_from_the_tracks() -> None:

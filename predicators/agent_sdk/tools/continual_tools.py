@@ -2976,6 +2976,11 @@ def _format_result(result: InvocationResult, before: Set[GroundAtom],
                 parts.append("expected absent but present: " +
                              ", ".join(sorted(str(a) for a in result.present)))
             lines.append("  DIVERGENCE: " + "; ".join(parts))
+            if CFG.continual_rgbd_perception:
+                lines.append(
+                    "  This was judged on your own tracks from the images, "
+                    "not on the true scene. Look at the latest images first: "
+                    "if the outcome did happen, correct ./perception.py.")
         else:
             lines.append("  expected outcome held")
         if result.fractions:
