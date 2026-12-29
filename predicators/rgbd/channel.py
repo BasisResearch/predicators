@@ -20,6 +20,7 @@ import pybullet as p
 
 from predicators.observation_noise import EXACT_TYPES, SEEN_FEATURE, \
     fixed_objects
+from predicators.rgbd import rgbd_tools
 from predicators.run.recording import sanitize_state
 from predicators.settings import CFG
 from predicators.structs import Object, ParameterizedOption, State, Type
@@ -81,6 +82,15 @@ class Camera:
         # The engine lists the matrix column by column.
         view = np.array(self.view_matrix).reshape(4, 4).T
         return np.linalg.inv(view) @ _FLIP
+
+
+def camera_of(view: rgbd_tools.View) -> Camera:
+    """The camera that took ``view``."""
+    height, width = view.depth.shape
+    engine = np.linalg.inv(view.camera_to_world @ _FLIP)
+    fov = 2 * np.degrees(np.arctan(0.5 * height / view.intrinsics[1, 1]))
+    return Camera(view.camera, tuple(engine.T.ravel()), float(fov), width,
+                  height)
 
 
 def masked_type(typ: Type) -> Type:
@@ -290,29 +300,37 @@ class RGBDChannel:
     def _shoot(cam: Camera, client: int, labels: Dict[int, int],
                rng: np.random.Generator) -> Tuple[np.ndarray, ...]:
         """One camera's colour, depth in whole millimetres, and mask."""
-        shape = (cam.height, cam.width)
-        projection = p.computeProjectionMatrixFOV(cam.fov,
-                                                  cam.width / cam.height,
-                                                  _NEAR, _FAR)
-        _, _, rgb, buffer, seg = p.getCameraImage(cam.width,
-                                                  cam.height,
-                                                  cam.view_matrix,
-                                                  projection,
-                                                  renderer=p.ER_TINY_RENDERER,
-                                                  physicsClientId=client)
-        colour = np.asarray(rgb, dtype=np.uint8).reshape(*shape, 4)[..., :3]
-        raw = np.asarray(buffer, dtype=np.float64).reshape(shape)
-        depth = _FAR * _NEAR / (_FAR - (_FAR - _NEAR) * raw)
-        lost = raw >= 1.0 - 1e-9
-        depth, edge_lost = _sensor(depth, rng)
-        depth[lost | edge_lost] = 0.0
-        pixels = np.asarray(seg, dtype=np.int64).reshape(shape)
-        body = np.where(pixels >= 0, pixels & _BODY_BITS, -1)
-        mask = np.full(shape, NO_OBJECT, dtype=np.uint8)
+        colour, exact, body = look(cam, client)
+        depth, edge_lost = _sensor(exact, rng)
+        depth[np.isinf(exact) | edge_lost] = 0.0
+        mask = np.full(body.shape, NO_OBJECT, dtype=np.uint8)
         for body_id, mask_id in labels.items():
             mask[body == body_id] = mask_id
         millimetres = np.clip(np.rint(depth * 1000.0), 0, 65535)
-        return colour.copy(), millimetres.astype(np.uint16), mask
+        return colour, millimetres.astype(np.uint16), mask
+
+
+def look(cam: Camera,
+         client: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """What a camera sees of an engine world: colour, exact depth in metres
+    (infinite past the far end of its range), and the body at each pixel (-1
+    for none)."""
+    shape = (cam.height, cam.width)
+    projection = p.computeProjectionMatrixFOV(cam.fov, cam.width / cam.height,
+                                              _NEAR, _FAR)
+    _, _, rgb, buffer, seg = p.getCameraImage(cam.width,
+                                              cam.height,
+                                              cam.view_matrix,
+                                              projection,
+                                              renderer=p.ER_TINY_RENDERER,
+                                              physicsClientId=client)
+    colour = np.asarray(rgb, dtype=np.uint8).reshape(*shape, 4)[..., :3]
+    raw = np.asarray(buffer, dtype=np.float64).reshape(shape)
+    depth = _FAR * _NEAR / (_FAR - (_FAR - _NEAR) * raw)
+    depth[raw >= 1.0 - 1e-9] = np.inf
+    pixels = np.asarray(seg, dtype=np.int64).reshape(shape)
+    body = np.where(pixels >= 0, pixels & _BODY_BITS, -1)
+    return colour.copy(), depth, body
 
 
 def _sensor(depth: np.ndarray,

@@ -104,7 +104,8 @@ def _python(approach: Any, code: str) -> str:
     tool = next(t for t in approach._tool_context.extra_mcp_tools
                 if t.name == "run_python")
     result = asyncio.run(tool.handler({"code": code}))
-    return "\n".join(part["text"] for part in result["content"])
+    return "\n".join(
+        part.get("text", f"<{part['type']}>") for part in result["content"])
 
 
 def test_perception_file_is_checked() -> None:
@@ -269,7 +270,8 @@ def test_empiric_agent_models_from_frames(tmp_path: Any, history: bool,
         "continual_prediction_range_check": history,
         "continual_predictive_check": history,
         "belief_joint_draws": 2 if history else 0,
-        "continual_rgbd_fixed_objects": fixed
+        "continual_rgbd_fixed_objects": fixed,
+        "continual_rgbd_scene_check": history
     })
     tracker = TRACKER
     scene = SCENE
@@ -322,6 +324,25 @@ def test_empiric_agent_models_from_frames(tmp_path: Any, history: bool,
             approach, "sim.reset(current=True)\n"
             "print(sim.run('Wait(robot:robot)[3]'))")
         assert "Goal reached: False" in out, out
+        assert ("[scene check]" in out) == history, out
+        if history:
+            # The table of the scene ends elsewhere than the real one.
+            assert "where your scene has nothing" in out or \
+                "where the images see past it" in out, out
+            assert "<image>" in out
+            use = "sim.reset(current=True)\nsim.run('Wait(robot:robot)[1]')"
+            assert "[scene check]" not in _python(approach, use)
+            path = os.path.join(sandbox, "simulator.py")
+            with open(path, encoding="utf-8") as f:
+                code = f.read()
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(code + "\n# The same scene.\n")
+            assert "[scene check]" not in _python(approach, use)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(code.replace("[0.5, 0.75, 0.02]", "[0.3, 0.75, 0.02]"))
+            assert "[scene check]" in _python(approach, use)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(code)
         if history:
             _python(
                 approach, "sim.reset(current=True)\n"
@@ -373,6 +394,7 @@ def test_empiric_agent_models_from_frames(tmp_path: Any, history: bool,
     assert "You choose which features to use" in prompt
     assert ("previous, history):" in prompt) == history
     assert ("OpenCV" in prompt) == history
+    assert ("[scene check]" in prompt) == history
     assert ("Fixed parts of the world in that list: `table`"
             in prompt) == bool(fixed)
     assert ("- Fixed parts (`table`)" in prompt) == bool(fixed)

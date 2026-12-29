@@ -58,6 +58,11 @@ With `continual_rgbd_history` (off by default) `track` has a fifth argument, `hi
   This doubles the tracking time of such a file.
 - The prompt names OpenCV, SciPy, scikit-learn and PyTorch.
 
+With `continual_rgbd_scene_check` (off by default) the harness draws each new version of the agent's scene from the real cameras (`predicators/rgbd/scene_check.py`).
+It compares the depths with the frame that opened the episode, lists the largest places where they differ, and adds a picture to the tool's result.
+The robot is left out, and the heights of bodies that can move are not compared.
+The check uses only the agent's own frame and scene, and nothing is refused because of it.
+
 These settings are needed: `continual_rgbd_frame_stride: 1`, `scene_manifest_loader: false`, `continual_provide_scene_package: false` and `continual_provide_level_scenes: false`.
 `scene_observed_sizes` can stay on, since the sizes are then the agent's own features.
 

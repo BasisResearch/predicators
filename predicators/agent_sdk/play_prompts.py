@@ -907,6 +907,9 @@ def build_model_contract(
             "the harness scores" if declared_text else "the fit scores",
             "level_scenes": render("subclass_model", levels_section),
         }
+        if CFG.continual_rgbd_scene_check:
+            scene["level_scenes"] += "\n" + render("subclass_model",
+                                                   "scene_check")
         if CFG.scene_manifest_loader:
             # With undeclared noise the prompt never mentions noise.
             scene["static_poses"] = render(
