@@ -231,6 +231,8 @@ def moving_feature_scope(
     # Deferred, as everywhere else in this module: importing settings at
     # module level here reintroduces an import cycle.
     # pylint: disable-next=import-outside-toplevel
+    from predicators.observation_noise import SEEN_FEATURE, is_unseen
+    # pylint: disable-next=import-outside-toplevel
     from predicators.settings import CFG
     tol = CFG.code_sim_learning_rollout_settle_tol
     keep_types = set(CFG.code_sim_learning_rollout_scope_types)
@@ -242,8 +244,11 @@ def moving_feature_scope(
             for obj in state:
                 if keep_types and obj.type.name not in keep_types:
                     continue
+                if is_unseen(state, obj):
+                    continue
                 for feat in obj.type.feature_names:
-                    if keep_types and feat in drop_feats:
+                    if feat == SEEN_FEATURE or (keep_types
+                                                and feat in drop_feats):
                         continue
                     val = float(state.get(obj, feat))
                     key = (obj.type.name, feat)
@@ -294,7 +299,8 @@ def _unscored_moving_features(
     recordings by more than observation noise while the fit does not score
     them; the robot's own features, which its commands drive, aside."""
     # pylint: disable-next=import-outside-toplevel
-    from predicators.observation_noise import ObservationNoise
+    from predicators.observation_noise import SEEN_FEATURE, ObservationNoise, \
+        is_unseen
     noise = ObservationNoise.from_cfg()
     # (type name, object name, feature) -> the feature's recorded values.
     series: Dict[Tuple[str, str, str], List[float]] = {}
@@ -303,9 +309,9 @@ def _unscored_moving_features(
         for state in states:
             for obj in state:
                 type_name = obj.type.name
-                if type_name == "robot":
+                if type_name == "robot" or is_unseen(state, obj):
                     continue
-                scored = set(residual_features.get(type_name, ()))
+                scored = {SEEN_FEATURE, *residual_features.get(type_name, ())}
                 for feat in obj.type.feature_names:
                     if feat in scored:
                         continue

@@ -14,6 +14,7 @@ the scorecard, the recordings and the resume path (section 6.6).
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 import logging
 import math
@@ -38,7 +39,7 @@ from predicators.observation_noise import ObservationNoise, noise_or_none, \
     step_rng
 from predicators.rgbd import channel as rgbd
 from predicators.rgbd import rgbd_tools, true_scene
-from predicators.rgbd.perception import Frame
+from predicators.rgbd.perception import Command, Frame
 from predicators.run import paths
 from predicators.run.branch_view import BranchObserver
 from predicators.run.conditions import DURING_PATIENCE, Conditions
@@ -47,7 +48,7 @@ from predicators.run.episode import EpisodeOver, EpisodeRunner, EpisodeState, \
 from predicators.run.interaction import RAW_CONTROL_DISALLOWED, \
     InteractionExecutor
 from predicators.run.recording import RGBD_DIRNAME, LevelRecording, \
-    restore_actions, sanitize_state, states_close
+    restore_actions, sanitize_state, skill_record, states_close
 from predicators.run.scorecard import EpisodeRecord, LevelCard, RunCard, \
     launch_claude_account
 from predicators.settings import CFG
@@ -736,8 +737,8 @@ class ContinualRun:
         if skills is None:
             skills = _skill_library(env, approach)
         self._skills = sorted(skills, key=lambda o: o.name)
-        # The true states of finished levels, for the camera view of a step.
-        self._earlier_states: Dict[Tuple[int, int], List[State]] = {}
+        # The episodes of finished levels, for the camera view of a step.
+        self._earlier_episodes: Dict[Tuple[int, int], Dict[str, Any]] = {}
         self._rgbd: Optional[rgbd.RGBDChannel] = None
         if CFG.continual_rgbd_observation:
             rgbd.check_supported(self._arm, self._skills)
@@ -1695,24 +1696,43 @@ class ContinualRun:
         # The newest step is observed before the recording has it.
         poses = tracks.poses(
             level, episode, step, lambda k: self._perception_frame(
-                state if k == step else states[k], level, episode, k))
+                state if k == step else states[k], level, episode, k),
+            functools.partial(self._perception_action, level, episode))
         return rgbd.tracked_state(view, poses, tracks.perception.features)
 
     def _episode_states(self, level: int, episode: int) -> Sequence[State]:
         """The true states of a recorded episode."""
+        return self._recorded_episode(level, episode)["states"]
+
+    def _perception_action(self, level: int, episode: int,
+                           step: int) -> Command:
+        """What the robot was commanded at a step, for the agent's
+        perception."""
+        actions = self._recorded_episode(level, episode)["actions"]
+        if step < len(actions):
+            action = actions[step]
+        else:
+            # The newest step is observed before the recording has it.
+            action = self._require_level()[0].trajectory()[1][step]
+        if isinstance(action, Action):
+            return Command(action.arr, skill_record(action, 0))
+        return Command(action["arr"], action.get("skill"))
+
+    def _recorded_episode(self, level: int, episode: int) -> Dict[str, Any]:
+        """A recorded episode: its true states, and its actions."""
         if level == self._current:
-            return next(ep["states"] for ep in self._level_episodes
+            return next(ep for ep in self._level_episodes
                         if ep["episode"] == episode)
         key = (level, episode)
-        if key not in self._earlier_states:
+        if key not in self._earlier_episodes:
             rec = LevelRecording(paths.level_dir(self._run_dir, level))
             try:
                 episodes = rec.read_episodes()
             finally:
                 rec.close()
             for ep in episodes:
-                self._earlier_states[(level, ep["episode"])] = ep["states"]
-        return self._earlier_states[key]
+                self._earlier_episodes[(level, ep["episode"])] = ep
+        return self._earlier_episodes[key]
 
     def _perception_frame(self, state: State, level: int, episode: int,
                           step: int) -> Frame:
@@ -1740,7 +1760,8 @@ class ContinualRun:
                          for f in robot.type.feature_names
                      },
                      type_of={obj.name: obj.type.name
-                              for obj in objects})
+                              for obj in objects},
+                     path=path)
 
     def opening_frame(self) -> Frame:
         """The camera frame that opened the episode in progress."""

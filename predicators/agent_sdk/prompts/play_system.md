@@ -855,7 +855,7 @@ The fit, the belief and `sim` work on those states, so they are as good as your 
 FEATURES = {"widget": ["level"]}  # your own features per type; may be empty
 SIZE = (0.04, 0.06, 0.10)  # what you measured, along the box's own axes
 
-def track(views, mask_ids, robot, previous):
+def track(views, mask_ids, robot, previous__HISTORY_ARG__):
     out = {}
     for name, mask_id in mask_ids.items():
         points = rgbd_tools.object_points(views, mask_id)
@@ -878,6 +878,18 @@ def track(views, mask_ids, robot, previous):
 - The harness assumes an error of about __POSE_SIGMA__ mm and __ANGLE_SIGMA__ rad in the poses, independent from frame to frame, and none in your own features. Check your estimates against the images, above all while the arm hides an object.
 - The goal test, the win rule and the skills read the objects through a link that the harness keeps from your first frame of each episode. A wrong pose there makes every rehearsal wrong.
 - The harness takes a changed file into use at your next tool call, reads all recordings again, and reports when it refuses the file or when `track` fails on a frame.
+
+<!-- section: rgbd_history -->
+`history` is the episode so far, oldest step first, and empty on the first frame.
+Each step has `views`, `mask_ids`, `robot`, `result` (the features that stand for it), `action` (the array the robot was commanded then, which led to the next frame) and `skill` (a dictionary with the `name`, `objects` and `params` behind that action, or `None`).
+`history[-1]` is the frame before this one.
+
+- Use it where one image is not enough: a speed, a contact, an object behind the arm, a level that only rises. Keep nothing in global variables.
+- A step's images are read from disk when you ask for `views`, so read few steps per frame.
+- An action says what the robot was told, not what happened: a grasp can miss and a push can slip. Take values from the images where you see the object, and use the actions for what no image shows.
+- When your file reads `action` or `skill`, the harness runs it a second time with both `None`, so it must work without them. It tells you where an object in view then gets other values: check those against the frames.
+- Every object also has `is_seen`, which the harness sets from the masks: 0 while the cameras see almost nothing of it. Your values then stand in the states as your guess, and the fit leaves them out.
+- `cv2` (OpenCV), `scipy`, `sklearn` (scikit-learn) and `torch` (PyTorch, on the CPU, without downloaded weights) are installed. Import what you need in the file.
 
 <!-- section: scene_refs_cameras -->
 ### Engine and camera tools

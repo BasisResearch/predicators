@@ -42,6 +42,18 @@ It can name more features of its own per type in `FEATURES`, such as a size, a c
 - `continual_rgbd_pose_sigma` and `continual_rgbd_angle_sigma` are the pose errors that the fit and the belief assume.
   The agent's own features count as exact.
 
+With `continual_rgbd_history` (off by default) `track` has a fifth argument, `history`:
+
+- It holds the earlier steps of the episode: images, mask ids, robot readings, the action and its skill, and the results.
+  It never holds a later step or a true object state.
+- Each object has one more feature, `is_seen`, which the harness sets from the masks.
+  It is 0 while the object's mask covers fewer than `continual_rgbd_unseen_pixels` pixels over all cameras and less than a tenth of the most it covered before in the episode.
+  The agent's values then stay in the states for planning, and the loss, its scales and the check of a real step against its prediction leave them out.
+- A file that reads an action is run a second time with all actions `None`.
+  The status names each object in view whose values then differ by more than the assumed pose errors, or by more than 5% for other features.
+  This doubles the tracking time of such a file.
+- The prompt names OpenCV, SciPy, scikit-learn and PyTorch.
+
 These settings are needed: `continual_rgbd_frame_stride: 1`, `scene_manifest_loader: false`, `continual_provide_scene_package: false` and `continual_provide_level_scenes: false`.
 `scene_observed_sizes` can stay on, since the sizes are then the agent's own features.
 
