@@ -4,23 +4,30 @@ import asyncio
 import os
 from types import SimpleNamespace
 from typing import Any, Dict, List, cast
+from unittest.mock import patch
 
 import numpy as np
 import pytest
 
 from predicators import utils
+from predicators.agent_sdk.predictive_check import check_prediction
+from predicators.agent_sdk.tools.synthesis import moving_feature_scope
 from predicators.approaches import create_approach
+from predicators.approaches.rgbd_perception_mixin import _history_status
+from predicators.code_sim_learning import rollout_objective
+from predicators.code_sim_learning.trajectory_prep import \
+    compute_residual_scaling
 from predicators.envs import create_new_env
 from predicators.ground_truth_models import get_gt_options
-from predicators.observation_noise import ObservationNoise
+from predicators.observation_noise import ObservationNoise, is_unseen
 from predicators.rgbd import rgbd_tools, true_scene
 from predicators.rgbd.channel import RGBDChannel, check_supported, \
     tracked_state, tracked_type
-from predicators.rgbd.perception import Frame, Perception, PerceptionError, \
-    PoseTracks
+from predicators.rgbd.perception import Command, Frame, Perception, \
+    PerceptionError, PoseTracks
 from predicators.run.continual import ContinualRun
 from predicators.run.level_players import create_level_player
-from predicators.structs import Dataset, Object, State, Type
+from predicators.structs import Action, Dataset, Object, State, Type
 from tests.approaches.test_agent_continual_approach import _bare_arm_flags
 from tests.approaches.test_agent_continual_direct_approach import _call, \
     _config, _result
@@ -250,10 +257,19 @@ def test_translation_between_tracked_and_true_states(tmp_path: Any) -> None:
         assert obj.type.name == "robot" or "r" not in obj.type.feature_names
 
 
-def test_empiric_agent_models_from_frames(tmp_path: Any) -> None:
+@pytest.mark.parametrize("history", [False, True])
+def test_empiric_agent_models_from_frames(tmp_path: Any,
+                                          history: bool) -> None:
     """A scripted agent writes its perception and its scene; its states then
     hold tracked poses, and a rehearsal runs in its scene."""
     env = _domino(tmp_path)
+    utils.update_config({"continual_rgbd_history": history})
+    tracker = TRACKER
+    if history:
+        # The hand "holds" what the last command says.
+        tracker = TRACKER.replace("previous):", "previous, history):").replace(
+            '"height": 0.15}', '"height": 0.15, "is_held": float('
+            'bool(history and history[-1].skill))}')
     approach: Any = create_approach("agent_continual_from_assets",
                                     env.predicates,
                                     get_gt_options(env.get_name()), env.types,
@@ -273,7 +289,7 @@ def test_empiric_agent_models_from_frames(tmp_path: Any) -> None:
             f.write("x = 1")
         assert "no function `track`" in _python(approach, "print(1)")
         with open(path, "w", encoding="utf-8") as f:
-            f.write(TRACKER)
+            f.write(tracker)
         assert "is in use" in _python(approach, "print(1)")
         init = approach._train_tasks[0].init
         names = [o.name for o in init if o.type.name == "domino"]
@@ -290,6 +306,12 @@ def test_empiric_agent_models_from_frames(tmp_path: Any) -> None:
         _call(approach, "skills_execute_plan", plan="Wait(robot:robot)[3]")
         states = approach._online_trajectories[0].states
         assert len(states) == 4
+        status = approach._perception_status()
+        assert ("is_held on 3 frames, first at level 1, episode 0, step 1: "
+                "1 with them, 0 without" in status) == history, status
+        assert ("is_seen" in states[-1].get_objects(
+            next(o.type for o in states[-1]
+                 if o.type.name == "domino"))[0].type.feature_names) == history
         assert all("yaw" in o.type.feature_names for o in states[-1]
                    if o.type.name == "domino")
         # An unmet outcome says that the agent's own tracks judged it.
@@ -314,6 +336,9 @@ def test_empiric_agent_models_from_frames(tmp_path: Any) -> None:
     prompt = approach._play_system_prompt()
     assert "./perception.py" in prompt and "manifest" not in prompt
     assert "You choose which features to use" in prompt
+    assert ("previous, history):" in prompt) == history
+    assert ("OpenCV" in prompt) == history
+    assert "HISTORY_ARG" not in prompt
     assert "they can be wrong" in prompt
     assert "switch states and the robot's own state are exact" not in prompt
 
@@ -380,3 +405,162 @@ def test_memory_redraws_start_from_the_tracks() -> None:
     run._rgbd, run._redraw_tracker_key = None, None
     ContinualRun.memory_noise_note(cast(Any, run), 1)
     assert fed == [0.0, 1.0, 2.0]
+
+
+def _seen(pixels: int, far: int = 0) -> List[rgbd_tools.View]:
+    """One camera whose mask gives object 2 ``pixels`` pixels."""
+    mask = np.zeros((40, 40), dtype=int)
+    mask.ravel()[:pixels] = 2
+    return [
+        rgbd_tools.View("camera0", np.full((40, 40, 3), far, dtype=np.uint8),
+                        np.ones((40, 40), dtype=np.float32), mask, np.eye(3),
+                        np.eye(4))
+    ]
+
+
+def _episode_frames(tmp_path: Any, pixels: List[int]) -> List[Frame]:
+    """Stored frames of one widget with these pixel counts."""
+    frames = []
+    for step, count in enumerate(pixels):
+        view, = _seen(count, step)
+        path = str(tmp_path / f"{step}.npz")
+        np.savez(path,
+                 cameras=np.array([view.camera]),
+                 rgb=view.rgb[None],
+                 depth_mm=(view.depth[None] * 1000).astype(np.uint16),
+                 mask=view.mask[None],
+                 intrinsics=view.intrinsics[None],
+                 camera_to_world=view.camera_to_world[None])
+        frames.append(
+            Frame([view], {"a": 2}, {"x": float(step)}, {"a": "widget"}, path))
+    return frames
+
+
+def _run_tracks(code: str, frames: List[Frame]) -> PoseTracks:
+    tracks = PoseTracks(Perception(code, ["widget"]))
+    commands = [
+        Command(np.array([10.0 * k]), {
+            "name": "Pick",
+            "objects": ["a"],
+            "params": [],
+            "start": 0
+        }) for k in range(len(frames))
+    ]
+    for step in range(len(frames)):
+        tracks.poses(0, 0, step, frames.__getitem__, commands.__getitem__)
+    return tracks
+
+
+def test_history_holds_the_earlier_steps_only(tmp_path: Any) -> None:
+    """``track`` reads each earlier step's images, readings, action and result,
+    and nothing of a later step."""
+    utils.reset_config({"continual_rgbd_history": True})
+    code = ("FEATURES = {'widget': ['steps', 'image', 'x_before', 'told', "
+            "'own']}\n"
+            "def track(views, mask_ids, robot, previous, history):\n"
+            "    last = history[-1] if history else None\n"
+            f"    out = dict({_POSE}, steps=len(history), image=0, x_before=0,"
+            " told=0, own=0)\n"
+            "    if last:\n"
+            "        assert last.result == previous\n"
+            "        assert not last.views[0].rgb.flags.writeable\n"
+            "        action = last.action\n"
+            "        out.update(image=last.views[0].rgb.max(),\n"
+            "                   x_before=last.robot['x'],\n"
+            "                   told=-1 if action is None else action[0],\n"
+            "                   own=last.result['a']['steps'])\n"
+            "        assert last.skill is None or last.skill == {\n"
+            "            'name': 'Pick', 'objects': ['a'], 'params': []}\n"
+            "        last.result['a']['steps'] = 99\n"
+            "    return {'a': out}")
+    tracks = _run_tracks(code, _episode_frames(tmp_path, [900] * 4))
+    assert not tracks.failures, tracks.last_failure
+    last = tracks.poses(0, 0, 3, lambda k: _FRAME)["a"]
+    assert (last["steps"], last["image"], last["x_before"], last["told"],
+            last["own"]) == (3, 2, 2, 20, 2)
+    # Without the setting the function keeps its four arguments.
+    utils.reset_config({})
+    old = Perception(
+        "def track(views, mask_ids, robot, previous):\n"
+        f"    return {{'a': {_POSE}}}", ["widget"])
+    assert "is_seen" not in old.poses(_FRAME, None)["a"]
+    assert "is_seen" not in tracked_type(Type("widget",
+                                              ["mask_id"])).feature_names
+
+
+def test_unseen_comes_from_the_mask(tmp_path: Any) -> None:
+    """The harness marks an object that the masks almost never show, whatever
+    the agent's code returns; an object that is always small is seen."""
+    utils.reset_config({"continual_rgbd_history": True})
+    code = ("def track(views, mask_ids, robot, previous, history):\n"
+            f"    return {{'a': dict({_POSE}, is_seen=1.0)}}")
+    tracks = _run_tracks(code, _episode_frames(tmp_path, [900, 29, 30, 0]))
+    seen = [p["a"]["is_seen"] for p in tracks._tracks[(0, 0)].poses]
+    assert seen == [1.0, 0.0, 1.0, 0.0] and tracks.unseen == {"a": 2}
+    assert not tracks._blind_tracks
+    tracks = _run_tracks(code, _episode_frames(tmp_path, [20, 12, 1, 0]))
+    seen = [p["a"]["is_seen"] for p in tracks._tracks[(0, 0)].poses]
+    assert seen == [1.0, 1.0, 0.0, 0.0]
+    with pytest.raises(PerceptionError, match="is_seen"):
+        Perception(code + "\nFEATURES = {'widget': ['is_seen']}", ["widget"])
+
+
+def test_values_that_come_from_the_actions_are_named(tmp_path: Any) -> None:
+    """A value that the images do not give is found by a second run without the
+    actions, for objects in view only."""
+    utils.reset_config({"continual_rgbd_history": True})
+    code = ("def track(views, mask_ids, robot, previous, history):\n"
+            "    held = bool(history and history[-1].skill)\n"
+            f"    return {{'a': dict({_POSE}, is_held=held, x=0.1 + 0.001 * "
+            "held, yaw=0.5 * held)}")
+    frames = _episode_frames(tmp_path, [900, 900, 900, 0])
+    tracks = _run_tracks(code, frames)
+    assert {k: v[0]
+            for k, v in tracks.from_actions.items()} == {
+                "a.is_held": 2,
+                "a.orientation": 2
+            }
+    status = _history_status(tracks)
+    assert "a.is_held on 2 frames, first at level 1, episode 0, step 1: " \
+        "1 with them, 0 without" in status
+    assert "a on 1 frames" in status
+    # A file that cannot run without them is told so.
+    tracks = _run_tracks(
+        "def track(views, mask_ids, robot, previous, history):\n"
+        "    if history:\n        history[-1].action[0]\n"
+        f"    return {{'a': {_POSE}}}", frames)
+    assert not tracks.failures and tracks.blind_failures == 3
+    assert "failed on 3 frames" in _history_status(tracks)
+
+
+def test_the_loss_leaves_unseen_values_out() -> None:
+    """The guess for an object that no camera sees adds no residual, sets no
+    scale and is no surprise."""
+    utils.reset_config({"continual_rgbd_history": True})
+    typ = tracked_type(Type("widget", ["mask_id"]))
+    obj = Object("a", typ)
+
+    def state(x: float, seen: float) -> State:
+        values = dict.fromkeys(typ.feature_names, 0.0)
+        values.update(x=x, is_seen=seen)
+        return State({obj: np.array([values[f] for f in typ.feature_names])})
+
+    states = [state(0.0, 1), state(0.1, 1), state(9.0, 0), state(0.3, 1)]
+    actions = [Action(np.zeros(1, dtype=np.float32))] * 3
+    scope = {"widget": ["x"]}
+    assert is_unseen(states[2], obj) and not is_unseen(states[1], obj)
+    scaling = compute_residual_scaling([(states, actions)], scope)
+    assert scaling.scales[("widget", "x")] == pytest.approx(0.3, abs=0.05)
+    replay = [state(0.1, 1), state(0.2, 1), state(0.3, 1)]
+    with patch.object(rollout_objective,
+                      "rollout_states",
+                      side_effect=lambda *a, **k: replay):
+        found = rollout_objective.step_residuals(object(), (states, actions),
+                                                 {}, scope, [])
+    assert found is not None and [r.step for r in found] == [0, 2]
+    assert all(abs(r.residual) < 1e-9 for r in found)
+    noise = ObservationNoise.from_cfg()
+    draws = [state(0.1, 1), state(0.11, 1)]
+    assert check_prediction(states[1], draws, scope, noise) is not None
+    assert check_prediction(states[2], draws, scope, noise) is None
+    assert not moving_feature_scope([(states[1:3], [])])

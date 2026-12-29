@@ -30,6 +30,36 @@ if TYPE_CHECKING:  # pragma: no cover
 else:
     _Base = object
 
+# How many entries a line of the status names.
+_NAMED = 6
+
+
+def _history_status(tracks: PoseTracks) -> str:
+    """Which objects were out of sight, and which values come from the actions
+    and not from the images."""
+    status = ""
+    if tracks.unseen:
+        listed = ", ".join(f"{name} on {count} frames"
+                           for name, count in sorted(tracks.unseen.items()))
+        status += (f" Out of sight (`is_seen` 0): {listed}; the fit leaves "
+                   "their values there out.")
+    if tracks.from_actions:
+        most = sorted(tracks.from_actions.items(),
+                      key=lambda item: (-item[1][0], item[0]))
+        listed = "; ".join(f"{name} on {count} frames, first at {first}"
+                           for name, (count, first) in most[:_NAMED])
+        if len(most) > _NAMED:
+            listed += f"; and {len(most) - _NAMED} more"
+        status += (" WARNING: without the actions, `track` gives other values "
+                   f"for objects in view: {listed}. These values come from "
+                   "what the robot was told, not from the images; check them "
+                   "against the frames.")
+    if tracks.blind_failures:
+        status += (" WARNING: without the actions, `track` failed on "
+                   f"{tracks.blind_failures} frames, so its values there "
+                   "could not be checked.")
+    return status
+
 
 class RGBDPerceptionMixin(_Base):
     """Tracks objects with the agent's own code."""
@@ -157,6 +187,7 @@ class RGBDPerceptionMixin(_Base):
                 status += (f" It failed on {tracks.failures} frames, last at "
                            f"{tracks.last_failure}; the features of the "
                            "frame before stand there.")
+            status += _history_status(tracks)
         if self._perception_problem:
             status += (" The file as it is now was refused: "
                        f"{self._perception_problem}.")
