@@ -70,8 +70,8 @@ def test_a_reading_is_inside_outside_wide_or_unpredicted() -> None:
 
 def test_no_check_on_an_object_out_of_sight() -> None:
     """What stands for an object that no camera sees is a guess, so it is
-    checked neither before nor after such a line; a camera agent is told
-    whose readings they are."""
+    checked neither before nor after such a line; a camera agent is told whose
+    readings they are."""
     seen_type = Type("ball", ["x", "is_seen"])
 
     def state(x: float, seen: float) -> State:
