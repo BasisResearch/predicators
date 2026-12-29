@@ -651,6 +651,46 @@ def test_the_prompt_says_a_passed_plan_must_win_for_real() -> None:
     utils.reset_config({})
 
 
+def test_the_prompt_tells_of_the_watched_quantities() -> None:
+    """Under continual_watched_quantities the prompt gains the section on them,
+    and under continual_watched_training_bar the bar with its numbers; nothing
+    else changes."""
+    config = {
+        "approach": "agent_continual_from_assets",
+        "continual_rehearsal_gate": True,
+        "continual_obs_noise_position": 0.005,
+        "belief_joint_draws": 16,
+        "continual_uncertainty_decisions": True,
+        "continual_training_whole_plan_check": True,
+    }
+    tools = ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES)
+
+    def prompt(**overrides: Any) -> str:
+        utils.reset_config({**config, **overrides})
+        return play_prompts.build_play_system_prompt(tools)
+
+    without = prompt()
+    assert "Watched quantities" not in without
+    shown = prompt(continual_watched_quantities=True)
+    start = shown.index("### Watched quantities")
+    last = "and fit again."
+    end = shown.index(last, start) + len(last) + 1
+    assert "`watch {ball.x, ball.y}`" in shown[start:end]
+    assert "last 5 different motions" not in shown
+    assert " ".join((shown[:start] + shown[end:]).split()) == \
+        " ".join(without.split())
+    held = prompt(continual_watched_quantities=True,
+                  continual_watched_training_bar=True,
+                  continual_watched_bar_motions=4)
+    assert ("your model must have predicted your last 4 different motions of "
+            "the goal's objects, with at most 1 missed.") in held
+    assert "moves at least 0.05 in a real line" in held
+    assert not re.search(r"__[A-Z][A-Z0-9_]*__", held)
+    # The bar alone, without the quantities, adds nothing.
+    assert prompt(continual_watched_training_bar=True) == without
+    utils.reset_config({})
+
+
 def test_the_learn_prompt_names_no_share_of_the_steps() -> None:
     """Under continual_training_learn_prompt the agent hears what a failing
     plan calls for, and of no share of the run's steps that lets one pass or
