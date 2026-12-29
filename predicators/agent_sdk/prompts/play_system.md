@@ -352,6 +352,13 @@ A request of `Wait` lines alone passes.
 Each refusal names the draws it is about with their parameter values.
 A failed rule points to the plan, the model or the condition: read what differs in the named draws before you choose which to change.
 
+<!-- section: least_margin -->
+Find the quantity your plan has the least margin on, such as a position, a tilt, a clearance or the highest point of a motion.
+Write a predicate that is true only near the values the draws give it.
+A predicate reads one observation, so put a quantity that peaks while a skill runs in a `during {...}` condition.
+Check it before any step you can't undo.
+If it fails, the model is wrong there: repair it before you go on.
+
 <!-- section: plan_function -->
 ### A plan that reacts: rehearse a plan function
 
@@ -441,24 +448,15 @@ When you cannot test a condition, say why, and how far your tests went, in a dic
 That a milder test did not show it is not a reason.
 The conditions must also agree with how your episodes ended.
 
-<!-- section: watched_quantities -->
-### Watched quantities
-
-A plan line may end with `watch {object.feature, ...}`, for example `watch {ball.x, ball.y}`.
-Name the few numbers your plan depends on at the end of that line: where a thing must stop, how high it must rise.
-You give the names only.
-The range of each comes from the draws of the line's rehearsal.
-After the real line you see the reading against that range.
+<!-- section: prediction_range_check -->
+The same check also compares each real line with the plain range of its rehearsal's draws, on those features and on the positions of the goal's objects.
 OUTSIDE means the reading is beyond every draw.
 WIDE means the draws do not say where the quantity ends.
-Both mean your model does not predict this motion, also when your predicates still hold.
-All draws share your model's form, so they can agree with each other and be wrong together.
-Then change the form or measure what is wide, and fit again.
+Both mean your model does not predict this motion, also when your predicates still hold: all draws share your model's form, so they can agree with each other and be wrong together.
 
-<!-- section: watched_training_bar -->
+<!-- section: prediction_training_bar -->
 Before the first test level opens, your model must have predicted your last __MOTIONS__ different motions of the goal's objects, with at most __MISSES__ missed.
 A motion counts when an object of the goal moves at least __MIN_MOTION__ in a real line that you rehearsed.
-Its position is read after every such line, named or not.
 Repeats of one motion count once.
 
 <!-- section: training_play_passed -->

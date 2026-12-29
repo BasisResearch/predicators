@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from predicators import utils
-from predicators.agent_sdk import belief_probe
+from predicators.agent_sdk import belief_probe, prediction_range
 from predicators.agent_sdk.arms import ARM_SETTINGS, JOINT_BELIEF
 from predicators.agent_sdk.belief_probe import BeliefProbe
 from predicators.agent_sdk.sandbox_setup import trajectories_path
@@ -1618,3 +1618,87 @@ def test_a_win_opens_the_next_level_without_the_check(tmp_path: Any) -> None:
         assert "[check]" not in run.messages[-1]
         level = card.levels[0]
         assert level.won and not level.held and level.steps == 2
+
+
+def _range_checks(missed: int = 0) -> List[prediction_range.Check]:
+    """Five different motions of a goal object, the newest ``missed`` of them
+    outside their draws."""
+    checks = []
+    for k in range(5):
+        end = 0.1 * 2**k
+        bad = k >= 5 - missed
+        checks.append(
+            prediction_range.Check(
+                "line 1 (Roll)", "ball.x", 0.0, end + (0.02 if bad else 0.0),
+                end, end, 16,
+                prediction_range.OUTSIDE if bad else prediction_range.INSIDE,
+                True))
+    return checks
+
+
+def test_a_won_training_level_waits_for_predicted_motions(
+        tmp_path: Any) -> None:
+    """Under continual_prediction_training_bar the last training level also
+    waits until the newest different motions were predicted; a passing plan
+    alone does not open the test level, and the fifth good motion does."""
+
+    def wins(run: _HeldRun) -> None:
+        out = run.win()
+        assert "[check] You have won this level" in out
+        assert "has not yet predicted enough" in out
+        assert "0 of the 5 needed different motions" in out
+        run.rehearse(16)
+        ctx = run.approach._tool_context  # pylint: disable=protected-access
+        ctx.range_checks.extend(_range_checks(missed=2))
+        out = run.call("give_up", note="enough")
+        assert "2 of your last 5 checked motions were not predicted" in out
+
+    def predicts(run: _HeldRun) -> None:
+        assert "were not predicted" in run.messages[-1]
+        ctx = run.approach._tool_context  # pylint: disable=protected-access
+        ctx.range_checks.extend(_range_checks())
+        assert "One passed: write your notes and stop" in run.call(
+            "env_observe")
+
+    def next_level(run: _HeldRun) -> None:
+        assert "[level] 2/2" in run.messages[-1]
+        assert "[untested]" not in run.messages[-1]
+        run.call("give_up", note="done")
+
+    run = _HeldRun(tmp_path, [wins, predicts, next_level],
+                   continual_prediction_range_check=True,
+                   continual_prediction_training_bar=True,
+                   continual_max_idle_rounds=5)
+    card = run.run.run()
+    assert len(run.messages) == 3 and card.end_note == "done"
+    level = card.levels[0]
+    assert level.won and not level.held
+    assert not level.opened_untested and not level.opened_unproven
+
+
+def test_unpredicted_motions_open_the_level_when_the_hold_ends(
+        tmp_path: Any) -> None:
+    """The hold's own limit also ends the wait for predicted motions, and the
+    test level says what was left."""
+
+    def wins(run: _HeldRun) -> None:
+        run.win()
+        run.rehearse(16)
+        out = run.call("env_observe")
+        assert "a whole plan passed, but this is still open: 0 of the 5 " \
+            "needed different motions were checked" in out
+
+    def next_level(run: _HeldRun) -> None:
+        assert "[level] 2/2" in run.messages[-1]
+        assert "[untested]" in run.messages[-1]
+        assert "0 of the 5 needed different motions" in run.messages[-1]
+        run.call("give_up", note="done")
+
+    run = _HeldRun(tmp_path, [wins, next_level],
+                   continual_prediction_range_check=True,
+                   continual_prediction_training_bar=True,
+                   continual_training_hold_step_share=1e-6,
+                   continual_max_idle_rounds=5)
+    card = run.run.run()
+    assert "0 of the 5 needed" in card.levels[0].opened_untested
+    assert card.end_note == "done"
