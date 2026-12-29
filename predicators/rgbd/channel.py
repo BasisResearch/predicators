@@ -18,7 +18,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Sequence, Set, Tuple
 import numpy as np
 import pybullet as p
 
-from predicators.observation_noise import EXACT_TYPES
+from predicators.observation_noise import EXACT_TYPES, SEEN_FEATURE
 from predicators.run.recording import sanitize_state
 from predicators.settings import CFG
 from predicators.structs import Object, ParameterizedOption, State, Type
@@ -94,7 +94,9 @@ def tracked_type(typ: Type, own: Sequence[str] = ()) -> Type:
     pose the arm's perception gives and the arm's ``own`` features."""
     if typ.name in EXACT_TYPES:
         return typ
-    return Type(typ.name, [*POSE_FEATURES, HELD_FEATURE, MASK_FEATURE, *own],
+    seen = (SEEN_FEATURE, ) if CFG.continual_rgbd_history else ()
+    return Type(typ.name,
+                [*POSE_FEATURES, HELD_FEATURE, MASK_FEATURE, *seen, *own],
                 angular_features=("roll", "pitch", "yaw"))
 
 

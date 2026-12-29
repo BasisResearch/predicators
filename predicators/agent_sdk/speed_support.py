@@ -8,6 +8,7 @@ that had other switches on.
 import math
 from typing import Dict, FrozenSet, Iterator, List, Sequence, Set, Tuple
 
+from predicators.observation_noise import SEEN_FEATURE
 from predicators.structs import Object, State
 
 # Speeds are read over this many steps: an observed position carries noise
@@ -41,6 +42,8 @@ def switch_features(trajectories: Sequence[Sequence[State]]) -> SwitchFeatures:
                 if obj.type.name == "robot":
                     continue
                 for feature in obj.type.feature_names:
+                    if feature == SEEN_FEATURE:
+                        continue
                     key = (obj.type.name, feature)
                     value = float(state.get(obj, feature))
                     seen.setdefault(key, set()).add(value)
