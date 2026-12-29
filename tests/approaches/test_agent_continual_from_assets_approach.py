@@ -620,6 +620,76 @@ def test_scene_base_offers_engine_materials(tmp_path: Any) -> None:
     assert dynamics(jug)[7] == pytest.approx(0.6)
 
 
+@pytest.mark.parametrize("values_first", [True, False])
+def test_support_material_leaves_observed_static_bodies(
+        tmp_path: Any, values_first: bool) -> None:
+    """A declared support material is set on the static bodies no observed
+    object names, and never on a static body an observed object names.
+
+    A rehearsal and a fit set a draw's values on a world that has set no
+    state yet, so no object is bound to its body then. The observed body
+    must keep the scene's own value in that order too, and that value
+    must stay the one a later default restores.
+    """
+    _config(tmp_path, **_arm_flags())
+    env = create_new_env("pybullet_boil", do_cache=False, use_gui=False)
+    init = env.get_train_tasks()[0].task.init
+    names = [o.name for o in init if o.type.name != "robot"]
+    burner = next(o for o in init if o.type.name == "burner")
+    base: Any = scene_base_class("pybullet_boil", env.types, str(tmp_path))
+
+    class Scene(base):  # type: ignore[misc,valid-type]
+        """A burner as a static box with a friction of the scene's own."""
+        AGENT_PARAM_SPECS = [
+            ParamSpec("support_lateral_friction", 0.9, lo=0.1, hi=1.5)
+        ]
+
+        @classmethod
+        def initialize_pybullet(cls, using_gui: bool) -> Any:
+            client, robot, bodies = super().initialize_pybullet(using_gui)
+            box = p.createCollisionShape(p.GEOM_BOX,
+                                         halfExtents=[0.03] * 3,
+                                         physicsClientId=client)
+            for name in names:
+                bodies[name] = None
+            bodies[burner.name] = p.createMultiBody(0.0,
+                                                    box,
+                                                    physicsClientId=client)
+            p.changeDynamics(bodies[burner.name],
+                             -1,
+                             lateralFriction=0.3,
+                             physicsClientId=client)
+            return client, robot, bodies
+
+    world = Scene(use_gui=False, skip_residual_dynamics=False)
+    client = world._physics_client_id
+    body = world._scene_bodies[burner.name]
+
+    def friction(body_id: int) -> float:
+        return p.getDynamicsInfo(body_id, -1, physicsClientId=client)[1]
+
+    draw = {"support_lateral_friction": 1.2}
+    if values_first:
+        world.apply_physical_param_overrides(draw)
+        assert friction(body) == pytest.approx(0.3)
+        world._set_state(init)
+    else:
+        world._set_state(init)
+        world.apply_physical_param_overrides(draw)
+    support = world._materials()[0]["support"]
+    assert support and body not in support
+    assert [friction(b)
+            for b in support] == pytest.approx([1.2] * len(support))
+    assert friction(body) == pytest.approx(0.3)
+    assert world._body_baseline[(body, "lateral_friction")] == \
+        pytest.approx(0.3)
+    # The burner's own material is a parameter of its own.
+    world.apply_physical_param_overrides({"burner_lateral_friction": 0.6})
+    assert friction(body) == pytest.approx(0.6)
+    assert [friction(b)
+            for b in support] == pytest.approx([1.2] * len(support))
+
+
 def test_scene_reads_roll_pitch_yaw_as_one_rotation() -> None:
     """A body's (roll, pitch, yaw) read back on the other Euler branch near
     pitch -pi/2 is the same pose to a scene, where an axis-by-axis check sees a
