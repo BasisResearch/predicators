@@ -1061,8 +1061,8 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
 
         An assembly is dropped when no block of it is held and its
         centre is more than ``DROP_BREAK_HEIGHT`` below where it was let
-        go (or below its highest point since), whether it
-        lands flat or tips.
+        go (or below its highest point since), whether it lands flat or
+        tips.
         """
         if not CFG.bridge_drop_breaks:
             return
