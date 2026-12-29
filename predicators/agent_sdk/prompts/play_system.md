@@ -441,6 +441,26 @@ When you cannot test a condition, say why, and how far your tests went, in a dic
 That a milder test did not show it is not a reason.
 The conditions must also agree with how your episodes ended.
 
+<!-- section: watched_quantities -->
+### Watched quantities
+
+A plan line may end with `watch {object.feature, ...}`, for example `watch {ball.x, ball.y}`.
+Name the few numbers your plan depends on at the end of that line: where a thing must stop, how high it must rise.
+You give the names only.
+The range of each comes from the draws of the line's rehearsal.
+After the real line you see the reading against that range.
+OUTSIDE means the reading is beyond every draw.
+WIDE means the draws do not say where the quantity ends.
+Both mean your model does not predict this motion, also when your predicates still hold.
+All draws share your model's form, so they can agree with each other and be wrong together.
+Then change the form or measure what is wide, and fit again.
+
+<!-- section: watched_training_bar -->
+Before the first test level opens, your model must have predicted your last {motions} different motions of the goal's objects, with at most {misses} missed.
+A motion counts when an object of the goal moves at least {min_motion} in a real line that you rehearsed.
+Its position is read after every such line, named or not.
+Repeats of one motion count once.
+
 <!-- section: training_play_passed -->
 That plan must then also win for real: `play_passed_plan` resets the level and plays it from the start.
 If it does not win, your model is wrong about that plan: the recording is kept, so update your model with it and rehearse again.

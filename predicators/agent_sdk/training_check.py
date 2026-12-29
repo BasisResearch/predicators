@@ -20,6 +20,7 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, \
 
 import numpy as np
 
+from predicators.agent_sdk import watched
 from predicators.agent_sdk.tools.context import StartRehearsal, ToolContext
 from predicators.settings import CFG
 from predicators.structs import State
@@ -313,12 +314,29 @@ def shortfall(ctx: ToolContext) -> Optional[str]:
                           "current model.")
 
 
-def untested_conditions(ctx: ToolContext) -> str:
-    """The agent's conditions that still hold the won training level in
-    progress; empty when none does."""
-    if ctx.goal_conditions_provider is None:
+def watched_shortfall(ctx: ToolContext) -> str:
+    """What the bar on the watched quantities still asks of the won training
+    level in progress (``continual_watched_training_bar``); empty when it is
+    met, off, or the level is not the last training level."""
+    if not (CFG.continual_watched_quantities and
+            CFG.continual_watched_training_bar and ctx.watched_bar_applies):
         return ""
-    return ctx.goal_conditions_provider().short()
+    if not ctx.watched_loaded:
+        # A resumed run starts with the checks its log holds.
+        ctx.watched_loaded = True
+        if not ctx.watched_checks:
+            ctx.watched_checks.extend(watched.load(ctx.log_dir))
+    return watched.shortfall(ctx.watched_checks)
+
+
+def untested_conditions(ctx: ToolContext) -> str:
+    """The agent's conditions, and the bar on its watched quantities, that
+    still hold the won training level in progress; empty when none does."""
+    parts = []
+    if ctx.goal_conditions_provider is not None:
+        parts.append(ctx.goal_conditions_provider().short())
+    parts.append(watched_shortfall(ctx))
+    return "; ".join(part for part in parts if part)
 
 
 def missing(ctx: ToolContext) -> Optional[str]:
@@ -332,6 +350,13 @@ def missing(ctx: ToolContext) -> Optional[str]:
         text = ctx.goal_conditions_provider().message()
         if text is not None:
             return text
+    short = watched_shortfall(ctx)
+    if short:
+        return ("Your model has not yet predicted enough of this level's "
+                f"motions: {short}. While this level is held, reset it, "
+                "rehearse and run motions of the goal's objects that differ "
+                "from each other, and repair the model where a reading "
+                "falls outside its range.")
     return _plan_missing(ctx)
 
 

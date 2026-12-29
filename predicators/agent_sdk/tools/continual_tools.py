@@ -20,14 +20,15 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Iterator, \
 import numpy as np
 
 from predicators import utils
-from predicators.agent_sdk import last_try, training_check
+from predicators.agent_sdk import last_try, training_check, watched
 from predicators.agent_sdk.plan_function import PlanRun, PlanView
 from predicators.agent_sdk.predictive_check import check_prediction, \
     point_predicts
 from predicators.agent_sdk.primitive_policy import primitive_action, \
     primitive_observation
 from predicators.agent_sdk.rollout_probe import _grounded_steps
-from predicators.agent_sdk.sketch_parsing import parse_sketch_from_text
+from predicators.agent_sdk.sketch_parsing import parse_sketch_from_text, \
+    parse_watch_annotations
 from predicators.agent_sdk.sketch_types import SketchStep
 from predicators.agent_sdk.tools.context import LiveRehearsal, StartPlay, \
     ToolContext, kept_draws_needed, unrunnable_share
@@ -104,14 +105,23 @@ CONDITION_GRAMMAR = (
     "and `during {...}` conditions and the `-> {...}` expected outcome are "
     "optional.")
 
+WATCH_GRAMMAR = (
+    " A line may also carry `watch {object.feature, ...}`: the numbers your "
+    "plan depends on at the end of that line. After the real line you see "
+    "each against the range of its rehearsal's draws.")
+
 
 def plan_grammar() -> str:
     """The plan line syntax an arm is told: with the start and during
-    conditions where the arm's plans carry them."""
+    conditions where the arm's plans carry them, and the watched quantities
+    under ``continual_watched_quantities``."""
+    grammar = GRAMMAR
     if CFG.continual_plan_conditions_required or \
             CFG.continual_plan_conditions_strict:
-        return CONDITION_GRAMMAR
-    return GRAMMAR
+        grammar = CONDITION_GRAMMAR
+    if CFG.continual_watched_quantities:
+        grammar += WATCH_GRAMMAR
+    return grammar
 
 
 @dataclass
@@ -210,7 +220,7 @@ def _hold_over_text(ctx: ToolContext) -> str:
                 "write your notes and stop, and the next level opens.")
     if training_check.shortfall(ctx) is None:
         return ("[check] You have won this level and a whole plan passed, but "
-                "conditions of yours are still untested: "
+                "this is still open: "
                 f"{training_check.untested_conditions(ctx)}. {share} of the "
                 "run's steps are used, so no more real steps are possible "
                 "here. Write your notes and stop, and the next level opens.")
@@ -399,6 +409,8 @@ def parse_plan_lines(
         strict=True)
     if not steps:
         raise ValueError("no skill line parsed. " + plan_grammar())
+    # A misspelt watched quantity stops the request before it is charged.
+    parse_plan_watched(text, ctx, task)
     out = []
     for step in steps:
         dim = int(np.prod(step.option.params_space.shape))
@@ -445,6 +457,22 @@ def parse_plan_conditions(
                    frozenset(step.during_atoms or ()),
                    frozenset(step.during_neg_atoms or ())) for step in steps
     ]
+
+
+def parse_plan_watched(text: str, ctx: ToolContext,
+                       task: Task) -> List[List[str]]:
+    """The quantities each line of plan text names in ``watch {...}``, parallel
+    to :func:`parse_plan_lines`'s lines; no names unless
+    ``continual_watched_quantities`` is on.
+
+    Raises ``ValueError`` on a name that is no feature of an object.
+    """
+    found = parse_watch_annotations(text, {o.name for o in ctx.options})
+    if not CFG.continual_watched_quantities:
+        return [[] for _ in found]
+    for names in found:
+        watched.resolve(names, task.init)
+    return found
 
 
 # Two plan lines name the same request when their parameters agree to
@@ -1441,6 +1469,54 @@ def build_continual_tools(
                          _raise_doubt(rehearsal, summary))
         return ("\n" + "\n".join(notes)) if notes else ""
 
+    def _watched_note(text: str, match: Optional[_RehearsalMatch],
+                      progress: ExecutionProgress) -> str:
+        """Under ``continual_watched_quantities``: each quantity the lines of
+        the request that just ran name in ``watch {...}``, read after its real
+        line and set against the draws of the request's rehearsal.
+
+        Under ``continual_watched_training_bar`` the position of each
+        object of the goal that moved is read too, named or not. A line
+        no rehearsal covers has no range and gets no check. The checks
+        of a training level are kept for the bar. Never raises, since
+        the lines have run and been charged.
+        """
+        if not CFG.continual_watched_quantities or match is None:
+            return ""
+        try:
+            obs = session.observe()
+            task = obs.level.task
+            goal_objects = {o.name for atom in task.goal for o in atom.objects}
+            named = parse_plan_watched(text, ctx, _level_task())
+            checks: List[watched.Check] = []
+            for index, skill in enumerate(progress.skills):
+                if index >= match.lines or index >= len(named):
+                    break
+                line = match.start + index
+                names = list(named[index])
+                if CFG.continual_watched_training_bar:
+                    names += watched.moved_positions(skill.before, skill.after,
+                                                     goal_objects, names)
+                if not names:
+                    continue
+                checks.extend(
+                    watched.line_checks(
+                        f"line {index + 1} ({skill.result.outcome.label})",
+                        names, skill.before, skill.after, [
+                            states[line] if line < len(states) else None
+                            for states in match.rehearsal.line_states
+                        ], goal_objects))
+            if not checks:
+                return ""
+            train = obs.level.split == "train"
+            if train:
+                ctx.watched_checks.extend(checks)
+            watched.log(ctx.log_dir, checks, train, obs.ledger.level_index)
+            return "\n" + watched.note(checks)
+        except Exception:  # pylint: disable=broad-except
+            logging.exception("Watched-quantity check failed")
+            return ""
+
     def _current_program() -> Optional[str]:
         """The fitted program the joint draws come from now, or None."""
         provider = ctx.prediction_basis_provider
@@ -2264,6 +2340,7 @@ def build_continual_tools(
                 _skill_reporter(lines))
             text = "\n".join(lines[:1] + left_out) + _condition_note(
                 scored, progress) + _prediction_note(scored, progress)
+            text += _watched_note(str(args.get("skill", "")), scored, progress)
             _advance_cursor(scored, len(parsed), progress)
             text = "\n".join(
                 [text, *_image_lines(f"invoke_{state.charged_calls:04d}")])
@@ -2370,6 +2447,8 @@ def build_continual_tools(
             lines.extend(left_out)
             checked = (_condition_note(scored, progress) +
                        _prediction_note(scored, progress))
+            checked += _watched_note(str(args.get("plan", "")), scored,
+                                     progress)
             _advance_cursor(scored, len(parsed), progress)
             if checked:
                 lines.append(checked.lstrip("\n"))

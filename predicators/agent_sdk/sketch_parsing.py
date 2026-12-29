@@ -248,12 +248,16 @@ def strip_subgoal_annotations(text: str) -> str:
 # A `start {atoms}` or `during {atoms}` condition on a sketch step line: what
 # holds when the step starts and on every state while it runs. Stripped with
 # the subgoal annotation before the option-plan parser reads the line.
-_CONDITION_ANNOTATION_RE = re.compile(r'\s*\b(start|during)\s*\{([^}]*)\}')
+_CONDITION_ANNOTATION_RE = re.compile(
+    r'\s*\b(start|during|watch)\s*\{([^}]*)\}')
+# The condition that lists quantities, not atoms: `watch {obj.feature, ...}`
+# (agent_sdk/watched.py).
+_WATCH = "watch"
 
 
 def strip_condition_annotations(text: str) -> str:
-    """Remove ``start {atoms}`` and ``during {atoms}`` annotations from every
-    line."""
+    """Remove ``start {atoms}``, ``during {atoms}`` and ``watch {names}``
+    annotations from every line."""
     return _CONDITION_ANNOTATION_RE.sub('', text)
 
 
@@ -283,6 +287,8 @@ def parse_condition_annotations(
             continue
         found: Dict[str, Tuple[Set[GroundAtom], Set[GroundAtom]]] = {}
         for match in _CONDITION_ANNOTATION_RE.finditer(stripped):
+            if match.group(1) == _WATCH:
+                continue
             pos, neg = parse_atoms(match.group(2),
                                    predicates,
                                    objects,
@@ -290,6 +296,34 @@ def parse_condition_annotations(
             before = found.get(match.group(1), (set(), set()))
             found[match.group(1)] = (before[0] | pos, before[1] | neg)
         results.append(found)
+    return results
+
+
+def parse_watch_annotations(
+    text: str,
+    option_names: Set[str],
+) -> List[List[str]]:
+    """Extract the names in the ``watch {obj.feature, ...}`` annotations of
+    plan text.
+
+    Returns a list parallel to the option lines in ``text`` (the line
+    filter of ``parse_subgoal_annotations``): the names each line
+    carries, as written, empty for a line with none.
+    """
+    results: List[List[str]] = []
+    for line in text.split('\n'):
+        stripped = utils.strip_enumeration_prefix(line.strip())
+        if not stripped:
+            continue
+        first_token = stripped.split('(')[0]
+        if first_token not in option_names:
+            continue
+        results.append([
+            name.strip()
+            for match in _CONDITION_ANNOTATION_RE.finditer(stripped)
+            if match.group(1) == _WATCH for name in match.group(2).split(',')
+            if name.strip()
+        ])
     return results
 
 
