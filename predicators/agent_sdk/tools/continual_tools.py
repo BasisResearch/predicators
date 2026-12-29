@@ -1469,13 +1469,26 @@ def build_continual_tools(
             for index, skill in enumerate(progress.skills):
                 if index >= match.lines:
                     break
+                if skill.result.outcome.episode_state is not \
+                        EpisodeState.NOT_FINISHED:
+                    # The line stopped where the episode ended, and the
+                    # draws show the end of the whole line.
+                    break
                 line = match.start + index
+                # A draw that lost by this line did not reach its end as
+                # the real line did.
+                gone = {
+                    draw
+                    for draw, at in enumerate(match.rehearsal.lost_lines)
+                    if at is not None and at <= line
+                }
                 checks.extend(
                     prediction_range.line_checks(
                         f"line {index + 1} ({skill.result.outcome.label})",
                         features, skill.before, skill.after, [
-                            states[line] if line < len(states) else None
-                            for states in match.rehearsal.line_states
+                            None if draw in gone or line >= len(states) else
+                            states[line] for draw, states in enumerate(
+                                match.rehearsal.line_states)
                         ], goal_objects, ObservationNoise.from_cfg()))
             if not checks:
                 return ""
