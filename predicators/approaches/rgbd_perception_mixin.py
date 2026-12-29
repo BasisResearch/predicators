@@ -15,7 +15,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
 from predicators.agent_sdk.tools.sandbox_guard import model_file_import_refusal
-from predicators.observation_noise import EXACT_TYPES
+from predicators.observation_noise import EXACT_TYPES, fixed_objects
 from predicators.rgbd.channel import tracked_types
 from predicators.rgbd.perception import PERCEPTION_FILE, Perception, \
     PerceptionError, PoseTracks
@@ -127,7 +127,7 @@ class RGBDPerceptionMixin(_Base):
             names = {
                 typ.name
                 for typ in self._named_types if typ.name not in EXACT_TYPES
-            }
+            } | set(fixed_objects())
             perception = Perception(code, names, path)
             perception.poses(session.opening_frame(), None)
         except PerceptionError as e:

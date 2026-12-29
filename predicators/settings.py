@@ -630,6 +630,12 @@ class GlobalSettings:
     # without them, and the agent is told where an object in view differs.
     continual_rgbd_history = False
     continual_rgbd_unseen_pixels = 30
+    # Fixed parts of the world, such as "table", that the agent's object list
+    # names beside the objects, with a mask id as theirs. Only the agent's
+    # view has them: the skills, the goal and the win rule know nothing of
+    # them. An arm that tracks objects gives each a pose, and the one of an
+    # episode's first frame stands for the whole episode, without noise.
+    continual_rgbd_fixed_objects: List[str] = []
     continual_rgbd_num_cameras = 3
     continual_rgbd_width = 640
     continual_rgbd_height = 480
