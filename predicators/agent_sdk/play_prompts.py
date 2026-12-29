@@ -373,6 +373,9 @@ def build_play_system_prompt(tool_names: Sequence[str],
                 observations += "\n" + render("play_system",
                                               "rgbd_fixed_objects_tracked",
                                               names=fixed_names)
+            if CFG.continual_rgbd_mean_colour:
+                observations += "\n" + render("play_system",
+                                              "rgbd_mean_colour")
             if CFG.continual_rgbd_history:
                 observations += "\n\n" + render("play_system", "rgbd_history")
             if rule_facts:

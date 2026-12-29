@@ -274,7 +274,8 @@ def test_empiric_agent_models_from_frames(tmp_path: Any, history: bool,
         "continual_prediction_range_sigmas": 0.0,
         "belief_joint_draws": 2 if history else 0,
         "continual_rgbd_fixed_objects": fixed,
-        "continual_rgbd_scene_check": history
+        "continual_rgbd_scene_check": history,
+        "continual_rgbd_mean_colour": bool(fixed)
     })
     tracker = TRACKER
     scene = SCENE
@@ -398,6 +399,7 @@ def test_empiric_agent_models_from_frames(tmp_path: Any, history: bool,
     assert ("previous, history):" in prompt) == history
     assert ("OpenCV" in prompt) == history
     assert ("[scene check]" in prompt) == history
+    assert ("mean_red" in prompt) == bool(fixed)
     assert ("Fixed parts of the world in that list: `table`"
             in prompt) == bool(fixed)
     assert ("- Fixed parts (`table`)" in prompt) == bool(fixed)
@@ -469,6 +471,38 @@ def test_memory_redraws_start_from_the_tracks() -> None:
     run._rgbd, run._redraw_tracker_key = None, None
     ContinualRun.memory_noise_note(cast(Any, run), 1)
     assert fed == [0.0, 1.0, 2.0]
+
+
+def test_mean_colour_of_the_first_frame() -> None:
+    """The harness measures an object's colour on an episode's first frame and
+    keeps it; without the setting no state has it."""
+
+    def frame(red: int) -> Frame:
+        view = _seen(4)[0]
+        view.rgb[view.mask == 2] = (red, 51, 0)
+        return Frame([view], {"a": 2}, {"x": 0.0}, {"a": "widget"})
+
+    code = ("def track(views, mask_ids, robot, previous):\n"
+            f"    return {{'a': {_POSE}}}")
+    names = ("mean_red", "mean_green", "mean_blue")
+    for on in (False, True):
+        utils.reset_config({"continual_rgbd_mean_colour": on})
+        assert (set(names) <= set(
+            tracked_type(Type("widget", ["mask_id"])).feature_names)) == on
+        tracks = PoseTracks(Perception(code, ["widget"]))
+        # The object is brighter on the second frame.
+        found = [
+            tracks.poses(0, 0, k, lambda j: frame([102, 255][j]))["a"]
+            for k in range(2)
+        ]
+        if not on:
+            assert not set(names) & set(found[0])
+            continue
+        for pose in found:
+            assert [pose[f] for f in names] == pytest.approx([0.4, 0.2, 0.0])
+        with pytest.raises(PerceptionError, match="mean_red"):
+            Perception(code + "\nFEATURES = {'widget': ['mean_red']}",
+                       ["widget"])
 
 
 def _seen(pixels: int, far: int = 0) -> List[rgbd_tools.View]:

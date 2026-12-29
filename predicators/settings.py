@@ -708,6 +708,10 @@ class GlobalSettings:
     # them. An arm that tracks objects gives each a pose, and the one of an
     # episode's first frame stands for the whole episode, without noise.
     continual_rgbd_fixed_objects: List[str] = []
+    # The states of an arm that tracks objects also give each object the mean
+    # colour of its pixels (mean_red, mean_green, mean_blue, 0 to 1). It is
+    # measured on an episode's first frame and stands for the whole episode.
+    continual_rgbd_mean_colour = False
     # After an arm that models the scene loads a new version of its scene,
     # draw it from the real cameras and tell it where the depths differ from
     # the frame that opened the episode (predicators/rgbd/scene_check.py).

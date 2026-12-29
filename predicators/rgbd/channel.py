@@ -32,6 +32,9 @@ MASK_FEATURE = "mask_id"
 # pose of a frame it chose on the object, and whether the hand holds it.
 POSE_FEATURES = ("x", "y", "z", "roll", "pitch", "yaw")
 HELD_FEATURE = "is_held"
+# The mean colour of an object's pixels on an episode's first frame, 0 to 1
+# (continual_rgbd_mean_colour).
+_COLOUR_FEATURES = ("mean_red", "mean_green", "mean_blue")
 # Mask values with a fixed meaning; objects follow from _FIRST_OBJECT_ID.
 NO_OBJECT = 0
 ROBOT_ID = 1
@@ -115,14 +118,21 @@ def _fixed_types(types: Iterable[Type]) -> Set[Type]:
     return {Type(name, []) for name in names}
 
 
+def colour_features() -> Tuple[str, ...]:
+    """The colour features that the harness measures for each object."""
+    return _COLOUR_FEATURES if CFG.continual_rgbd_mean_colour else ()
+
+
 def tracked_type(typ: Type, own: Sequence[str] = ()) -> Type:
     """``typ`` for an arm that tracks objects: the robot's own type, or the
     pose the arm's perception gives and the arm's ``own`` features."""
     if typ.name in EXACT_TYPES:
         return typ
     seen = (SEEN_FEATURE, ) if CFG.continual_rgbd_history else ()
-    return Type(typ.name,
-                [*POSE_FEATURES, HELD_FEATURE, MASK_FEATURE, *seen, *own],
+    return Type(typ.name, [
+        *POSE_FEATURES, HELD_FEATURE, MASK_FEATURE, *seen, *colour_features(),
+        *own
+    ],
                 angular_features=("roll", "pitch", "yaw"))
 
 

@@ -973,6 +973,9 @@ Fixed parts of the world in that list: __NAMES__. They never move, no skill acts
 - Fixed parts (__NAMES__): your result on an episode's first frame stands for the whole episode, without noise, so measure each one well there, with its size as a feature of yours.
   Your model builds each one at that size, under its name. Leave them out of the features that the fit scores: they never change.
 
+<!-- section: rgbd_mean_colour -->
+- Every object also has `mean_red`, `mean_green` and `mean_blue`, which the harness measures: the mean colour of the object's pixels on the episode's first frame, from 0 to 1. They stay the same for the whole episode, so a colour that changes is yours to track. Light and shade change them a little between cameras and levels.
+
 <!-- section: rgbd_history -->
 `history` is the episode so far, oldest step first, and empty on the first frame.
 Each step has `views`, `mask_ids`, `robot`, `result` (the features that stand for it), `action` (the array the robot was commanded then, which led to the next frame) and `skill` (a dictionary with the `name`, `objects` and `params` behind that action, or `None`).

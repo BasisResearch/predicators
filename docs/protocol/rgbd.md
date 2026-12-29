@@ -58,6 +58,9 @@ With `continual_rgbd_history` (off by default) `track` has a fifth argument, `hi
   This doubles the tracking time of such a file.
 - The prompt names OpenCV, SciPy, scikit-learn and PyTorch.
 
+With `continual_rgbd_mean_colour` (off by default) every tracked object also has `mean_red`, `mean_green` and `mean_blue`, from 0 to 1.
+The harness measures them over the object's pixels on an episode's first frame, and they stand for the whole episode.
+
 With `continual_rgbd_scene_check` (off by default) the harness draws each new version of the agent's scene from the real cameras (`predicators/rgbd/scene_check.py`).
 It compares the depths with the frame that opened the episode, lists the largest places where they differ, and adds a picture to the tool's result.
 The robot is left out, and the heights of bodies that can move are not compared.

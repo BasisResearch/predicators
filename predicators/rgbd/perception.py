@@ -27,7 +27,8 @@ from scipy.spatial.transform import Rotation
 
 from predicators.observation_noise import SEEN_FEATURE, fixed_objects
 from predicators.rgbd import rgbd_tools, rule_facts
-from predicators.rgbd.channel import HELD_FEATURE, MASK_FEATURE, POSE_FEATURES
+from predicators.rgbd.channel import HELD_FEATURE, MASK_FEATURE, \
+    POSE_FEATURES, colour_features
 from predicators.settings import CFG
 
 PERCEPTION_FILE = "perception.py"
@@ -138,8 +139,8 @@ def _own_features(declared: Any,
                   known_types: Iterable[str]) -> Dict[str, Tuple[str, ...]]:
     """The agent's own features per type name, checked."""
     known = set(known_types)
-    reserved = _RESERVED | ({SEEN_FEATURE}
-                            if CFG.continual_rgbd_history else set())
+    reserved = _RESERVED | ({SEEN_FEATURE} if CFG.continual_rgbd_history else
+                            set()) | set(colour_features())
     if not isinstance(declared, Mapping):
         raise PerceptionError(f"`{_OWN_FEATURES}` is no dictionary")
     out = {}
@@ -345,6 +346,10 @@ class PoseTracks:
                 # A fixed part stands where the first frame showed it.
                 poses[name] = dict(previous[name])
             poses[name][HELD_FEATURE] = 0.0
+        if colour_features():
+            first = _mean_colours(frame) if previous is None else previous
+            for name, pose in poses.items():
+                pose.update({f: first[name][f] for f in colour_features()})
         if CFG.continual_rgbd_history:
             _mark_seen(poses, frame, track.most_pixels)
             # The next step reads the images from the file.
@@ -393,6 +398,18 @@ class PoseTracks:
                 **dict(zip("xyz", map(float, middle)))
             }
         return out
+
+
+def _mean_colours(frame: Frame) -> Poses:
+    """The mean colour of each object's pixels over all cameras, 0 to 1; 0 for
+    an object that no camera sees."""
+    out = {}
+    for name, mask_id in frame.mask_ids.items():
+        pixels = np.concatenate(
+            [view.rgb[view.mask == mask_id] for view in frame.views])
+        mean = pixels.mean(axis=0) / 255.0 if len(pixels) else np.zeros(3)
+        out[name] = dict(zip(colour_features(), map(float, mean)))
+    return out
 
 
 def _mark_seen(poses: Poses, frame: Frame, most_pixels: Dict[str,
