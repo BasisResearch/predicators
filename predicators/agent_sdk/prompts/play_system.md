@@ -525,8 +525,8 @@ All draws share your model's form, so they can agree with each other and be wron
 Then change the form or measure what is wide, and fit again.
 
 <!-- section: watched_training_bar -->
-Before the first test level opens, your model must have predicted your last {motions} different motions of the goal's objects, with at most {misses} missed.
-A motion counts when an object of the goal moves at least {min_motion} in a real line that you rehearsed.
+Before the first test level opens, your model must have predicted your last __MOTIONS__ different motions of the goal's objects, with at most __MISSES__ missed.
+A motion counts when an object of the goal moves at least __MIN_MOTION__ in a real line that you rehearsed.
 Its position is read after every such line, named or not.
 Repeats of one motion count once.
 
