@@ -17,15 +17,14 @@ mechanism. The agent can fit physical values with its own code.
 from __future__ import annotations
 
 import os
-import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from predicators import utils
 from predicators.agent_sdk.base_simulator_probe import \
     build_base_simulator_tool, supplied_scene_class
-from predicators.agent_sdk.sandbox_setup import GeneratedReference, \
-    ReferenceFiles, find_repo_root
+from predicators.agent_sdk.sandbox_setup import ReferenceFiles, \
+    write_reference_copies
 from predicators.agent_sdk.scene_simulator_prompts import scene_manifest_legend
 from predicators.agent_sdk.tools.continual_tools import CONTINUAL_TOOL_NAMES, \
     play_tool_names
@@ -139,17 +138,7 @@ class AgentContinualDirectBaseSimApproach(AgentContinualDirectApproach):
 
     def _write_scene_copy(self, files: ReferenceFiles) -> None:
         """Bring the simulator's copy of the scene files up to ``files``."""
-        root = Path(self._scene_copy_dir())
-        repo_root = find_repo_root()
-        for relative, source in files.items():
-            target = root / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if isinstance(source, GeneratedReference):
-                if not target.is_file() or \
-                        target.read_text(encoding="utf-8") != source.text:
-                    target.write_text(source.text, encoding="utf-8")
-            elif not target.is_file():
-                shutil.copy2(str(repo_root / source), str(target))
+        write_reference_copies(Path(self._scene_copy_dir()), files)
 
     # -- The supplied simulator --------------------------------------------
 
