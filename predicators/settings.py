@@ -101,7 +101,8 @@ class GlobalSettings:
     # and its conditions. Giving up loses the level for certain, so a
     # rehearsal that loses is no reason to hold the last plan back: round
     # rgbd's Domino seed 1 had its last push refused at 13 lost draws of 16
-    # and none won, and that push wins in the real level. Needs
+    # and none won, and in a replay that push toppled the last domino (the
+    # replay left out the level's final check of the chain). Needs
     # continual_last_try_by_agent.
     continual_last_try_any_plan = False
     # Pooled step cap per run: this many low-level steps per level,
@@ -364,7 +365,15 @@ class GlobalSettings:
     # runs. Needs continual_predictive_check, which installs the scored
     # features.
     continual_prediction_range_check = False
+    # How far beyond the draws a real reading may lie: this floor, or
+    # continual_prediction_range_sigmas times the feature's observation
+    # noise where that is more. The reading carries the noise and the draws
+    # carry none: with the floor alone, an object at rest under a perfect
+    # model read OUTSIDE in 1.4% of readings at 2 mm of noise, 32% at 5 mm
+    # and 62% at 10 mm. A quantity that stays within the tolerance for real
+    # and in every draw gets no check.
     continual_prediction_range_floor = 0.005
+    continual_prediction_range_sigmas = 3.0
     continual_prediction_wide_share = 0.3
     # Whether the last won training level is also held until the newest
     # continual_prediction_bar_motions checks that count have at most

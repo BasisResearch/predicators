@@ -1602,7 +1602,7 @@ def build_continual_tools(
                         features, skill.before, skill.after, [
                             states[line] if line < len(states) else None
                             for states in match.rehearsal.line_states
-                        ], goal_objects))
+                        ], goal_objects, ObservationNoise.from_cfg()))
             if not checks:
                 return ""
             train = obs.level.split == "train"

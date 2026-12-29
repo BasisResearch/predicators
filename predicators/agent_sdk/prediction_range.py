@@ -10,8 +10,9 @@ never surprised. This check asks the plainer question. After each real
 line that a rehearsal covers, each feature the model scores, and the
 position of each object of the goal, is compared with the draws:
 
-- OUTSIDE: the reading is more than ``continual_prediction_range_floor``
-  beyond every draw.
+- OUTSIDE: the reading is more than :func:`tolerance` beyond every draw.
+  A real reading carries observation noise and a draw carries none, so
+  the tolerance grows with the noise of the feature.
 - WIDE: the draws cover more than ``continual_prediction_wide_share`` of
   the real motion, so they do not say where the quantity ends.
 - UNPREDICTED: too few draws reached the line.
@@ -31,6 +32,7 @@ import logging
 import os
 from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
+from predicators.observation_noise import ObservationNoise
 from predicators.settings import CFG
 from predicators.structs import Object, State
 
@@ -44,6 +46,9 @@ _REACHED_SHARE = 0.5
 # Two checks of one quantity are the same motion when their starts and
 # their ends are both this close, as a share of the larger motion.
 _SAME_MOTION_SHARE = 0.25
+# A quantity is still when its real motion is within this many tolerances:
+# the reading before the line carries noise too.
+_STILL = 1.5
 
 
 class Check(NamedTuple):
@@ -125,17 +130,36 @@ def _read(state: Optional[State], obj: Object,
     return None
 
 
-def line_checks(label: str, features: Dict[str, List[str]], before: State,
-                after: State, draw_states: Sequence[Optional[State]],
-                goal_objects: Set[str]) -> List[Check]:
+def tolerance(noise: Optional[ObservationNoise], obj: Object,
+              feature: str) -> float:
+    """How far beyond the draws a real reading of ``feature`` on ``obj`` may
+    lie before it is OUTSIDE: ``continual_prediction_range_floor``, or
+    ``continual_prediction_range_sigmas`` times the feature's observation noise
+    where that is more."""
+    sigma = noise.feature_sigma(obj.type, feature) if noise else 0.0
+    return max(float(CFG.continual_prediction_range_floor),
+               float(CFG.continual_prediction_range_sigmas) * sigma)
+
+
+def line_checks(label: str,
+                features: Dict[str, List[str]],
+                before: State,
+                after: State,
+                draw_states: Sequence[Optional[State]],
+                goal_objects: Set[str],
+                noise: Optional[ObservationNoise] = None) -> List[Check]:
     """The check of each of :func:`quantities` after one real plan line.
 
     ``before`` and ``after`` are the real observations around the line,
     ``draw_states`` each draw's state after the same line (None for a
     draw that did not reach it), ``features`` what the model scores and
     ``goal_objects`` the names of the objects in the level's goal.
+
+    The real reading carries the observation ``noise`` and the draws carry
+    none, so a reading counts as beyond the draws only past
+    :func:`tolerance`. A quantity that stayed within it, for real and in
+    every draw, says nothing of the model and gets no check.
     """
-    floor = float(CFG.continual_prediction_range_floor)
     checks = []
     for name, obj, feature, position in quantities(features, goal_objects,
                                                    before):
@@ -143,11 +167,15 @@ def line_checks(label: str, features: Dict[str, List[str]], before: State,
         real = _read(after, obj, feature)
         if real is None:
             continue
+        floor = tolerance(noise, obj, feature)
         motion = abs(real - start)
         values = [
             v for v in (_read(s, obj, feature) for s in draw_states)
             if v is not None
         ]
+        if values and motion <= _STILL * floor and all(
+                abs(v - start) <= floor for v in values):
+            continue
         counts = (position
                   and motion >= float(CFG.continual_prediction_min_motion))
         if len(values) < 2 or \
