@@ -23,7 +23,7 @@ from predicators.settings import CFG
 # path may keep such a contact, but never more than this much deeper
 # than it began (meters).
 _START_ESCAPE_DEPTH_SLACK = 0.003
-# Deepest overlap a planned path may give a body welded to the held
+# Deepest overlap a travel phase may give a body welded to the held
 # object with a MOVABLE body that the held assembly does not touch at
 # the start (meters). A setting may deepen
 # ``CFG.pybullet_birrt_contact_margin`` to plan deliberate contacts of
@@ -189,6 +189,7 @@ def run_motion_planning(
     held_bystander_clearance: Optional[float] = None,
     goal_candidates: Optional[Sequence[JointPositions]] = None,
     relaxed_direct: bool = False,
+    bound_new_attachment_contacts: bool = False,
     direct_diagnostics: Optional[List[str]] = None,
     body_names: Optional[Dict[int, str]] = None,
 ) -> Optional[Sequence[JointPositions]]:
@@ -248,12 +249,15 @@ def run_motion_planning(
     collision is a property of the BRANCH, not the pose -- selecting
     among them here removes the per-IK-seed luck from goal acceptance.
 
-    A movable body that the held assembly does not touch at the start
-    is a NEW contact: outside direct descends a welded attachment may
-    overlap it by ``_HELD_NEW_CONTACT_MARGIN`` at most, however deep
+    ``bound_new_attachment_contacts`` is for a phase that travels to
+    above its target, as opposed to the final approach from above. A
+    movable body that the held assembly does not touch at the start is
+    then a NEW contact: a welded attachment may overlap it by
+    ``_HELD_NEW_CONTACT_MARGIN`` at most, however deep
     ``CFG.pybullet_birrt_contact_margin`` is set, so a transit cannot
-    end with the far end of a carried row inside a standing object.
-    The gripped object itself keeps the configured margin.
+    arrive with the far end of a carried row inside a standing object.
+    The gripped object itself keeps the configured margin, and so does
+    a set-down from above, where a welded body may seat on its support.
 
     ``unbounded_shallow_bodies`` (used with
     ``allow_shallow_held_object_contacts``): bodies -- static supports
@@ -421,7 +425,7 @@ def run_motion_planning(
     demoted_partners: set = set()
     # Movable bodies the held assembly is not near at the start: a
     # contact of a welded attachment with one of them is new, and
-    # bounded by _HELD_NEW_CONTACT_MARGIN outside direct descends.
+    # bounded by _HELD_NEW_CONTACT_MARGIN in a travel phase.
     held_new_contact_bodies: set = set()
     if bystander_clearance > hard_margin:
         contact_partners = set()
@@ -477,7 +481,8 @@ def run_motion_planning(
             if p.getDynamicsInfo(body, -1,
                                  physicsClientId=physics_client_id)[0] > 0:
                 demoted_partners.add(body)
-        if held_attachments and not relaxed_direct:
+        if held_attachments and bound_new_attachment_contacts and \
+                not relaxed_direct:
             held_new_contact_bodies = {
                 body
                 for body in collision_bodies

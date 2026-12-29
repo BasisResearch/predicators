@@ -677,14 +677,15 @@ def test_held_attachments(physics_client_id):
         p.removeBody(body, physicsClientId=physics_client_id)
 
 
-@pytest.mark.parametrize("obstacle_mass,under_attached,overlap,plans", [
-    (0.1, True, 0.003, False),
-    (0.1, True, 0.0005, True),
-    (0.0, True, 0.003, True),
-    (0.1, False, 0.003, True),
+@pytest.mark.parametrize("obstacle_mass,under_attached,overlap,travel,plans", [
+    (0.1, True, 0.003, True, False),
+    (0.1, True, 0.0005, True, True),
+    (0.0, True, 0.003, True, True),
+    (0.1, False, 0.003, True, True),
+    (0.1, True, 0.003, False, True),
 ])
 def test_attachment_new_contact_margin(physics_client_id, obstacle_mass,
-                                       under_attached, overlap, plans):
+                                       under_attached, overlap, travel, plans):
     """A deepened contact margin does not let a body welded to the held object
     end inside a movable body that the assembly did not touch at the start.
 
@@ -754,7 +755,8 @@ def test_attachment_new_contact_margin(physics_client_id, obstacle_mass,
             physics_client_id=physics_client_id,
             held_object=held_id,
             base_link_to_held_obj=transforms[0],
-            held_attachments={attached_id: transforms[1]})
+            held_attachments={attached_id: transforms[1]},
+            bound_new_attachment_contacts=travel)
         if path is not None:
             break
     assert (path is not None) == plans
