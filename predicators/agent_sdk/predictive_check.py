@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 from scipy.stats import t as student_t
 
-from predicators.observation_noise import ObservationNoise
+from predicators.observation_noise import ObservationNoise, is_unseen
 from predicators.structs import State
 
 # A prediction the check scores no further than this many predictive
@@ -120,7 +120,7 @@ def check_prediction(
     beyond: List[Tuple[float, str, str, float]] = []
     for obj in observed:
         type_name = obj.type.name
-        if type_name == "robot":
+        if type_name == "robot" or is_unseen(observed, obj):
             continue
         angular = set(getattr(obj.type, "angular_features", ()))
         for feat in features.get(type_name, ()):
