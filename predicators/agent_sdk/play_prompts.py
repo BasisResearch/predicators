@@ -363,7 +363,10 @@ def build_play_system_prompt(tool_names: Sequence[str],
                 "play_system",
                 "rgbd_perception",
                 pose_sigma=f"{CFG.continual_rgbd_pose_sigma * 1000:g}",
-                angle_sigma=f"{CFG.continual_rgbd_angle_sigma:g}")
+                angle_sigma=f"{CFG.continual_rgbd_angle_sigma:g}",
+                history_arg=", history" if CFG.continual_rgbd_history else "")
+            if CFG.continual_rgbd_history:
+                observations += "\n\n" + render("play_system", "rgbd_history")
             if rule_facts:
                 observations += "\n\n" + render(
                     "play_system", "rgbd_rule_facts", facts=rule_facts)

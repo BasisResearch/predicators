@@ -27,6 +27,7 @@ from predicators.code_sim_learning.replay_reuse import active_store, \
 from predicators.code_sim_learning.rollout_env import RolloutTrajectory, \
     add_rollouts_run, fork_template, rollout_states
 from predicators.code_sim_learning.trajectory_prep import ResidualScaling
+from predicators.observation_noise import is_unseen
 from predicators.settings import CFG
 from predicators.structs import Action, State
 
@@ -322,7 +323,7 @@ def _point_scorer(
                 if not feats:
                     continue
                 obs_obj = obs_by_name.get(obj.name)
-                if obs_obj is None:
+                if obs_obj is None or is_unseen(obs_state, obs_obj):
                     continue
                 feat_updates = updates.get(obj, {})
                 for feat in feats:

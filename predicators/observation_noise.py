@@ -26,7 +26,7 @@ import numpy as np
 
 from predicators.run.recording import sanitize_state
 from predicators.settings import CFG
-from predicators.structs import State, Type
+from predicators.structs import Object, State, Type
 
 # Feature classes. Positions are metres; orientations are radians, and a
 # Type's own ``angular_features`` extend the orientation class; scalar
@@ -39,6 +39,18 @@ ORIENTATION_FEATURES = frozenset(
     {"rot", "roll", "pitch", "yaw", "tilt", "wrist"})
 # Types observed exactly: the robot reads its own joints.
 EXACT_TYPES = frozenset({"robot"})
+# 1 while the cameras see an object that the agent tracks in their images,
+# and 0 while they see almost nothing of it (predicators/rgbd/perception.py,
+# which decides it from the mask). Its other features are then a guess.
+SEEN_FEATURE = "is_seen"
+
+
+def is_unseen(state: State, obj: Object) -> bool:
+    """Whether ``state`` marks ``obj`` as one no camera sees: what it says of
+    the object is then no observation, and no fit or check compares a model
+    with it."""
+    return SEEN_FEATURE in obj.type.feature_names and \
+        state.get(obj, SEEN_FEATURE) < 0.5
 
 
 @dataclass(frozen=True)

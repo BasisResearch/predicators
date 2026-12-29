@@ -631,6 +631,15 @@ class GlobalSettings:
     continual_rgbd_perception = False
     continual_rgbd_pose_sigma = 0.002
     continual_rgbd_angle_sigma = 0.02
+    # The function in ./perception.py also gets the episode so far: every
+    # earlier frame, the robot's readings, the actions and its own results.
+    # The states then mark an object as unseen (``is_seen`` 0) while its mask
+    # covers fewer than unseen_pixels pixels over all cameras and less than a
+    # tenth of the most it covered before in the episode, and the fit leaves
+    # its values out. A file that reads the actions is run a second time
+    # without them, and the agent is told where an object in view differs.
+    continual_rgbd_history = False
+    continual_rgbd_unseen_pixels = 30
     continual_rgbd_num_cameras = 3
     continual_rgbd_width = 640
     continual_rgbd_height = 480
