@@ -1261,9 +1261,9 @@ class SceneBase(PyBulletEnv):
         name -> (group, property)) of the current scene.
 
         A group is an observed type with bodies, or the support: every
-        static body without an observed name. A group whose bodies are
-        all static offers only its contact properties. Kept until a body
-        or an observed object is added.
+        static body no scene loads under an observed name. A group whose
+        bodies are all static offers only its contact properties. Kept
+        until a body or an observed object is added.
         """
         client = self._physics_client_id
         key = (len(self._body_objects), p.getNumBodies(physicsClientId=client))
@@ -1276,6 +1276,10 @@ class SceneBase(PyBulletEnv):
             if obj.id is not None and obj.id != robot_id:
                 groups.setdefault(obj.type.name, []).append(obj.id)
         named = {body for bodies in groups.values() for body in bodies}
+        # A body a scene loads under an observed name is of its object's
+        # type whether or not a state has bound that object yet: a world
+        # that has set no state must not count it as support.
+        named.update(self._observed_scene_bodies())
         if SUPPORT_GROUP not in groups:
             for index in range(p.getNumBodies(physicsClientId=client)):
                 body = p.getBodyUniqueId(index, physicsClientId=client)
@@ -1290,6 +1294,17 @@ class SceneBase(PyBulletEnv):
                 menu[f"{group}_{prop}"] = (group, prop)
         self._material_layout = (key, groups, menu)
         return groups, menu
+
+    def _observed_scene_bodies(self) -> Set[int]:
+        """Every body loaded under an observed object's name: those of the
+        scene in play and of the scenes held out of it."""
+        scenes = [self._scene_bodies]
+        scenes.extend(idle.bodies for idle in self._idle_scenes.values())
+        return {
+            body
+            for bodies in scenes for body in bodies.values()
+            if isinstance(body, int)
+        }
 
     def _note_material_baselines(self) -> None:
         """Record what the scene gives each newly seen group and body, before
