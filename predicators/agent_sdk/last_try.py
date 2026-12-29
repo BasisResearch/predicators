@@ -182,8 +182,13 @@ def hand_back(plan: Optional[KeptPlan]) -> str:
         "Play it in short requests: send the first lines of a plan, look at "
         "what they did, correct the rest from there, and go on.\n"
         "In this try a request still needs a rehearsal from the current "
-        "observation and its conditions. It passes when no draw of that "
-        "rehearsal loses the level, or when more of its draws win than lose. "
+        "observation and its conditions. " +
+        ("A rehearsal that loses no longer stops a plan: a request runs "
+         "however many of its draws lose or miss the goal, since not to act "
+         "loses the level for certain. Still pick the plan your rehearsals "
+         "favour most. " if CFG.continual_last_try_any_plan else
+         "It passes when no draw of that rehearsal loses the level, or when "
+         "more of its draws win than lose. ") +
         "The other checks no longer hold a request back.\n")
     if plan is not None:
         what = ("a plan function that starts with these lines"

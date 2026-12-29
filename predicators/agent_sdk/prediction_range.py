@@ -1,29 +1,28 @@
-"""The quantities a plan line names for a check against its rehearsal
-(``continual_watched_quantities``).
+"""The range check of a real plan line against its rehearsal
+(``continual_prediction_range_check``), a part of the predictive check.
 
 A plan can win in every draw of a model whose motion is wrong: the draws
 share the model's form, so they agree with each other and not with the
-level. A predicate hides this while the motion still ends on the right
-side of its limit. So a plan line may name the few numbers its plan
-depends on, ``watch {ball.x, ball.y}``. The agent picks the names only.
-The range comes from the draws of the line's rehearsal, and after the
-real line the reading is compared with it:
+level. The predictive check (predictive_check.py) scores an outcome in
+units of the predictive spread, which holds the fit's own error width
+and grows with the draws, so a model that fits badly or draws widely is
+never surprised. This check asks the plainer question. After each real
+line that a rehearsal covers, each feature the model scores, and the
+position of each object of the goal, is compared with the draws:
 
-- OUTSIDE: the reading is more than ``continual_watched_floor`` beyond
-  the draws.
-- WIDE: the draws cover more than ``continual_watched_wide_share`` of the
-  real motion, so they do not say where the quantity ends.
+- OUTSIDE: the reading is more than ``continual_prediction_range_floor``
+  beyond every draw.
+- WIDE: the draws cover more than ``continual_prediction_wide_share`` of
+  the real motion, so they do not say where the quantity ends.
 - UNPREDICTED: too few draws reached the line.
 
-Under ``continual_watched_training_bar`` the last won training level is
-held until the recent checks pass (:func:`shortfall`). Two rules decide
-which checks count there, so that easy ones cannot meet the bar. A check
-counts only for a position (``continual_watched_position_features``) of
-an object of the goal that moved at least ``continual_watched_min_motion``
-in the real line. And two checks of one quantity that start and end at
-the same places count once. Under the bar the positions of the goal's
-objects are read after every rehearsed line, named or not, so leaving a
-doubtful motion unnamed does not hide it.
+The agent writes nothing for it and sets no limit. Under
+``continual_prediction_training_bar`` the last won training level is held
+until the recent checks pass (:func:`shortfall`). Two rules decide which
+checks count there, so that easy ones cannot meet the bar. A check
+counts only for a position of an object of the goal that moved at least
+``continual_prediction_min_motion`` in the real line. And two checks of
+one quantity that start and end at the same places count once.
 """
 from __future__ import annotations
 
@@ -92,26 +91,27 @@ class Check(NamedTuple):
         return f"{moved}; {span}: inside"
 
 
-def resolve(names: Sequence[str],
-            state: State) -> List[Tuple[str, Object, str]]:
-    """The object and feature each of ``names`` (``object.feature``) reads in
-    ``state``.
+def quantities(features: Dict[str, List[str]], goal_objects: Set[str],
+               state: State) -> List[Tuple[str, Object, str, bool]]:
+    """What a line's check reads in ``state``, as (text, object, feature,
+    whether it is a position of a goal object): the scored ``features`` (type
+    name -> feature names) of every object but the robot, whose commands drive
+    it, and the positions (``continual_prediction_position_features``) of the
+    goal's objects.
 
-    Raises ``ValueError`` on a name that is no feature of an object.
+    An angle is left out.
     """
-    objects = {obj.name: obj for obj in state}
     found = []
-    for raw in names:
-        name = raw.strip()
-        head, _, feature = name.rpartition(".")
-        # An object may be written with its type, `ball:ball.x`.
-        obj = objects.get(head.split(":", 1)[0])
-        if obj is None or feature not in obj.type.feature_names:
-            raise ValueError(
-                f"`watch` names `{name}`, which is not a feature of an "
-                "object here. Write `object.feature`, for example "
-                "`watch {ball.x, ball.y}`.")
-        found.append((f"{obj.name}.{feature}", obj, feature))
+    for obj in sorted(state, key=lambda o: o.name):
+        angular = set(getattr(obj.type, "angular_features", ()))
+        scored = set(features.get(obj.type.name,
+                                  ())) if obj.type.name != "robot" else set()
+        for feature in obj.type.feature_names:
+            position = (obj.name in goal_objects and feature
+                        in CFG.continual_prediction_position_features)
+            if feature in angular or not (position or feature in scored):
+                continue
+            found.append((f"{obj.name}.{feature}", obj, feature, position))
     return found
 
 
@@ -125,19 +125,20 @@ def _read(state: Optional[State], obj: Object,
     return None
 
 
-def line_checks(label: str, names: Sequence[str], before: State, after: State,
-                draw_states: Sequence[Optional[State]],
+def line_checks(label: str, features: Dict[str, List[str]], before: State,
+                after: State, draw_states: Sequence[Optional[State]],
                 goal_objects: Set[str]) -> List[Check]:
-    """The check of each of ``names`` after one real plan line.
+    """The check of each of :func:`quantities` after one real plan line.
 
     ``before`` and ``after`` are the real observations around the line,
     ``draw_states`` each draw's state after the same line (None for a
-    draw that did not reach it), and ``goal_objects`` the names of the
-    objects in the level's goal.
+    draw that did not reach it), ``features`` what the model scores and
+    ``goal_objects`` the names of the objects in the level's goal.
     """
-    floor = float(CFG.continual_watched_floor)
+    floor = float(CFG.continual_prediction_range_floor)
     checks = []
-    for name, obj, feature in resolve(names, before):
+    for name, obj, feature, position in quantities(features, goal_objects,
+                                                   before):
         start = float(before.get(obj, feature))
         real = _read(after, obj, feature)
         if real is None:
@@ -147,9 +148,8 @@ def line_checks(label: str, names: Sequence[str], before: State, after: State,
             v for v in (_read(s, obj, feature) for s in draw_states)
             if v is not None
         ]
-        counts = (obj.name in goal_objects
-                  and feature in CFG.continual_watched_position_features
-                  and motion >= float(CFG.continual_watched_min_motion))
+        counts = (position
+                  and motion >= float(CFG.continual_prediction_min_motion))
         if len(values) < 2 or \
                 len(values) < _REACHED_SHARE * len(draw_states):
             checks.append(
@@ -160,7 +160,8 @@ def line_checks(label: str, names: Sequence[str], before: State, after: State,
         if real < low - floor or real > high + floor:
             verdict = OUTSIDE
         elif high - low > max(
-                float(CFG.continual_watched_wide_share) * motion, 2 * floor):
+                float(CFG.continual_prediction_wide_share) * motion,
+                2 * floor):
             verdict = WIDE
         else:
             verdict = INSIDE
@@ -170,34 +171,12 @@ def line_checks(label: str, names: Sequence[str], before: State, after: State,
     return checks
 
 
-def moved_positions(before: State, after: State, goal_objects: Set[str],
-                    named: Sequence[str]) -> List[str]:
-    """The positions of the goal's objects that moved at least
-    ``continual_watched_min_motion`` between two real observations and that
-    ``named`` leaves out: what the training bar reads on every line."""
-    have = {name for name, _, _ in resolve(named, before)}
-    found = []
-    for obj in before:
-        if obj.name not in goal_objects:
-            continue
-        for feature in obj.type.feature_names:
-            name = f"{obj.name}.{feature}"
-            if feature not in CFG.continual_watched_position_features or \
-                    name in have:
-                continue
-            end = _read(after, obj, feature)
-            if end is not None and abs(end - float(before.get(
-                    obj, feature))) >= float(CFG.continual_watched_min_motion):
-                found.append(name)
-    return found
-
-
-_LOG_NAME = "watched.jsonl"
+_LOG_NAME = "prediction_range.jsonl"
 
 
 def log(log_dir: Optional[str], checks: Sequence[Check], train: bool,
         level: int) -> None:
-    """Append ``checks`` to ``<log_dir>/watched.jsonl``."""
+    """Append ``checks`` to ``<log_dir>/prediction_range.jsonl``."""
     if not log_dir:
         return
     try:
@@ -208,12 +187,12 @@ def log(log_dir: Optional[str], checks: Sequence[Check], train: bool,
                 record.update(train=train, level=level)
                 f.write(json.dumps(record) + "\n")
     except OSError as e:
-        logging.warning("Could not log the watched quantities: %s", e)
+        logging.warning("Could not log the range checks: %s", e)
 
 
 def load(log_dir: Optional[str]) -> List[Check]:
-    """The training checks ``<log_dir>/watched.jsonl`` holds, oldest first: a
-    resumed run reads its bar from them."""
+    """The training checks ``<log_dir>/prediction_range.jsonl`` holds, oldest
+    first: a resumed run reads its bar from them."""
     path = os.path.join(log_dir or "", _LOG_NAME)
     if not log_dir or not os.path.exists(path):
         return []
@@ -225,24 +204,30 @@ def load(log_dir: Optional[str]) -> List[Check]:
                 if record.get("train"):
                     checks.append(Check(*(record[k] for k in Check._fields)))
     except (OSError, ValueError, KeyError, TypeError) as e:
-        logging.warning("Could not read the watched quantities: %s", e)
+        logging.warning("Could not read the range checks: %s", e)
         return []
     return checks
 
 
 def note(checks: Sequence[Check]) -> str:
-    """What the checks of a request say, for the agent; "" for none."""
+    """What the checks of a request say, for the agent: each miss, or one line
+    when every reading was inside; "" for no check."""
     if not checks:
         return ""
-    lines = ["Watched quantities (range from the rehearsal's draws):"]
-    lines.extend(f"  {c.line}: {c.describe()}" for c in checks)
-    if any(c.missed for c in checks):
-        lines.append(
-            "  A reading that is OUTSIDE, or a range that is WIDE, means "
-            "your model does not predict this motion. Find what the draws "
-            "share that the level does not, change the model's form or "
-            "measure what is wide, and fit again. Do not widen a range to "
-            "pass: a wide range fails too.")
+    missed = [c for c in checks if c.missed]
+    if not missed:
+        return (f"Prediction check: all {len(checks)} readings ended inside "
+                "the range of the rehearsal's draws.")
+    lines = [
+        f"Prediction check: {len(missed)} of {len(checks)} readings ended "
+        "where the rehearsal's draws did not put them:"
+    ]
+    lines.extend(f"  {c.line}: {c.describe()}" for c in missed)
+    lines.append(
+        "  Your model does not predict this motion, also where your "
+        "predicates still hold. Find what the draws share that the level "
+        "does not, change the model's form or measure what is wide, and fit "
+        "again. A range made wide to be safe fails too.")
     return "\n".join(lines)
 
 
@@ -255,33 +240,33 @@ def _same_motion(a: Check, b: Check) -> bool:
 
 def recent(checks: Sequence[Check]) -> List[Check]:
     """The checks the training bar reads: the newest
-    ``continual_watched_bar_motions`` that count, each a different motion,
+    ``continual_prediction_bar_motions`` that count, each a different motion,
     newest first."""
     kept: List[Check] = []
     for check in reversed(list(checks)):
         if not check.counts or any(_same_motion(check, k) for k in kept):
             continue
         kept.append(check)
-        if len(kept) >= int(CFG.continual_watched_bar_motions):
+        if len(kept) >= int(CFG.continual_prediction_bar_motions):
             break
     return kept
 
 
 def shortfall(checks: Sequence[Check]) -> str:
     """What the training bar still asks for
-    (``continual_watched_training_bar``); "" once it is met."""
-    need = int(CFG.continual_watched_bar_motions)
-    allowed = int(CFG.continual_watched_bar_misses)
+    (``continual_prediction_training_bar``); "" once it is met."""
+    need = int(CFG.continual_prediction_bar_motions)
+    allowed = int(CFG.continual_prediction_bar_misses)
     kept = recent(checks)
     missed = [c for c in kept if c.missed]
     if len(kept) >= need and len(missed) <= allowed:
         return ""
-    floor = float(CFG.continual_watched_min_motion)
+    floor = float(CFG.continual_prediction_min_motion)
     if len(kept) < need:
-        text = (f"{len(kept)} of the {need} needed checks of a watched "
-                "quantity exist")
+        text = (f"{len(kept)} of the {need} needed different motions were "
+                "checked")
     else:
-        text = (f"{len(missed)} of your last {need} watched motions were "
+        text = (f"{len(missed)} of your last {need} checked motions were "
                 f"not predicted (at most {allowed} may be): " +
                 "; ".join(f"{c.name} after {c.line} {c.verdict.upper()}"
                           for c in missed))

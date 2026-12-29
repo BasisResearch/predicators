@@ -20,7 +20,7 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, \
 
 import numpy as np
 
-from predicators.agent_sdk import watched
+from predicators.agent_sdk import prediction_range
 from predicators.agent_sdk.tools.context import StartRehearsal, ToolContext
 from predicators.settings import CFG
 from predicators.structs import State
@@ -314,28 +314,28 @@ def shortfall(ctx: ToolContext) -> Optional[str]:
                           "current model.")
 
 
-def watched_shortfall(ctx: ToolContext) -> str:
-    """What the bar on the watched quantities still asks of the won training
-    level in progress (``continual_watched_training_bar``); empty when it is
-    met, off, or the level is not the last training level."""
-    if not (CFG.continual_watched_quantities and
-            CFG.continual_watched_training_bar and ctx.watched_bar_applies):
+def range_shortfall(ctx: ToolContext) -> str:
+    """What the bar on the range checks still asks of the won training level in
+    progress (``continual_prediction_training_bar``); empty when it is met,
+    off, or the level is not the last training level."""
+    if not (CFG.continual_prediction_range_check and
+            CFG.continual_prediction_training_bar and ctx.range_bar_applies):
         return ""
-    if not ctx.watched_loaded:
+    if not ctx.range_checks_loaded:
         # A resumed run starts with the checks its log holds.
-        ctx.watched_loaded = True
-        if not ctx.watched_checks:
-            ctx.watched_checks.extend(watched.load(ctx.log_dir))
-    return watched.shortfall(ctx.watched_checks)
+        ctx.range_checks_loaded = True
+        if not ctx.range_checks:
+            ctx.range_checks.extend(prediction_range.load(ctx.log_dir))
+    return prediction_range.shortfall(ctx.range_checks)
 
 
 def untested_conditions(ctx: ToolContext) -> str:
-    """The agent's conditions, and the bar on its watched quantities, that
-    still hold the won training level in progress; empty when none does."""
+    """The agent's conditions, and the bar on its range checks, that still hold
+    the won training level in progress; empty when none does."""
     parts = []
     if ctx.goal_conditions_provider is not None:
         parts.append(ctx.goal_conditions_provider().short())
-    parts.append(watched_shortfall(ctx))
+    parts.append(range_shortfall(ctx))
     return "; ".join(part for part in parts if part)
 
 
@@ -350,7 +350,7 @@ def missing(ctx: ToolContext) -> Optional[str]:
         text = ctx.goal_conditions_provider().message()
         if text is not None:
             return text
-    short = watched_shortfall(ctx)
+    short = range_shortfall(ctx)
     if short:
         return ("Your model has not yet predicted enough of this level's "
                 f"motions: {short}. While this level is held, reset it, "

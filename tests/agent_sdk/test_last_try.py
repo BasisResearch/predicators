@@ -376,6 +376,48 @@ def test_the_agent_plays_the_last_try_itself(tmp_path: Any) -> None:
     assert again.levels[1].last_try == tried
 
 
+def test_the_last_try_runs_a_plan_whose_rehearsal_loses(tmp_path: Any) -> None:
+    """Under continual_last_try_any_plan a request of the last try runs however
+    many draws of its rehearsal lose; it still needs the rehearsal, and before
+    the try the same rehearsal is refused."""
+
+    def on_test(session: Any, tools: Any, state: PlayState, ctx: Any,
+                text: str) -> None:
+        utils.update_config({"continual_rehearsal_safe_plan": True})
+        ctx.rehearsal_gate = lambda: True
+
+        def asked(wins: int, lost: int) -> str:
+            ctx.live_rehearsals.append(
+                LiveRehearsal(session.observe().frame,
+                              text,
+                              wins / 16,
+                              wins=[k < wins for k in range(16)],
+                              lost_lines=[None] * (16 - lost) + [0] * lost))
+            return _call(tools, "skills_execute_plan", plan=text)
+
+        refused = asked(0, 13)
+        assert refused.startswith("ERROR") and "GAME_OVER" in refused
+        out = _call(tools, "give_up", note="stuck")
+        assert "A rehearsal that loses no longer stops a plan" in out
+        assert "more of its draws win than lose" not in out
+        assert state.pending_give_up is None
+        ctx.live_rehearsals.clear()
+        refused = _call(tools, "skills_execute_plan", plan=text)
+        assert "rehearse this on the joint belief" in refused
+        assert session.level_card().steps == 0
+        assert "WIN" in asked(0, 13)
+        utils.update_config({"continual_rehearsal_safe_plan": False})
+
+    card = _play(tmp_path,
+                 on_test,
+                 continual_last_try_by_agent=True,
+                 continual_last_try_any_plan=True)
+    assert card.end_reason == "all_levels_won"
+    tried = card.levels[1].last_try
+    assert tried is not None
+    assert (tried["by"], tried["end"]) == ("agent", "won")
+
+
 def test_giving_up_in_the_agent_s_last_try_ends_the_run(tmp_path: Any) -> None:
     """The try needs no rehearsed plan, and there is one."""
 

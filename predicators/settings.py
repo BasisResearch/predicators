@@ -95,6 +95,15 @@ class GlobalSettings:
     # share, on a plan the model cannot run, on a model in doubt, on a moving
     # start and on claims do not apply. Needs continual_last_try.
     continual_last_try_by_agent = False
+    # Whether a request of that try runs however its rehearsal ends: the
+    # rule on lost draws and the rules on what the draws say of the
+    # conditions do not apply either. The request still needs its rehearsal
+    # and its conditions. Giving up loses the level for certain, so a
+    # rehearsal that loses is no reason to hold the last plan back: round
+    # rgbd's Domino seed 1 had its last push refused at 13 lost draws of 16
+    # and none won, and that push wins in the real level. Needs
+    # continual_last_try_by_agent.
+    continual_last_try_any_plan = False
     # Pooled step cap per run: this many low-level steps per level,
     # summed over the run's levels (4.8). A guard, not a scoring term.
     continual_steps_per_level = 5000
@@ -258,6 +267,13 @@ class GlobalSettings:
     # a request because an expected outcome holds in too few draws. The start
     # and during conditions and the rules on what could lose the level stay.
     continual_complete_outcomes = False
+    # Whether the text on plan conditions also says to write a predicate for
+    # the quantity the plan has the least margin on, true only near the
+    # values the draws give it, and to check it before a step that cannot be
+    # undone. Advice only: no request is refused for want of one. The
+    # agents' own conditions were loose: in round es9's Fan runs they held
+    # while the ball stopped centimetres from where every draw put it.
+    continual_least_margin_prompt = False
     continual_condition_kept_share = 0.9
     continual_rehearsal_win_share = 0.75
     # Whether a test level then refuses only a request that could lose it.
@@ -330,38 +346,43 @@ class GlobalSettings:
     # Needs continual_training_whole_plan_check, and takes the place of
     # continual_unmoved_readings_note.
     continual_goal_conditions_check = False
-    # Whether a plan line may name the quantities its plan depends on,
-    # `watch {ball.x, ball.y}` (agent_sdk/watched.py). The agent picks the
-    # names; the range of each comes from the draws of the line's rehearsal,
-    # so no hand-written limit can be loosened. After the real line the
-    # agent sees each reading against its range: OUTSIDE when it is more
-    # than continual_watched_floor beyond the draws, WIDE when the draws
-    # cover more than continual_watched_wide_share of the real motion.
-    # Information only. In 17 saved Fan runs the stop distance of the
-    # training rolls was outside or wide in at most 1 roll of each of the 3
-    # won runs, and in at least 6 of 10 rolls of each of the 14 lost runs,
-    # while the agents' predicates still held.
-    continual_watched_quantities = False
-    continual_watched_floor = 0.005
-    continual_watched_wide_share = 0.3
+    # Whether the predictive check also compares each real plan line that a
+    # rehearsal covers with the plain range of that rehearsal's draws
+    # (agent_sdk/prediction_range.py), on the features the model scores and
+    # on the position (continual_prediction_position_features) of the
+    # goal's objects. The agent writes nothing for it and sets no limit. It
+    # sees each miss: OUTSIDE when the reading is more than
+    # continual_prediction_range_floor beyond every draw, WIDE when the
+    # draws cover more than continual_prediction_wide_share of the real
+    # motion. Information only. continual_predictive_check scores in units
+    # of a spread that holds the fit's own error width, so a model that fits
+    # badly or draws widely is never surprised: on round es9's Fan seeds 1
+    # and 2 it scored 26 requests and found no miss of the ball, worst 1.6
+    # spreads against a limit of 3.4. In 17 saved Fan runs the stop distance
+    # of the training rolls was outside or wide in at most 1 roll of each of
+    # the 3 won runs, and in at least 6 of 10 rolls of each of the 14 lost
+    # runs. Needs continual_predictive_check, which installs the scored
+    # features.
+    continual_prediction_range_check = False
+    continual_prediction_range_floor = 0.005
+    continual_prediction_wide_share = 0.3
     # Whether the last won training level is also held until the newest
-    # continual_watched_bar_motions checks that count have at most
-    # continual_watched_bar_misses not predicted. A check counts for a
-    # position (continual_watched_position_features) of an object in the
-    # goal that moved at least continual_watched_min_motion in the real
+    # continual_prediction_bar_motions checks that count have at most
+    # continual_prediction_bar_misses not predicted. A check counts for a
+    # position (continual_prediction_position_features) of an object in the
+    # goal that moved at least continual_prediction_min_motion in the real
     # line, and repeats of one motion count once, so neither a quantity
     # that stays still nor one easy motion run many times meets the bar.
-    # Those positions are read after every rehearsed line, named or not,
-    # so an unnamed motion is checked too. The hold ends at the same
+    # The hold ends at the same
     # share of the run's steps as the others. Needs
-    # continual_watched_quantities and continual_training_whole_plan_check.
+    # continual_prediction_range_check and continual_training_whole_plan_check.
     # On the saved Fan runs, 5 motions with 1 miss allowed pass the 3 won
     # runs and none of the 14 lost ones.
-    continual_watched_training_bar = False
-    continual_watched_bar_motions = 5
-    continual_watched_bar_misses = 1
-    continual_watched_min_motion = 0.05
-    continual_watched_position_features = ["x", "y", "z"]
+    continual_prediction_training_bar = False
+    continual_prediction_bar_motions = 5
+    continual_prediction_bar_misses = 1
+    continual_prediction_min_motion = 0.05
+    continual_prediction_position_features = ["x", "y", "z"]
     # Whether such a rehearsal also names the parameters that the recordings
     # have hardly narrowed and that change what the plan does, so that the
     # agent knows what to measure next.

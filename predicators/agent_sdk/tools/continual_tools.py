@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Iterator, \
 import numpy as np
 
 from predicators import utils
-from predicators.agent_sdk import last_try, training_check, watched
+from predicators.agent_sdk import last_try, prediction_range, training_check
 from predicators.agent_sdk.first_surprise import find_surprise
 from predicators.agent_sdk.plan_function import PlanRun, PlanView
 from predicators.agent_sdk.predictive_check import check_prediction, \
@@ -28,8 +28,7 @@ from predicators.agent_sdk.predictive_check import check_prediction, \
 from predicators.agent_sdk.primitive_policy import primitive_action, \
     primitive_observation
 from predicators.agent_sdk.rollout_probe import _grounded_steps
-from predicators.agent_sdk.sketch_parsing import parse_sketch_from_text, \
-    parse_watch_annotations
+from predicators.agent_sdk.sketch_parsing import parse_sketch_from_text
 from predicators.agent_sdk.sketch_types import SketchStep
 from predicators.agent_sdk.tools.context import LiveRehearsal, StartPlay, \
     ToolContext, kept_draws_needed, unrunnable_share
@@ -107,23 +106,14 @@ CONDITION_GRAMMAR = (
     "and `during {...}` conditions and the `-> {...}` expected outcome are "
     "optional.")
 
-WATCH_GRAMMAR = (
-    " A line may also carry `watch {object.feature, ...}`: the numbers your "
-    "plan depends on at the end of that line. After the real line you see "
-    "each against the range of its rehearsal's draws.")
-
 
 def plan_grammar() -> str:
     """The plan line syntax an arm is told: with the start and during
-    conditions where the arm's plans carry them, and the watched quantities
-    under ``continual_watched_quantities``."""
-    grammar = GRAMMAR
+    conditions where the arm's plans carry them."""
     if CFG.continual_plan_conditions_required or \
             CFG.continual_plan_conditions_strict:
-        grammar = CONDITION_GRAMMAR
-    if CFG.continual_watched_quantities:
-        grammar += WATCH_GRAMMAR
-    return grammar
+        return CONDITION_GRAMMAR
+    return GRAMMAR
 
 
 @dataclass
@@ -221,11 +211,13 @@ def _hold_over_text(ctx: ToolContext) -> str:
         return ("[check] You have won this level and a whole plan passed: "
                 "write your notes and stop, and the next level opens.")
     if training_check.shortfall(ctx) is None:
-        return ("[check] You have won this level and a whole plan passed, but "
-                "this is still open: "
-                f"{training_check.untested_conditions(ctx)}. {share} of the "
-                "run's steps are used, so no more real steps are possible "
-                "here. Write your notes and stop, and the next level opens.")
+        return (
+            "[check] You have won this level and a whole plan passed, but " +
+            ("this is still open: " if training_check.range_shortfall(ctx) else
+             "conditions of yours are still untested: ") +
+            f"{training_check.untested_conditions(ctx)}. {share} of the "
+            "run's steps are used, so no more real steps are possible "
+            "here. Write your notes and stop, and the next level opens.")
     return ("[check] You have won this level, but no whole plan has passed "
             f"its check. {training_check.shortfall(ctx)} {share} of the run's "
             "steps are used, so no more real steps are possible here, and "
@@ -414,8 +406,6 @@ def parse_plan_lines(
         strict=True)
     if not steps:
         raise ValueError("no skill line parsed. " + plan_grammar())
-    # A misspelt watched quantity stops the request before it is charged.
-    parse_plan_watched(text, ctx, task)
     out = []
     for step in steps:
         dim = int(np.prod(step.option.params_space.shape))
@@ -462,22 +452,6 @@ def parse_plan_conditions(
                    frozenset(step.during_atoms or ()),
                    frozenset(step.during_neg_atoms or ())) for step in steps
     ]
-
-
-def parse_plan_watched(text: str, ctx: ToolContext,
-                       task: Task) -> List[List[str]]:
-    """The quantities each line of plan text names in ``watch {...}``, parallel
-    to :func:`parse_plan_lines`'s lines; no names unless
-    ``continual_watched_quantities`` is on.
-
-    Raises ``ValueError`` on a name that is no feature of an object.
-    """
-    found = parse_watch_annotations(text, {o.name for o in ctx.options})
-    if not CFG.continual_watched_quantities:
-        return [[] for _ in found]
-    for names in found:
-        watched.resolve(names, task.init)
-    return found
 
 
 # Two plan lines name the same request when their parameters agree to
@@ -1000,7 +974,8 @@ def build_continual_tools(
             return None
         rehearsal = match.rehearsal
         trying = _trying()
-        if trying and sum(rehearsal.wins) > lost:
+        if trying and (CFG.continual_last_try_any_plan
+                       or sum(rehearsal.wins) > lost):
             # Not to act loses the level for certain.
             return None
         total = len(rehearsal.lost_lines) + len(rehearsal.added_lost_lines)
@@ -1352,6 +1327,10 @@ def build_continual_tools(
                 "leave true for the rest of your plan. Write them in the plan "
                 "you rehearse and in the request. Nothing was charged." +
                 _footer())
+        if CFG.continual_last_try_any_plan and _trying():
+            # The rules below read what the rehearsal says of the plan, and
+            # in the last try a rehearsal that loses stops no plan.
+            return None
         # (2) Each condition holds in enough of all draws.
         total = len(rehearsal.draw_conditions)
         need = kept_draws_needed(total)
@@ -1590,40 +1569,37 @@ def build_continual_tools(
                          _raise_doubt(rehearsal, summary))
         return ("\n" + "\n".join(notes)) if notes else ""
 
-    def _watched_note(text: str, match: Optional[_RehearsalMatch],
-                      progress: ExecutionProgress) -> str:
-        """Under ``continual_watched_quantities``: each quantity the lines of
-        the request that just ran name in ``watch {...}``, read after its real
-        line and set against the draws of the request's rehearsal.
+    def _range_note(match: Optional[_RehearsalMatch],
+                    progress: ExecutionProgress) -> str:
+        """Under ``continual_prediction_range_check``: the features the model
+        scores, and the positions of the goal's objects, read after each real
+        line of the request that just ran and set against the draws of the
+        request's rehearsal (agent_sdk/prediction_range.py).
 
-        Under ``continual_watched_training_bar`` the position of each
-        object of the goal that moved is read too, named or not. A line
-        no rehearsal covers has no range and gets no check. The checks
-        of a training level are kept for the bar. Never raises, since
-        the lines have run and been charged.
+        A line no rehearsal covers has no range and gets no check. The
+        checks of a training level are kept for the bar. Never raises,
+        since the lines have run and been charged.
         """
-        if not CFG.continual_watched_quantities or match is None:
+        if not CFG.continual_prediction_range_check or match is None:
             return ""
         try:
             obs = session.observe()
-            task = obs.level.task
-            goal_objects = {o.name for atom in task.goal for o in atom.objects}
-            named = parse_plan_watched(text, ctx, _level_task())
-            checks: List[watched.Check] = []
+            goal_objects = {
+                o.name
+                for atom in obs.level.task.goal for o in atom.objects
+            }
+            features = (ctx.scored_features_provider()
+                        if ctx.scored_features_provider is not None else
+                        None) or {}
+            checks: List[prediction_range.Check] = []
             for index, skill in enumerate(progress.skills):
-                if index >= match.lines or index >= len(named):
+                if index >= match.lines:
                     break
                 line = match.start + index
-                names = list(named[index])
-                if CFG.continual_watched_training_bar:
-                    names += watched.moved_positions(skill.before, skill.after,
-                                                     goal_objects, names)
-                if not names:
-                    continue
                 checks.extend(
-                    watched.line_checks(
+                    prediction_range.line_checks(
                         f"line {index + 1} ({skill.result.outcome.label})",
-                        names, skill.before, skill.after, [
+                        features, skill.before, skill.after, [
                             states[line] if line < len(states) else None
                             for states in match.rehearsal.line_states
                         ], goal_objects))
@@ -1631,11 +1607,12 @@ def build_continual_tools(
                 return ""
             train = obs.level.split == "train"
             if train:
-                ctx.watched_checks.extend(checks)
-            watched.log(ctx.log_dir, checks, train, obs.ledger.level_index)
-            return "\n" + watched.note(checks)
+                ctx.range_checks.extend(checks)
+            prediction_range.log(ctx.log_dir, checks, train,
+                                 obs.ledger.level_index)
+            return "\n" + prediction_range.note(checks)
         except Exception:  # pylint: disable=broad-except
-            logging.exception("Watched-quantity check failed")
+            logging.exception("Range check failed")
             return ""
 
     def _surprise(match: Optional[_RehearsalMatch], index: int) -> str:
@@ -2570,7 +2547,7 @@ def build_continual_tools(
                 _skill_reporter(lines))
             text = "\n".join(lines[:1] + left_out) + _condition_note(
                 scored, progress) + _prediction_note(scored, progress)
-            text += _watched_note(str(args.get("skill", "")), scored, progress)
+            text += _range_note(scored, progress)
             _advance_cursor(scored, len(parsed), progress)
             text += _surprise_note(scored, progress)
             text = "\n".join(
@@ -2707,8 +2684,7 @@ def build_continual_tools(
             lines.extend(left_out)
             checked = (_condition_note(scored, progress) +
                        _prediction_note(scored, progress))
-            checked += _watched_note(str(args.get("plan", "")), scored,
-                                     progress)
+            checked += _range_note(scored, progress)
             _advance_cursor(scored, len(parsed), progress)
             checked += _surprise_note(scored, progress)
             if checked:
