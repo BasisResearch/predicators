@@ -2169,6 +2169,11 @@ class GlobalSettings:
     # fitted dynamics model, not a static reading. The learning target,
     # with the lifts and box masses.
     balloons_drag = 2.2
+    # Whether the goal text gives the band's two heights with four decimals
+    # in place of two. The band is 5 cm high, and two decimals can put each
+    # edge up to 5 mm from where the text says. The band's own features
+    # carry the exact heights either way.
+    balloons_goal_text_band_decimals = False
     # Half the band's height.
     # Match the scene and sampling controls used in the frozen MB/MF sweep.
     balloons_scene = "chute"

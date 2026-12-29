@@ -662,3 +662,26 @@ def test_a_near_edge_band_shifts_just_enough_to_clear_its_reference():
     assert abs((0.8798 - shifted[0]) - 0.006) < 1e-5
     spread = [outcome("won", 9, 0.85, 0.0), outcome("won", 9, 0.92, 0.0)]
     assert env.clear_band_centre(spread, band, 0.005) is None
+
+
+def test_goal_text_can_give_the_band_with_four_decimals():
+    """Under balloons_goal_text_band_decimals the goal text gives the band's
+    heights with four decimals; nothing else in it changes."""
+    import re  # pylint: disable=import-outside-toplevel
+    texts = []
+    for exact in (False, True):
+        _, env = _make_env(balloons_goal_text_band_decimals=exact)
+        try:
+            task = env.get_test_tasks()[0]
+            band = next(o for o in task.init if o.type.name == "band")
+            texts.append(
+                (task.goal_nl, task.init.get(band,
+                                             "lo"), task.init.get(band, "hi")))
+        finally:
+            p.disconnect(env._physics_client_id)  # pylint: disable=protected-access
+    plain, lo, hi = texts[0]
+    exact_text = texts[1][0]
+    assert f"({lo:.2f} to {hi:.2f} m)" in plain
+    assert f"({lo:.4f} to {hi:.4f} m)" in exact_text
+    pattern = r"\(\d+\.\d+ to \d+\.\d+ m\)"
+    assert re.sub(pattern, "", plain) == re.sub(pattern, "", exact_text)

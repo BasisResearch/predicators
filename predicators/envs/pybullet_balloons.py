@@ -1554,15 +1554,16 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
                     f"({b.name}, clip{i})" for i, b in enumerate(balloons))
                 holding = (f"Each balloon is held by the clip in front of "
                            f"it: {names}.")
+            digits = 4 if CFG.balloons_goal_text_band_decimals else 2
             goal_nl = (
                 f"Open clips to free balloons so that the "
                 f"{self.box_color_name(box_color)} box floats up and hangs "
                 f"still with its centre inside the green band "
-                f"({state.get(self._band, 'lo'):.2f} to "
-                f"{state.get(self._band, 'hi'):.2f} m). {holding} A balloon "
-                f"that reaches the ceiling bursts and the level is lost; a "
-                f"freed balloon cannot be clipped back. Success requires "
-                f"remaining inside the band at speed below "
+                f"({state.get(self._band, 'lo'):.{digits}f} to "
+                f"{state.get(self._band, 'hi'):.{digits}f} m). {holding} A "
+                f"balloon that reaches the ceiling bursts and the level is "
+                f"lost; a freed balloon cannot be clipped back. Success "
+                f"requires remaining inside the band at speed below "
                 f"{CFG.balloons_settle_speed:g} m/s for "
                 f"{CFG.balloons_goal_dwell_steps} consecutive environment "
                 f"steps.")
