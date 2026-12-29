@@ -2583,3 +2583,46 @@ def test_real_lines_are_read_against_the_range_of_the_draws(
 
     driver.body = body
     ContinualRun(env, approach, driver).run()
+
+
+def test_the_range_check_leaves_out_a_line_that_ends_the_episode(
+        tmp_path: Any) -> None:
+    """A real line that ends the episode stopped before the draws' line did, so
+    it gets no check, and a draw that lost by a line gives no range for it."""
+    env, approach, ctx = _setup(tmp_path,
+                                continual_prediction_range_check=True)
+    driver = _Driver()
+
+    def body(session: ProtocolSession) -> None:
+        plan = _oracle_plan_text(approach, session.observe().level.task)
+        count = len(plan.splitlines())
+        assert count >= 2
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+        frame = session.observe().frame
+        ctx.scored_features_provider = lambda: {"block": ["grasp"]}
+        draws: List[List[Optional[State]]] = []
+        for value in (0.5, 0.501):
+            draw = frame.copy()
+            for obj in draw:
+                if obj.type.name == "block":
+                    draw.set(obj, "grasp", value)
+            draws.append([draw] * count)
+        ctx.live_rehearsals.append(
+            LiveRehearsal(frame,
+                          plan,
+                          1.0,
+                          line_states=draws,
+                          lost_lines=[0, None]))
+        _call(tools, "skills_execute_plan", plan=plan)
+        assert session.observe().state.name == "WIN"
+        assert ctx.range_checks
+        assert {c.verdict for c in ctx.range_checks} == {"unpredicted"}
+        assert not any(
+            c.line.startswith(f"line {count} ") for c in ctx.range_checks)
+        ctx.scored_features_provider = None
+
+    driver.body = body
+    ContinualRun(env, approach, driver).run()
