@@ -7,6 +7,7 @@ import pytest
 from predicators import utils
 from predicators.agent_sdk import prediction_range, training_check
 from predicators.agent_sdk.tools.context import ToolContext
+from predicators.observation_noise import ObservationNoise
 from predicators.structs import Object, State, Type
 
 _BALL = Type("ball", ["x", "y", "spin"])
@@ -30,8 +31,9 @@ def _check(real: float,
     found = prediction_range.line_checks(
         "line 1 (Roll)", _SCORED, _state(start), _state(real),
         [None if d is None else _state(d) for d in draws], {"ball"})
-    # The scored features but the robot's, and the goal ball's position.
-    assert [c.name for c in found] == ["ball.x", "ball.y", "fan.on"]
+    # The scored features but the robot's, and the goal ball's position,
+    # less what stayed still for real and in every draw.
+    assert {c.name for c in found} <= {"ball.x", "ball.y", "fan.on"}
     return next(c for c in found if c.name == name)
 
 
@@ -72,16 +74,59 @@ def test_what_counts_towards_the_bar() -> None:
     feature of another object."""
     assert _check(0.50, [0.5, 0.5]).counts
     assert not _check(0.02, [0.02, 0.02]).counts
-    assert not _check(0.50, [0.5, 0.5], name="ball.y").counts
+    moved = prediction_range.line_checks("l", _SCORED, _state(0.0),
+                                         _state(0.5, y=0.5),
+                                         [_state(0.5, y=0.5)] * 2, {"ball"})
+    assert [(c.name, c.counts) for c in moved] == [("ball.x", True),
+                                                   ("ball.y", True)]
+    # A quantity that stayed still for real and in every draw gets no check.
     flip = prediction_range.line_checks("l", _SCORED, _state(0.0),
                                         _state(0.0, on=1.0),
-                                        [_state(0.0, on=1.0)] * 2, set())
-    assert [(c.name, c.counts) for c in flip] == [("ball.x", False),
-                                                  ("fan.on", False)]
+                                        [_state(0.0, on=1.0)] * 2, {"ball"})
+    assert [(c.name, c.counts) for c in flip] == [("fan.on", False)]
     # Without a model's scored features the goal's positions are still read.
     bare = prediction_range.line_checks("l", {}, _state(0.0), _state(0.5),
                                         [_state(0.5)] * 2, {"ball"})
-    assert [c.name for c in bare] == ["ball.x", "ball.y"]
+    assert [c.name for c in bare] == ["ball.x"]
+
+
+def test_the_tolerance_grows_with_the_observation_noise() -> None:
+    """A real reading carries the observation noise and the draws none, so the
+    reading is OUTSIDE only past three sigmas of its feature, and a perfect
+    model of a moving or resting object is seldom told that it missed."""
+    ball = Object("ball", _BALL)
+    quiet = ObservationNoise(position=0.001)
+    noisy = ObservationNoise(position=0.01)
+    assert prediction_range.tolerance(None, ball, "x") == 0.005
+    assert prediction_range.tolerance(quiet, ball, "x") == 0.005
+    assert prediction_range.tolerance(noisy, ball, "x") == pytest.approx(0.03)
+    assert prediction_range.tolerance(noisy, ball, "spin") == 0.005
+    utils.update_config({"continual_prediction_range_floor": 0.01})
+    assert prediction_range.tolerance(quiet, ball, "x") == 0.01
+    utils.update_config({"continual_prediction_range_floor": 0.005})
+
+    def checks(real: float, noise: ObservationNoise) -> List[Any]:
+        return prediction_range.line_checks("l", {}, _state(0.0), _state(real),
+                                            [_state(0.5)] * 2, {"ball"}, noise)
+
+    assert checks(0.52, quiet)[0].verdict == prediction_range.OUTSIDE
+    assert checks(0.52, noisy)[0].verdict == prediction_range.INSIDE
+    assert checks(0.54, noisy)[0].verdict == prediction_range.OUTSIDE
+    # With a perfect model, noisy readings of a rest and of a motion.
+    rng = np.random.default_rng(0)
+    for sigma in (0.002, 0.005, 0.01):
+        noise = ObservationNoise(position=sigma)
+        for end in (0.0, 0.5):
+            missed = 0
+            for _ in range(2000):
+                before, after = rng.normal(0.0, sigma), rng.normal(end, sigma)
+                found = prediction_range.line_checks("l", {},
+                                                     _state(float(before)),
+                                                     _state(float(after)),
+                                                     [_state(end)] * 16,
+                                                     {"ball"}, noise)
+                missed += any(c.missed for c in found)
+            assert missed <= 0.02 * 2000, (sigma, end, missed)
 
 
 def test_the_bar_reads_the_newest_different_motions() -> None:
@@ -95,8 +140,10 @@ def test_the_bar_reads_the_newest_different_motions() -> None:
     # One motion run many times is one check.
     same = [_check(0.5, [0.5, 0.5]) for _ in range(8)]
     assert "1 of the 5 needed" in prediction_range.shortfall(same)
-    # Quantities that stay still do not count.
-    still = [_check(0.001 * k, [0.001 * k] * 2) for k in range(1, 9)]
+    # Small motions do not count.
+    still = [
+        _check(0.008 + 0.005 * k, [0.008 + 0.005 * k] * 2) for k in range(8)
+    ]
     assert "0 of the 5 needed" in prediction_range.shortfall(still)
     # One miss is allowed, two are not; old misses drop out.
     bad = [_check(end + 0.02, [end, end]) for end in ends]

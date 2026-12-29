@@ -676,7 +676,7 @@ def test_the_prompt_tells_of_the_range_check() -> None:
     start = shown.index("The same check also compares each real line")
     last = "be wrong together."
     end = shown.index(last, start) + len(last) + 1
-    assert "OUTSIDE means the reading is beyond every draw." in \
+    assert "OUTSIDE means the reading is beyond every draw by more than" in \
         shown[start:end]
     assert shown[:start].rstrip().endswith("an edit of the file starts over.")
     assert "different motions" not in shown

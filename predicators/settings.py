@@ -317,7 +317,15 @@ class GlobalSettings:
     # runs. Needs continual_predictive_check, which installs the scored
     # features.
     continual_prediction_range_check = False
+    # How far beyond the draws a real reading may lie: this floor, or
+    # continual_prediction_range_sigmas times the feature's observation
+    # noise where that is more. The reading carries the noise and the draws
+    # carry none: with the floor alone, an object at rest under a perfect
+    # model read OUTSIDE in 1.4% of readings at 2 mm of noise, 32% at 5 mm
+    # and 62% at 10 mm. A quantity that stays within the tolerance for real
+    # and in every draw gets no check.
     continual_prediction_range_floor = 0.005
+    continual_prediction_range_sigmas = 3.0
     continual_prediction_wide_share = 0.3
     # Whether the last won training level is also held until the newest
     # continual_prediction_bar_motions checks that count have at most

@@ -450,7 +450,7 @@ The conditions must also agree with how your episodes ended.
 
 <!-- section: prediction_range_check -->
 The same check also compares each real line with the plain range of its rehearsal's draws, on those features and on the positions of the goal's objects.
-OUTSIDE means the reading is beyond every draw.
+OUTSIDE means the reading is beyond every draw by more than the noise of the observations explains.
 WIDE means the draws do not say where the quantity ends.
 Both mean your model does not predict this motion, also when your predicates still hold: all draws share your model's form, so they can agree with each other and be wrong together.
 
