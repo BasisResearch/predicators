@@ -212,8 +212,7 @@ def _two_levels(key: str, tmp_path: Path) -> Tuple[Any, State, State]:
             scene_manifest_text(manifest), encoding="utf-8")
     types, env_name = env.types, env.get_name()
     p.disconnect(env._physics_client_id)
-    base: Any = scene_base_class(env_name, types,
-                                 str(reference / "assets"))
+    base: Any = scene_base_class(env_name, types, str(reference / "assets"))
     return base, states[0], states[1]
 
 
@@ -293,8 +292,9 @@ def test_a_rehearsal_scene_holds_the_bridge_test_level_s_cabinet(
                 for axis, name in enumerate("xyz"):
                     assert (low[axis] + high[axis]) / 2 == pytest.approx(
                         state.get(part, name), abs=1e-3)
-                    assert high[axis] - low[axis] == pytest.approx(
-                        state.get(part, f"{name}_len"), abs=5e-3)
+                    assert high[axis] - low[axis] == pytest.approx(state.get(
+                        part, f"{name}_len"),
+                                                                   abs=5e-3)
                 assert p.getDynamicsInfo(
                     body, -1,
                     physicsClientId=scene._physics_client_id)[0] == 0.0

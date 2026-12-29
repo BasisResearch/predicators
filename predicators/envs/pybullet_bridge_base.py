@@ -225,8 +225,7 @@ class PyBulletBridgeBaseEnv(PyBulletEnv):
                         sim_features=["id"],
                         angular_features=["rot"])
     _site_type = Type("site", ["x", "y", "z"], sim_features=["id"])
-    _cabinet_type = Type("cabinet",
-                         ["x", "y", "z", "x_len", "y_len", "z_len"],
+    _cabinet_type = Type("cabinet", ["x", "y", "z", "x_len", "y_len", "z_len"],
                          sim_features=["id"])
 
     @classmethod
@@ -350,14 +349,15 @@ class PyBulletBridgeBaseEnv(PyBulletEnv):
         # The cabinet's parts, parked out of view until a state holds them.
         if CFG.bridge_test_cabinet:
             bodies["cabinet_ids"] = [
-                create_pybullet_block(
-                    color=cls.cabinet_color,
-                    half_extents=(dims[0] / 2, dims[1] / 2, dims[2] / 2),
-                    mass=0,
-                    friction=0.5,
-                    position=(cls._out_of_view_xy[0], cls._out_of_view_xy[1],
-                              -2.0 - i),
-                    physics_client_id=physics_client_id)
+                create_pybullet_block(color=cls.cabinet_color,
+                                      half_extents=(dims[0] / 2, dims[1] / 2,
+                                                    dims[2] / 2),
+                                      mass=0,
+                                      friction=0.5,
+                                      position=(cls._out_of_view_xy[0],
+                                                cls._out_of_view_xy[1],
+                                                -2.0 - i),
+                                      physics_client_id=physics_client_id)
                 for i, dims in enumerate((cls.cabinet_top_dims,
                                           cls.cabinet_back_dims))
             ]
@@ -531,8 +531,8 @@ class PyBulletBridgeBaseEnv(PyBulletEnv):
             if feature == "half_z":
                 return self.block_half_extents[2]
         if obj.type == self._cabinet_type:
-            dims = (self.cabinet_top_dims if obj.name == "cabinet_top" else
-                    self.cabinet_back_dims)
+            dims = (self.cabinet_top_dims
+                    if obj.name == "cabinet_top" else self.cabinet_back_dims)
             return dims[("x_len", "y_len", "z_len").index(feature)]
         raise ValueError(f"Unknown feature {feature} for object {obj}.")
 

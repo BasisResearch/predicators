@@ -451,8 +451,7 @@ class ContinualPlayMixin:
                     if "skills_list" in self._continual_tool_names() else
                     "(none)"),
             predicates=self._render_predicates(),
-            types=render_types_digest(
-                self._shown_types(ctx.types, obs.frame)),
+            types=render_types_digest(self._shown_types(ctx.types, obs.frame)),
             model=self._model_status(session),
             model_heading=self._model_status_heading(),
             journal=journal_mod.read_journal(sandbox),
@@ -465,9 +464,7 @@ class ContinualPlayMixin:
         """The types without the cabinet that only a later level has: naming it
         in training would tell what the test level holds."""
         present = {o.type.name for o in state}
-        return [
-            t for t in types if t.name != "cabinet" or t.name in present
-        ]
+        return [t for t in types if t.name != "cabinet" or t.name in present]
 
     def _render_predicates(self) -> str:
         # By identity: a kept env predicate is the env's own object, an

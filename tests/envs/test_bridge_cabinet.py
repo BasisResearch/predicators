@@ -1,5 +1,6 @@
 """The bridge test level with standing legs, a cabinet over one end of the row,
 and glued rows that break when they are dropped."""
+# pylint: disable=protected-access
 from typing import Any, Iterator, List
 
 import numpy as np
@@ -36,7 +37,9 @@ def _env() -> Iterator[Any]:
     p.disconnect(env._physics_client_id)
 
 
-def _drop_row(env: Any, split: str, clearance: float,
+def _drop_row(env: Any,
+              split: str,
+              clearance: float,
               pitch: float = 0.0) -> List[State]:
     """Let a glued row go ``clearance`` above the table and watch it."""
     env.reset(split, 0)
@@ -53,9 +56,9 @@ def _drop_row(env: Any, split: str, clearance: float,
     for i, blk in enumerate(spans):
         offset = (i - center) * .1
         for feat, value in (("x", .75 + offset * np.cos(pitch)), ("y", 1.12),
-                            ("z", .425 + clearance + lift -
-                             offset * np.sin(pitch)), ("roll", 0.),
-                            ("pitch", pitch), ("yaw", 0.)):
+                            ("z",
+                             .425 + clearance + lift - offset * np.sin(pitch)),
+                            ("roll", 0.), ("pitch", pitch), ("yaw", 0.)):
             state.set(blk, feat, value)
     privileged = {k: dict(v) for k, v in (state.privileged or {}).items()}
     for left, right in zip(spans, spans[1:]):
@@ -72,8 +75,7 @@ def _drop_row(env: Any, split: str, clearance: float,
     assert len(env._weld_constraints) == len(spans) - 1
     env._current_observation = state
     states = [state]
-    stay = Action(
-        np.array(env._pybullet_robot.get_joints(), dtype=np.float32))
+    stay = Action(np.array(env._pybullet_robot.get_joints(), dtype=np.float32))
     for _ in range(25):
         env.step(stay)
         states.append(env._get_state())
