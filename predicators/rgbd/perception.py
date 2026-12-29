@@ -25,7 +25,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, NamedTuple, \
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from predicators.observation_noise import SEEN_FEATURE
+from predicators.observation_noise import SEEN_FEATURE, fixed_objects
 from predicators.rgbd import rgbd_tools
 from predicators.rgbd.channel import HELD_FEATURE, MASK_FEATURE, POSE_FEATURES
 from predicators.settings import CFG
@@ -335,6 +335,11 @@ class PoseTracks:
             track.failed.add(index)
             poses = self._middles(frame) if previous is None else _copied(
                 previous)
+        for name in fixed_objects():
+            if previous is not None:
+                # A fixed part stands where the first frame showed it.
+                poses[name] = dict(previous[name])
+            poses[name][HELD_FEATURE] = 0.0
         if CFG.continual_rgbd_history:
             _mark_seen(poses, frame, track.most_pixels)
             # The next step reads the images from the file.

@@ -681,6 +681,8 @@ class PyBulletFanBaseEnv(PyBulletEnv):
         self._table_ids = [
             pybullet_bodies["table_id"], pybullet_bodies["table_id2"]
         ]
+        # It stands in for the tables where those are out of the scene.
+        self._switch_bench_id = pybullet_bodies.get("switch_bench")
         # 0 = left, 1 = right, 2 = back, 3 = front
 
         # Store all fan IDs grouped by side
