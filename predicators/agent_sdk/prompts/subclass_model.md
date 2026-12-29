@@ -137,6 +137,12 @@ RESIDUAL_ENV = MyScene
 Check that `sim.reset(current=True)` reconstructs your tracked poses, and compare `sim.render` with the camera images, before relying on the scene.
 __LEVEL_SCENES__
 
+<!-- section: scene_check -->
+When you use `sim` with a new version of `simulator.py` or `perception.py`, a `[scene check]` compares your scene with the depth images of the episode's first frame, from the same cameras.
+It lists the largest places where they differ, such as a table that is too short or a height step that is missing, and shows a picture: the images on top, your scene below them, and the differences in red at the bottom.
+It appears again only when its result changes, and nothing is refused because of it.
+It cannot see what no camera sees, and it can miss gaps narrower than about 2 cm and height steps below about 3 mm.
+
 <!-- section: simulator_scene_loaded -->
 ## `simulator.py`: a scene simulator subclass
 
