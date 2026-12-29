@@ -1757,16 +1757,18 @@ def test_global_multistart_stays_inside_the_fit_budget(monkeypatch):
             np.array([1e6]), 0.05, config, (np.array([0.2]), None), 10.0, 0.0,
             clock)
 
-    # Half of a 50 s budget holds two 10 s starts, not a third.
-    theta, _jac, basins, _misfit, note = run(50.0)
+    # The search's share (80%) of a 30 s budget holds two 10 s starts,
+    # not a third.
+    theta, _jac, basins, _misfit, note = run(30.0)
     assert theta[0] == 0.8 and basins
     assert "from 2 of its 3 best design points" in note
-    # Half of a 10 s budget holds no start: the guesses' fit stays, with
-    # its misfit (SSE 10.5 at 0.2, against 10.0 of noise).
+    assert "within 80% of the fit's 30 s budget" in note
+    # That share of a 10 s budget holds no start: the guesses' fit stays,
+    # with its misfit (SSE 10.5 at 0.2, against 10.0 of noise).
     theta, _jac, basins, misfit, note = run(10.0)
     assert theta[0] == 0.2 and basins is None
     assert misfit == pytest.approx(0.5)
-    assert "did not run" in note
+    assert "did not run" in note and "within 80% of it" in note
     # Without a limit the whole search runs.
     theta, _jac, basins, _misfit, note = run(None)
     assert theta[0] == 0.8 and note == ""

@@ -15,11 +15,12 @@ import pytest
 
 import predicators.approaches  # noqa: F401  # pylint: disable=unused-import
 from predicators import utils
+from predicators.code_sim_learning import physical_sysid
 from predicators.code_sim_learning.config import SysIdConfig
 from predicators.code_sim_learning.fit_space import FitResult, ParamSpec
-from predicators.code_sim_learning.identifiability import Verdict
+from predicators.code_sim_learning.identifiability import Verdict, bound_hits
 from predicators.code_sim_learning.orchestrator import _build_belief, \
-    _draw_shares, run_rollout_sysid
+    _draw_shares, run_rollout_sysid, search_replaces_grid
 from predicators.code_sim_learning.parameter_belief import BeliefConfig
 from predicators.code_sim_learning.rollout_env import num_rollouts_run
 from predicators.code_sim_learning.utils import stamp_physical_spec_scales
@@ -436,3 +437,109 @@ def test_a_whole_number_parameter_stays_whole_from_program_to_draws():
     assert outcome.belief is not None and not outcome.belief.held
     draws = [d["gain"] for d in outcome.belief.draw_dicts()]
     assert all(float(v).is_integer() for v in draws)
+
+
+def _guesses_config(**changes):
+    """The fit settings of a run whose starting values are guesses."""
+    settings = {
+        "anchors_are_guesses": True,
+        "global_design_points": 64,
+        "global_starts": 1,
+        **changes
+    }
+    return dataclasses.replace(SysIdConfig.from_cfg(), **settings)
+
+
+def test_search_replaces_grid_needs_the_search_and_a_belief():
+    """The grid and the verdicts go only when the whole-box search runs and a
+    joint belief takes the parameters."""
+    belief = BeliefConfig(num_draws=16)
+    assert search_replaces_grid(_guesses_config(), belief)
+    assert not search_replaces_grid(_guesses_config(), None)
+    assert not search_replaces_grid(_guesses_config(),
+                                    BeliefConfig(num_draws=0))
+    assert not search_replaces_grid(_guesses_config(global_starts=0), belief)
+    assert not search_replaces_grid(_guesses_config(global_design_points=0),
+                                    belief)
+    assert not search_replaces_grid(_guesses_config(anchors_are_guesses=False),
+                                    belief)
+
+
+def test_a_searched_fit_with_a_belief_runs_no_grid_and_no_verdicts(
+        monkeypatch):
+    """A fit that searches the whole box for a joint belief sweeps no parameter
+    alone and reports only the parameters at an end of their range; the same
+    fit without a belief keeps the sweep and the verdicts."""
+    sweeps = []
+    grid = physical_sysid._grid_seed_physical_specs
+
+    def counted(*args, **kwargs):
+        sweeps.append(kwargs["config"].grid_seed_points)
+        return grid(*args, **kwargs)
+
+    monkeypatch.setattr(physical_sysid, "_grid_seed_physical_specs", counted)
+    env = _GainEnv()
+    spec = ParamSpec("gain", 1.0, lo=0.1, hi=10.0, scale="log")
+    outcome = run_rollout_sysid(env, [_trajectory()], [spec],
+                                _RESIDUAL_FEATURES,
+                                anchors={"gain": 1.0},
+                                rms_cache={},
+                                config=_guesses_config(),
+                                belief_config=BeliefConfig(num_draws=16))
+    assert not sweeps
+    assert outcome.belief is not None
+    assert abs(outcome.fitted["gain"] - 2.0) < 0.2
+    # The value is inside its range, so the report names nothing.
+    assert not outcome.report
+    plain = run_rollout_sysid(env, [_trajectory()], [spec],
+                              _RESIDUAL_FEATURES,
+                              anchors={"gain": 1.0},
+                              rms_cache={},
+                              config=_guesses_config(),
+                              belief_config=BeliefConfig(num_draws=0))
+    assert sweeps == [SysIdConfig.from_cfg().grid_seed_points]
+    assert "contraction" in plain.report["gain"]
+
+
+def test_a_searched_fit_with_a_belief_still_names_a_value_at_a_bound():
+    """The bound note reads the report, so a point estimate on an end of its
+    range stays in it."""
+    env = _GainEnv()
+    spec = ParamSpec("gain", 1.0, lo=0.1, hi=1.5, scale="log")
+    outcome = run_rollout_sysid(env, [_trajectory(gain=1.52)], [spec],
+                                _RESIDUAL_FEATURES,
+                                anchors={"gain": 1.0},
+                                rms_cache={},
+                                config=_guesses_config(),
+                                belief_config=BeliefConfig(num_draws=16))
+    assert outcome.report == {
+        "gain": {
+            "verdict": Verdict.AT_BOUND,
+            "bound_edge": "hi"
+        }
+    }
+    hits = bound_hits(outcome.report, [spec], outcome.fitted)
+    assert [(h.name, h.edge) for h in hits] == [("gain", "hi")]
+
+
+def test_the_trimming_text_names_what_the_fit_tried():
+    """A fit that searches the whole box for a belief tried no parameter alone,
+    so the message on a left-out segment names the spread points only."""
+    # pylint: disable-next=import-outside-toplevel
+    from predicators.agent_sdk.tools.synthesis import _trim_search
+    utils.reset_config({
+        "code_sim_learning_prior_spans_bounds": True,
+        "belief_joint_draws": 16,
+    })
+    assert _trim_search() == ("the starting values and 128 points spread "
+                              "over all the ranges together")
+    utils.reset_config({
+        "code_sim_learning_prior_spans_bounds": True,
+        "belief_joint_draws": 0,
+    })
+    assert _trim_search() == (
+        "the starting values and one-at-a-time sweeps across each declared "
+        "range, and 128 points spread over all the ranges together")
+    utils.reset_config({"belief_joint_draws": 16})
+    assert _trim_search() == ("the starting values and one-at-a-time sweeps "
+                              "across each declared range")

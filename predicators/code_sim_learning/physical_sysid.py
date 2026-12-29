@@ -500,7 +500,7 @@ _SAME_BASIN_FRACTION = 0.05
 # The share of the time a fit call has left when its fit starts that the
 # whole-box search may use; the rest is the report's and the belief's,
 # which trace every basin.
-_SEARCH_BUDGET_SHARE = 0.5
+_SEARCH_BUDGET_SHARE = 0.8
 
 
 @dataclasses.dataclass(frozen=True)
@@ -598,7 +598,8 @@ def _global_multistart(
                 f"{time.monotonic() - clock.fit_t0:.0f} s of its "
                 f"{clock.budget:.0f} s budget, and the design and one LM "
                 f"start (about {design_seconds + clock.lm_seconds:.0f} s) "
-                "would not have ended within half of it. The point estimate "
+                f"would not have ended within {_SEARCH_BUDGET_SHARE:.0%} of "
+                "it. The point estimate "
                 "is the fit from the starting values; other parameter sets "
                 "that fit the recordings about as well were not looked for.")
         logger.info("Rollout sysID global multi-start skipped: %s", note)
@@ -661,8 +662,9 @@ def _global_multistart(
         if not clock.allows(lm_seconds):
             note = (f"The whole-box search ran the LM from {ran} of its "
                     f"{len(starts)} best design points: another start (about "
-                    f"{lm_seconds:.0f} s) would not have ended within half "
-                    f"of the fit's {clock.budget:.0f} s budget.")
+                    f"{lm_seconds:.0f} s) would not have ended within "
+                    f"{_SEARCH_BUDGET_SHARE:.0%} of the fit's "
+                    f"{clock.budget:.0f} s budget.")
             logger.info("Rollout sysID global multi-start cut short: %s", note)
             break
         for theta, jac, seconds in searches_side_by_side([
