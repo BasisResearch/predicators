@@ -14,7 +14,7 @@ from typing import Any, Iterable, List, Mapping, Optional, Sequence
 from predicators.agent_sdk.prompt_templates import load_sections
 from predicators.agent_sdk.prompt_templates import render as _render_shared
 from predicators.code_sim_learning.scene_base import plausible_materials_text
-from predicators.observation_noise import ObservationNoise
+from predicators.observation_noise import ObservationNoise, fixed_objects
 from predicators.run.interaction import raw_control_disallowed
 from predicators.settings import CFG
 
@@ -350,6 +350,7 @@ def build_play_system_prompt(tool_names: Sequence[str],
     identity = ("identity_frozen" if supplied else built_identity
                 if scene_built else "identity" if model else "identity_direct")
     if CFG.continual_rgbd_observation:
+        fixed_names = " and ".join(f"`{name}`" for name in fixed_objects())
         observations = render(
             "play_system",
             "observations_rgbd",
@@ -357,7 +358,10 @@ def build_play_system_prompt(tool_names: Sequence[str],
                 "play_system", "rgbd_cameras_wrist"
                 if CFG.continual_rgbd_wrist_camera else "rgbd_cameras_fixed"),
             stride=str(CFG.continual_rgbd_frame_stride),
-            depth_noise=f"{CFG.continual_rgbd_depth_noise * 1000:g}")
+            depth_noise=f"{CFG.continual_rgbd_depth_noise * 1000:g}",
+            fixed_objects=render(
+                "play_system", "rgbd_fixed_objects", names=fixed_names) +
+            "\n" if fixed_names else "")
         if CFG.continual_rgbd_perception:
             observations += "\n\n" + render(
                 "play_system",
@@ -365,6 +369,10 @@ def build_play_system_prompt(tool_names: Sequence[str],
                 pose_sigma=f"{CFG.continual_rgbd_pose_sigma * 1000:g}",
                 angle_sigma=f"{CFG.continual_rgbd_angle_sigma:g}",
                 history_arg=", history" if CFG.continual_rgbd_history else "")
+            if fixed_names:
+                observations += "\n" + render("play_system",
+                                              "rgbd_fixed_objects_tracked",
+                                              names=fixed_names)
             if CFG.continual_rgbd_history:
                 observations += "\n\n" + render("play_system", "rgbd_history")
             if rule_facts:
