@@ -484,6 +484,10 @@ def build_play_system_prompt(
                 sections.append(render("play_system", "plan_conditions"))
                 sections.append(
                     render("play_system", "plan_conditions_required"))
+            if CFG.continual_least_margin_prompt and (
+                    CFG.continual_plan_conditions_strict
+                    or CFG.continual_plan_conditions_required):
+                sections.append(render("play_system", "least_margin"))
             if CFG.continual_plan_function:
                 sections.append(
                     render("play_system",
@@ -533,6 +537,19 @@ def build_play_system_prompt(
                 render(
                     "play_system", "predictive_check_declared"
                     if declared_text else "predictive_check"))
+            if CFG.continual_prediction_range_check:
+                sections.append(render("play_system",
+                                       "prediction_range_check"))
+                if CFG.continual_prediction_training_bar and \
+                        CFG.continual_training_whole_plan_check:
+                    sections.append(
+                        render(
+                            "play_system",
+                            "prediction_training_bar",
+                            motions=str(CFG.continual_prediction_bar_motions),
+                            misses=str(CFG.continual_prediction_bar_misses),
+                            min_motion=(
+                                f"{CFG.continual_prediction_min_motion:g}")))
             if CFG.continual_wait_check and CFG.continual_rehearsal_gate:
                 sections.append(
                     render("play_system",

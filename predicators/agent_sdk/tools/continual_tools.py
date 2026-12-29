@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Iterator, \
 import numpy as np
 
 from predicators import utils
-from predicators.agent_sdk import last_try, training_check
+from predicators.agent_sdk import last_try, prediction_range, training_check
 from predicators.agent_sdk.plan_function import PlanRun, PlanView
 from predicators.agent_sdk.predictive_check import check_prediction, \
     point_predicts
@@ -209,11 +209,13 @@ def _hold_over_text(ctx: ToolContext) -> str:
         return ("[check] You have won this level and a whole plan passed: "
                 "write your notes and stop, and the next level opens.")
     if training_check.shortfall(ctx) is None:
-        return ("[check] You have won this level and a whole plan passed, but "
-                "conditions of yours are still untested: "
-                f"{training_check.untested_conditions(ctx)}. {share} of the "
-                "run's steps are used, so no more real steps are possible "
-                "here. Write your notes and stop, and the next level opens.")
+        return (
+            "[check] You have won this level and a whole plan passed, but " +
+            ("this is still open: " if training_check.range_shortfall(ctx) else
+             "conditions of yours are still untested: ") +
+            f"{training_check.untested_conditions(ctx)}. {share} of the "
+            "run's steps are used, so no more real steps are possible "
+            "here. Write your notes and stop, and the next level opens.")
     return ("[check] You have won this level, but no whole plan has passed "
             f"its check. {training_check.shortfall(ctx)} {share} of the run's "
             "steps are used, so no more real steps are possible here, and "
@@ -1441,6 +1443,65 @@ def build_continual_tools(
                          _raise_doubt(rehearsal, summary))
         return ("\n" + "\n".join(notes)) if notes else ""
 
+    def _range_note(match: Optional[_RehearsalMatch],
+                    progress: ExecutionProgress) -> str:
+        """Under ``continual_prediction_range_check``: the features the model
+        scores, and the positions of the goal's objects, read after each real
+        line of the request that just ran and set against the draws of the
+        request's rehearsal (agent_sdk/prediction_range.py).
+
+        A line no rehearsal covers has no range and gets no check. The
+        checks of a training level are kept for the bar. Never raises,
+        since the lines have run and been charged.
+        """
+        if not CFG.continual_prediction_range_check or match is None:
+            return ""
+        try:
+            obs = session.observe()
+            goal_objects = {
+                o.name
+                for atom in obs.level.task.goal for o in atom.objects
+            }
+            features = (ctx.scored_features_provider()
+                        if ctx.scored_features_provider is not None else
+                        None) or {}
+            checks: List[prediction_range.Check] = []
+            for index, skill in enumerate(progress.skills):
+                if index >= match.lines:
+                    break
+                if skill.result.outcome.episode_state is not \
+                        EpisodeState.NOT_FINISHED:
+                    # The line stopped where the episode ended, and the
+                    # draws show the end of the whole line.
+                    break
+                line = match.start + index
+                # A draw that lost by this line did not reach its end as
+                # the real line did.
+                gone = {
+                    draw
+                    for draw, at in enumerate(match.rehearsal.lost_lines)
+                    if at is not None and at <= line
+                }
+                checks.extend(
+                    prediction_range.line_checks(
+                        f"line {index + 1} ({skill.result.outcome.label})",
+                        features, skill.before, skill.after, [
+                            None if draw in gone or line >= len(states) else
+                            states[line] for draw, states in enumerate(
+                                match.rehearsal.line_states)
+                        ], goal_objects, ObservationNoise.from_cfg()))
+            if not checks:
+                return ""
+            train = obs.level.split == "train"
+            if train:
+                ctx.range_checks.extend(checks)
+            prediction_range.log(ctx.log_dir, checks, train,
+                                 obs.ledger.level_index)
+            return "\n" + prediction_range.note(checks)
+        except Exception:  # pylint: disable=broad-except
+            logging.exception("Range check failed")
+            return ""
+
     def _current_program() -> Optional[str]:
         """The fitted program the joint draws come from now, or None."""
         provider = ctx.prediction_basis_provider
@@ -2264,6 +2325,7 @@ def build_continual_tools(
                 _skill_reporter(lines))
             text = "\n".join(lines[:1] + left_out) + _condition_note(
                 scored, progress) + _prediction_note(scored, progress)
+            text += _range_note(scored, progress)
             _advance_cursor(scored, len(parsed), progress)
             text = "\n".join(
                 [text, *_image_lines(f"invoke_{state.charged_calls:04d}")])
@@ -2370,6 +2432,7 @@ def build_continual_tools(
             lines.extend(left_out)
             checked = (_condition_note(scored, progress) +
                        _prediction_note(scored, progress))
+            checked += _range_note(scored, progress)
             _advance_cursor(scored, len(parsed), progress)
             if checked:
                 lines.append(checked.lstrip("\n"))
