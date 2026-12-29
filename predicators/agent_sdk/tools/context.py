@@ -219,6 +219,14 @@ class ToolContext:
     # Under ``continual_goal_conditions_check``, on the last training level:
     # where the agent's conditions for winning and losing stand.
     goal_conditions_provider: Optional[Callable[[], ConditionsReport]] = None
+    # Under ``continual_watched_quantities``: the checks of the watched
+    # quantities on the training levels so far, oldest first
+    # (agent_sdk/watched.py). The training bar reads them.
+    watched_checks: List[Any] = field(default_factory=list)
+    watched_loaded: bool = False
+    # Whether the level in progress is the last training level, where the
+    # bar of ``continual_watched_training_bar`` holds the win.
+    watched_bar_applies: bool = False
     # Under ``continual_training_experiment_hint``: the declared range of
     # each parameter a rollout's world applies.
     param_ranges_provider: Optional[Callable[[], Dict[str, Any]]] = None

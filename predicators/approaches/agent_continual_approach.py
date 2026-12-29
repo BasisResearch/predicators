@@ -730,6 +730,8 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
                 session.levels[level + 1].split == "test":
             ctx.goal_conditions_provider = \
                 lambda: self._goal_conditions(session)
+        ctx.watched_bar_applies = (level + 1 < len(session.levels) and
+                                   session.levels[level + 1].split == "test")
 
     def _remove_whole_plan_check(self) -> None:
         ctx = self._tool_context
@@ -740,6 +742,7 @@ class AgentContinualApproach(ContinualPlayMixin, ScenePackageMixin,
         ctx.model_problem_provider = None
         ctx.param_ranges_provider = None
         ctx.goal_conditions_provider = None
+        ctx.watched_bar_applies = False
 
     def _won_for_real(self, session: ProtocolSession,
                       done: StartRehearsal) -> bool:

@@ -2530,3 +2530,54 @@ def test_raw_control_is_refused_where_it_is_disallowed(tmp_path: Any,
         utils.reset_config()
         env.dispose()
     assert splits == ["train", "test"]
+
+
+def test_watched_quantities_are_read_against_the_rehearsal(
+        tmp_path: Any) -> None:
+    """Under continual_watched_quantities a real plan line shows each quantity
+    it names against the draws of its rehearsal, a training level keeps the
+    checks, and a name that is no feature refuses the request uncharged."""
+    env, approach, ctx = _setup(tmp_path, continual_watched_quantities=True)
+    task = env.get_train_tasks()[0].task
+    line = _oracle_plan_text(approach, task).splitlines()[0]
+    ctx.log_dir = str(tmp_path)
+    driver = _Driver()
+
+    def body(session: ProtocolSession) -> None:
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+        out = _call(tools, "skills_list")
+        assert "watch {object.feature, ...}" in out
+        out = _call(tools, "skills_invoke", skill=f"{line} watch {{robby.x}}")
+        assert out.startswith("ERROR: Could not parse the skill line")
+        assert "object.feature" in out
+        assert session.observe().ledger.level_steps == 0
+        # Without a rehearsal there is no range, and no check.
+        frame = session.observe().frame
+        robot = next(o for o in frame if o.name == "robby")
+        hand = float(frame.get(robot, "hand"))
+        draws: List[List[Optional[State]]] = []
+        for value in (hand, hand + 0.001):
+            draw = frame.copy()
+            draw.set(robot, "hand", value)
+            draws.append([draw])
+        ctx.live_rehearsals.append(
+            LiveRehearsal(frame, line, 1.0, line_states=draws))
+        out = _call(tools,
+                    "skills_execute_plan",
+                    plan=f"{line} watch {{robby.hand}}")
+        assert "Watched quantities" in out
+        moved = float(session.observe().frame.get(robot, "hand"))
+        assert f"robby.hand went {hand:.4f} -> {moved:.4f}" in out
+        assert "OUTSIDE" in out and "does not predict" in out
+        assert [c.name for c in ctx.watched_checks] == ["robby.hand"]
+        assert not ctx.watched_checks[0].counts
+        with open(os.path.join(str(tmp_path), "watched.jsonl"),
+                  encoding="utf-8") as f:
+            record = json.loads(f.read())
+        assert record["train"] and record["verdict"] == "outside"
+
+    driver.body = body
+    ContinualRun(env, approach, driver).run()

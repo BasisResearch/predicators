@@ -590,6 +590,17 @@ def build_play_system_prompt(
                         otherwise=_hold_end_text()))
                 if CFG.continual_goal_conditions_check:
                     sections.append(render("play_system", "goal_conditions"))
+            if CFG.continual_watched_quantities:
+                sections.append(render("play_system", "watched_quantities"))
+                if CFG.continual_watched_training_bar and \
+                        CFG.continual_training_whole_plan_check:
+                    sections.append(
+                        render("play_system",
+                               "watched_training_bar",
+                               motions=str(CFG.continual_watched_bar_motions),
+                               misses=str(CFG.continual_watched_bar_misses),
+                               min_motion=(
+                                   f"{CFG.continual_watched_min_motion:g}")))
         if CFG.pybullet_wrist_wrench:
             sections.append(render("play_system", "wrist_wrench"))
         if CFG.continual_practise_after_reset and joint:

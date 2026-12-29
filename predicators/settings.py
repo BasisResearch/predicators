@@ -330,6 +330,38 @@ class GlobalSettings:
     # Needs continual_training_whole_plan_check, and takes the place of
     # continual_unmoved_readings_note.
     continual_goal_conditions_check = False
+    # Whether a plan line may name the quantities its plan depends on,
+    # `watch {ball.x, ball.y}` (agent_sdk/watched.py). The agent picks the
+    # names; the range of each comes from the draws of the line's rehearsal,
+    # so no hand-written limit can be loosened. After the real line the
+    # agent sees each reading against its range: OUTSIDE when it is more
+    # than continual_watched_floor beyond the draws, WIDE when the draws
+    # cover more than continual_watched_wide_share of the real motion.
+    # Information only. In 17 saved Fan runs the stop distance of the
+    # training rolls was outside or wide in at most 1 roll of each of the 3
+    # won runs, and in at least 6 of 10 rolls of each of the 14 lost runs,
+    # while the agents' predicates still held.
+    continual_watched_quantities = False
+    continual_watched_floor = 0.005
+    continual_watched_wide_share = 0.3
+    # Whether the last won training level is also held until the newest
+    # continual_watched_bar_motions checks that count have at most
+    # continual_watched_bar_misses not predicted. A check counts for a
+    # position (continual_watched_position_features) of an object in the
+    # goal that moved at least continual_watched_min_motion in the real
+    # line, and repeats of one motion count once, so neither a quantity
+    # that stays still nor one easy motion run many times meets the bar.
+    # Those positions are read after every rehearsed line, named or not,
+    # so an unnamed motion is checked too. The hold ends at the same
+    # share of the run's steps as the others. Needs
+    # continual_watched_quantities and continual_training_whole_plan_check.
+    # On the saved Fan runs, 5 motions with 1 miss allowed pass the 3 won
+    # runs and none of the 14 lost ones.
+    continual_watched_training_bar = False
+    continual_watched_bar_motions = 5
+    continual_watched_bar_misses = 1
+    continual_watched_min_motion = 0.05
+    continual_watched_position_features = ["x", "y", "z"]
     # Whether such a rehearsal also names the parameters that the recordings
     # have hardly narrowed and that change what the plan does, so that the
     # agent knows what to measure next.
