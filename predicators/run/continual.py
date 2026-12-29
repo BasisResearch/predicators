@@ -14,6 +14,7 @@ the scorecard, the recordings and the resume path (section 6.6).
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 import logging
 import math
