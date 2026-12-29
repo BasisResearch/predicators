@@ -1,10 +1,7 @@
 """Task-evaluator verdict helpers."""
 import logging
-import os
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from predicators.agent_sdk.config import SessionConfig
-from predicators.agent_sdk.tools.context import ToolContext
 from predicators.run.conditions import DURING, END, START, condition_text
 from predicators.structs import Action, State, Task, TaskEvaluator, \
     VLMPredicate
@@ -345,17 +342,3 @@ def make_solved_check(
         return False, f"solved=False, reward={v['reward']:.2f}"
 
     return solved_check
-
-
-def _sandbox_base(ctx: ToolContext) -> Optional[str]:
-    """Host path of the agent-editable sandbox root.
-
-    Resolves the sandbox base the same way the sampler-learning mixin
-    does: the local sandbox lives under ``<log_dir>/sandbox``, the
-    docker sandbox at ``ctx.sandbox_dir``, else the log dir itself.
-    """
-    if SessionConfig.from_cfg().use_local_sandbox and ctx.log_dir:
-        return os.path.abspath(os.path.join(ctx.log_dir, "sandbox"))
-    if ctx.sandbox_dir:
-        return ctx.sandbox_dir
-    return ctx.log_dir or None

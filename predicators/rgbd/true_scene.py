@@ -122,10 +122,6 @@ class TrueScene:
                                                      None),
                              latent=state.latent)
 
-    def true_objects(self) -> Dict[str, Object]:
-        """The level's objects with their true types, by name."""
-        return {obj.name: obj for obj in self._true}
-
 
 # level index -> its scene in the latest episode.
 _SCENES: Dict[int, TrueScene] = {}
