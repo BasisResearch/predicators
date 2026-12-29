@@ -269,6 +269,9 @@ def test_empiric_agent_models_from_frames(tmp_path: Any, history: bool,
         "continual_rgbd_history": history,
         "continual_prediction_range_check": history,
         "continual_predictive_check": history,
+        # Nothing moves here, and what stays within the tolerance has no check.
+        "continual_prediction_range_floor": 0.0,
+        "continual_prediction_range_sigmas": 0.0,
         "belief_joint_draws": 2 if history else 0,
         "continual_rgbd_fixed_objects": fixed,
         "continual_rgbd_scene_check": history
