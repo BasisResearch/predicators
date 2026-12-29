@@ -4,6 +4,7 @@ import time
 
 import numpy as np
 import pybullet as p
+import pytest
 
 from predicators import utils
 from predicators.pybullet_helpers.camera import create_gui_connection
@@ -672,6 +673,91 @@ def test_held_attachments(physics_client_id):
         if path is not None:
             break
     assert path is not None
+    for body in (held_id, attached_id, obstacle_id):
+        p.removeBody(body, physicsClientId=physics_client_id)
+
+
+@pytest.mark.parametrize("obstacle_mass,under_attached,overlap,plans", [
+    (0.1, True, 0.003, False),
+    (0.1, True, 0.0005, True),
+    (0.0, True, 0.003, True),
+    (0.1, False, 0.003, True),
+])
+def test_attachment_new_contact_margin(physics_client_id, obstacle_mass,
+                                       under_attached, overlap, plans):
+    """A deepened contact margin does not let a body welded to the held object
+    end inside a movable body that the assembly did not touch at the start.
+
+    The margin still holds for a static body and for the gripped object
+    itself, and a resting contact still plans.
+    """
+    utils.reset_config({"pybullet_birrt_contact_margin": -0.005})
+    ee_home_position = (1.35, 0.75, 0.75)
+    ee_orn = p.getQuaternionFromEuler([0.0, np.pi / 2, -np.pi])
+    robot = create_single_arm_pybullet_robot("fetch", physics_client_id,
+                                             Pose(ee_home_position, ee_orn))
+    robot.reset_state(
+        tuple(ee_home_position) + tuple(ee_orn) + (robot.open_fingers, ))
+    joint_initial = robot.get_joints()
+    block_kwargs = {
+        "color": (0.0, 0.0, 1.0, 1.0),
+        "half_extents": (0.03, 0.03, 0.03),
+        "mass": 0.1,
+        "friction": 1,
+        "orientation": [0., 0., 0., 1.],
+        "physics_client_id": physics_client_id,
+    }
+    held_id = create_pybullet_block(**block_kwargs)
+    held_position = np.add(ee_home_position, (0.0, 0.0, -0.1))
+    attached_id = create_pybullet_block(**block_kwargs)
+    attached_position = np.add(held_position, (0.0, 0.15, 0.0))
+    world_to_base_link = get_link_state(
+        robot.robot_id,
+        robot.end_effector_id,
+        physics_client_id=physics_client_id).com_pose
+    base_link_to_world = p.invertTransform(world_to_base_link[0],
+                                           world_to_base_link[1])
+    transforms = []
+    for body, position in ((held_id, held_position), (attached_id,
+                                                      attached_position)):
+        p.resetBasePositionAndOrientation(body,
+                                          position, [0., 0., 0., 1.],
+                                          physicsClientId=physics_client_id)
+        transforms.append(
+            p.multiplyTransforms(base_link_to_world[0], base_link_to_world[1],
+                                 position, [0., 0., 0., 1.]))
+    # After the planned 10 cm descent the underside of the attached (or
+    # of the held) block is `overlap` below the obstacle's top.
+    above = attached_position if under_attached else held_position
+    obstacle_id = create_pybullet_block(color=(1.0, 0.0, 0.0, 1.0),
+                                        half_extents=(0.05, 0.05, 0.05),
+                                        mass=obstacle_mass,
+                                        friction=1,
+                                        orientation=(0., 0., 0., 1.),
+                                        physics_client_id=physics_client_id)
+    p.resetBasePositionAndOrientation(
+        obstacle_id,
+        np.add(above,
+               (0.0, 0.0, -0.1 - 0.03 - 0.05 + overlap)), [0., 0., 0., 1.],
+        physicsClientId=physics_client_id)
+    ee_target = Pose(tuple(np.add(ee_home_position, (0.0, 0.0, -0.1))), ee_orn)
+    joint_target = robot.inverse_kinematics(ee_target, validate=True)
+    path = None
+    for seed in [123, 456, 789]:
+        robot.set_joints(joint_initial)
+        path = run_motion_planning(
+            robot,
+            joint_initial,
+            joint_target,
+            collision_bodies={obstacle_id},
+            seed=seed,
+            physics_client_id=physics_client_id,
+            held_object=held_id,
+            base_link_to_held_obj=transforms[0],
+            held_attachments={attached_id: transforms[1]})
+        if path is not None:
+            break
+    assert (path is not None) == plans
     for body in (held_id, attached_id, obstacle_id):
         p.removeBody(body, physicsClientId=physics_client_id)
 

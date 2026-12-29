@@ -23,6 +23,16 @@ from predicators.settings import CFG
 # path may keep such a contact, but never more than this much deeper
 # than it began (meters).
 _START_ESCAPE_DEPTH_SLACK = 0.003
+# Deepest overlap a planned path may give a body welded to the held
+# object with a MOVABLE body that the held assembly does not touch at
+# the start (meters). A setting may deepen
+# ``CFG.pybullet_birrt_contact_margin`` to plan deliberate contacts of
+# the gripped object itself (a pressed dab, a seated block); without
+# this bound that depth also let a transit end with a carried row's far
+# end, which hangs lower than the gripped block, several mm inside a
+# standing block, and the row knocked it over. Equal to the default
+# contact margin, so only a deepened margin is narrowed.
+_HELD_NEW_CONTACT_MARGIN = -0.001
 # Deepest robot-link start contact that still earns the start-escape
 # allowance. Deliberately its own bound rather than the shallow
 # held-object margin: the rule's motivating reconstruction error is a
@@ -238,6 +248,13 @@ def run_motion_planning(
     collision is a property of the BRANCH, not the pose -- selecting
     among them here removes the per-IK-seed luck from goal acceptance.
 
+    A movable body that the held assembly does not touch at the start
+    is a NEW contact: outside direct descends a welded attachment may
+    overlap it by ``_HELD_NEW_CONTACT_MARGIN`` at most, however deep
+    ``CFG.pybullet_birrt_contact_margin`` is set, so a transit cannot
+    end with the far end of a carried row inside a standing object.
+    The gripped object itself keeps the configured margin.
+
     ``unbounded_shallow_bodies`` (used with
     ``allow_shallow_held_object_contacts``): bodies -- static supports
     like tables, in addition to every body of mass 0 -- whose START-state
@@ -402,11 +419,16 @@ def run_motion_planning(
     # the docstring): their hard margin expires with the start
     # neighborhood.
     demoted_partners: set = set()
+    # Movable bodies the held assembly is not near at the start: a
+    # contact of a welded attachment with one of them is new, and
+    # bounded by _HELD_NEW_CONTACT_MARGIN outside direct descends.
+    held_new_contact_bodies: set = set()
     if bystander_clearance > hard_margin:
         contact_partners = set()
         endpoint_partners: List[set] = [set(), set()]
         held_probe_radius = max(bystander_clearance, held_clearance)
         held_near_endpoint: set = set()
+        held_start_partners: set = set()
         for endpoint_idx, pt in enumerate(
             (initial_positions, target_positions)):
             _set_state(pt)
@@ -446,6 +468,8 @@ def run_motion_planning(
                     if min(held_dists) < bystander_clearance:
                         contact_partners.add(body)
                         endpoint_partners[endpoint_idx].add(body)
+                        if endpoint_idx == 0:
+                            held_start_partners.add(body)
                     held_near_endpoint.add(body)
         for body in endpoint_partners[0] - endpoint_partners[1]:
             # Base mass 0 marks a static body (table, wall): nothing the
@@ -453,6 +477,13 @@ def run_motion_planning(
             if p.getDynamicsInfo(body, -1,
                                  physicsClientId=physics_client_id)[0] > 0:
                 demoted_partners.add(body)
+        if held_attachments and not relaxed_direct:
+            held_new_contact_bodies = {
+                body
+                for body in collision_bodies
+                if body not in held_start_partners and p.getDynamicsInfo(
+                    body, -1, physicsClientId=physics_client_id)[0] > 0
+            }
         if held_assembly and held_clearance > bystander_clearance:
             held_body_clearances = {
                 body: held_clearance
@@ -522,6 +553,9 @@ def run_motion_planning(
                 # applies.
                 held_margin = margin if hard_margin_only \
                     else held_body_clearances.get(body, margin)
+                if assembly_body != held_object and \
+                        body in held_new_contact_bodies:
+                    held_margin = max(held_margin, _HELD_NEW_CONTACT_MARGIN)
                 contacts = p.getClosestPoints(
                     assembly_body,
                     body,
