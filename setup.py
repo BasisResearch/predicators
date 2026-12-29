@@ -24,6 +24,7 @@ setup(
         "pyperplan",
         "pathos",
         "pillow==10.3.0",
+        "opencv-python-headless==4.11.0.86",
         "requests",
         "slack_bolt",
         "pybullet-arm64>=3.2.8",

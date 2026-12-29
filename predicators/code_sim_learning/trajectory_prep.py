@@ -19,7 +19,7 @@ from predicators.code_sim_learning.config import DEFAULT_NOISE_SIGMA, \
     SysIdConfig
 from predicators.code_sim_learning.model_state import memory_from_history
 from predicators.code_sim_learning.rollout_env import RolloutTrajectory
-from predicators.observation_noise import ObservationNoise
+from predicators.observation_noise import ObservationNoise, is_unseen
 from predicators.structs import Action, State, Type
 
 logger = logging.getLogger(__name__)
@@ -135,7 +135,8 @@ def _rest_mean_state(states: List[State], index: int, window: int,
                 continue
             values = np.array([
                 float(s.get(m[obj.name], feat))
-                for s, m in zip(frames, by_name) if obj.name in m
+                for s, m in zip(frames, by_name)
+                if obj.name in m and not is_unseen(s, m[obj.name])
             ])
             if values.size <= 1:
                 continue
@@ -306,7 +307,7 @@ def compute_residual_scaling(
         for state in states:
             for obj in state:
                 feats = residual_features.get(obj.type.name, [])
-                if not feats:
+                if not feats or is_unseen(state, obj):
                     continue
                 types_by_name.setdefault(obj.type.name, obj.type)
                 type_angular = set(getattr(obj.type, "angular_features", ()))
@@ -363,16 +364,22 @@ def expected_noise_sse(
     weight = max(config.summary_weight, 0.0)
     total = 0.0
     for states, _actions in trajectories:
-        n_steps = len(states) - 1
-        if n_steps <= 0:
+        if len(states) < 2:
             continue
+        # An object is not scored where no camera sees it.
+        hidden = [{o.name
+                   for o in state if is_unseen(state, o)}
+                  for state in states[1:]]
         for obj in states[0]:
+            terms = float(sum(obj.name not in names for names in hidden))
+            if obj.name not in hidden[-1]:
+                terms += weight
             for feat in residual_features.get(obj.type.name, []):
                 sigma = noise.feature_sigma(obj.type, feat)
                 if sigma <= 0.0:
                     continue
                 scale = scaling.scales.get((obj.type.name, feat), 1.0)
-                total += (sigma / scale)**2 * (n_steps + weight)
+                total += (sigma / scale)**2 * terms
     return float(total)
 
 
