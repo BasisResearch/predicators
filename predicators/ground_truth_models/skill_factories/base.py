@@ -2001,6 +2001,12 @@ class PhaseSkill:
                     self._config.held_bystander_clearance),
                 goal_candidates=candidates,
                 relaxed_direct=direct,
+                # The phases that may leave a resting contact are the
+                # ones that travel (MoveAbove, Retreat); the approach
+                # from above that follows them may seat a carried row.
+                bound_new_attachment_contacts=(
+                    phase.allow_shallow_held_object_contacts
+                    if phase is not None else False),
                 direct_diagnostics=direct_diagnostics,
                 body_names=body_names,
             )
