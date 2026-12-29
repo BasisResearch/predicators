@@ -17,6 +17,9 @@ position of each object of the goal, is compared with the draws:
   the real motion, so they do not say where the quantity ends.
 - UNPREDICTED: too few draws reached the line.
 
+An object that no camera sees before or after the line gets no check: its
+values are then the agent's guess and no reading.
+
 The agent writes nothing for it and sets no limit. Under
 ``continual_prediction_training_bar`` the last won training level is held
 until the recent checks pass (:func:`shortfall`). Two rules decide which
@@ -32,7 +35,7 @@ import logging
 import os
 from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
-from predicators.observation_noise import ObservationNoise
+from predicators.observation_noise import ObservationNoise, is_unseen
 from predicators.settings import CFG
 from predicators.structs import Object, State
 
@@ -120,6 +123,13 @@ def quantities(features: Dict[str, List[str]], goal_objects: Set[str],
     return found
 
 
+def _out_of_sight(obj: Object, *states: State) -> bool:
+    """Whether some of ``states`` marks ``obj`` as one no camera sees."""
+    return any(
+        is_unseen(state, other) for state in states for other in state
+        if other.name == obj.name)
+
+
 def _read(state: Optional[State], obj: Object,
           feature: str) -> Optional[float]:
     if state is None:
@@ -165,7 +175,7 @@ def line_checks(label: str,
                                                    before):
         start = float(before.get(obj, feature))
         real = _read(after, obj, feature)
-        if real is None:
+        if real is None or _out_of_sight(obj, before, after):
             continue
         floor = tolerance(noise, obj, feature)
         motion = abs(real - start)
@@ -256,6 +266,11 @@ def note(checks: Sequence[Check]) -> str:
         "predicates still hold. Find what the draws share that the level "
         "does not, change the model's form or measure what is wide, and fit "
         "again. A range made wide to be safe fails too.")
+    if CFG.continual_rgbd_perception:
+        lines.append(
+            "  The readings are your own tracks from the images. Look at the "
+            "latest images first: if a track is wrong, correct "
+            "./perception.py and not the model.")
     return "\n".join(lines)
 
 

@@ -68,6 +68,30 @@ def test_a_reading_is_inside_outside_wide_or_unpredicted() -> None:
     assert "UNPREDICTED" in few.describe()
 
 
+def test_no_check_on_an_object_out_of_sight() -> None:
+    """What stands for an object that no camera sees is a guess, so it is
+    checked neither before nor after such a line; a camera agent is told
+    whose readings they are."""
+    seen_type = Type("ball", ["x", "is_seen"])
+
+    def state(x: float, seen: float) -> State:
+        return State(
+            {Object("ball", seen_type): np.array([x, seen], dtype=np.float32)})
+
+    def names(before: float, after: float) -> List[str]:
+        found = prediction_range.line_checks(
+            "line 1 (Roll)", {"ball": ["x"]}, state(0.0, before),
+            state(0.9, after), [state(0.5, 1), state(0.5, 1)], {"ball"})
+        return [c.name for c in found]
+
+    assert names(1, 1) == ["ball.x"]
+    assert not names(0, 1) and not names(1, 0)
+    missed = [_check(0.53, [0.49, 0.51])]
+    assert "your own tracks" not in prediction_range.note(missed)
+    utils.update_config({"continual_rgbd_perception": True})
+    assert "your own tracks" in prediction_range.note(missed)
+
+
 def test_what_counts_towards_the_bar() -> None:
     """A check counts for a position of an object of the goal that moved far
     enough: not for a small motion, a position that stayed, or a scored

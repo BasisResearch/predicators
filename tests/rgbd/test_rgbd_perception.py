@@ -263,7 +263,12 @@ def test_empiric_agent_models_from_frames(tmp_path: Any,
     """A scripted agent writes its perception and its scene; its states then
     hold tracked poses, and a rehearsal runs in its scene."""
     env = _domino(tmp_path)
-    utils.update_config({"continual_rgbd_history": history})
+    utils.update_config({
+        "continual_rgbd_history": history,
+        "continual_prediction_range_check": history,
+        "continual_predictive_check": history,
+        "belief_joint_draws": 2 if history else 0
+    })
     tracker = TRACKER
     if history:
         # The hand "holds" what the last command says.
@@ -303,7 +308,16 @@ def test_empiric_agent_models_from_frames(tmp_path: Any,
             approach, "sim.reset(current=True)\n"
             "print(sim.run('Wait(robot:robot)[3]'))")
         assert "Goal reached: False" in out, out
-        _call(approach, "skills_execute_plan", plan="Wait(robot:robot)[3]")
+        if history:
+            _python(
+                approach, "sim.reset(current=True)\n"
+                "sim.run('Wait(robot:robot)[3]')")
+            assert approach._tool_context.live_rehearsals
+        out = _call(approach,
+                    "skills_execute_plan",
+                    plan="Wait(robot:robot)[3]")
+        # The readings and their ranges are both the agent's own tracks.
+        assert ("Prediction check:" in out) == history, out
         states = approach._online_trajectories[0].states
         assert len(states) == 4
         status = approach._perception_status()
