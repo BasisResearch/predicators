@@ -283,3 +283,36 @@ def test_direct_agent_plays_from_frames(tmp_path: Any) -> None:
     prompt = approach._play_system_prompt()
     assert "rgbd_tools.py" in prompt and "__" not in prompt
     assert "You choose which features to use" in prompt
+
+
+def test_a_wet_glue_patch_can_carry_its_blocks_mask_id(tmp_path: Any) -> None:
+    """The patch of wet glue is a body of its own with no object.
+
+    Its pixels carry no object's id, or with the setting its block's.
+    """
+    _domino(tmp_path, env="pybullet_bridge", continual_rgbd_depth_noise=0.0)
+    env: Any = create_new_env("pybullet_bridge", do_cache=False, use_gui=False)
+    state = env.reset("train", 0)
+    span = next(o for o in state if o.name == "span0")
+    state.set(span, "glue_top", 1.0)
+    env._set_state(state)  # pylint: disable=protected-access
+    channel = RGBDChannel(env)
+    span_id = channel.mask_ids(state)["span0"]
+
+    def _shot() -> Any:
+        return channel.capture(state, np.random.default_rng(0))
+
+    off = _shot()
+    red, green, blue = (off["rgb"][..., i].astype(int) for i in range(3))
+    yellow = (red > 180) & (green > 150) & (blue < 110)
+    hole = yellow & (off["mask"] == 0)
+    assert hole.sum() > 50
+    assert not (yellow & (off["mask"] == span_id)).any()
+    utils.update_config({"continual_rgbd_marks_in_masks": True})
+    on = _shot()
+    assert (on["mask"][hole] == span_id).all()
+    # Nothing else changes: not the picture, and no other object's pixels.
+    assert (on["rgb"] == off["rgb"]).all()
+    changed = on["mask"] != off["mask"]
+    assert (off["mask"][changed] == 0).all()
+    assert (on["mask"][changed] == span_id).all()

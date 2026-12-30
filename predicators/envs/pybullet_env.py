@@ -3052,6 +3052,14 @@ class PyBulletEnv(BaseEnv):
 
     # ── Grasp Detection & Constraint Management ─────────────────
 
+    def mark_bodies(self) -> Dict[str, List[int]]:
+        """The bodies of the marks that this level draws on each object, by the
+        object's name.
+
+        A mark has no physics and no object of its own.
+        """
+        return {}
+
     @abc.abstractmethod
     def _get_object_ids_for_held_check(self) -> List[int]:
         """Return PyBullet body IDs of objects that can be grasped.
