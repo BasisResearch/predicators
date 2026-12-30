@@ -501,9 +501,9 @@ def test_flail_knock_rejected_by_probe():
     assert "green never reaches the target" in reason
 
 
-def test_spontaneous_late_tip_probe_decides():
-    """A topple long after the cascade settled: no timing forensics anymore -
-    the probe alone decides whether the staged layout deserves the bonus."""
+def test_spontaneous_late_tip_is_rejected():
+    """A topple long after the cascade settled: the push had failed, so the
+    episode earns no bonus, also where the staged layout would cascade."""
     objs = _make_objects(["green", "blue1", "target"])
     late = 45
     num = late + 5
@@ -516,23 +516,22 @@ def test_spontaneous_late_tip_probe_decides():
     # Goal unreached: accepted as worthless (no bonus at stake).
     ok, reason = check_cascade_legitimacy(states, _goal(objs), step_options)
     assert ok, reason
-    # Goal reached + probe says the layout cannot cascade: rejected.
-    probe = _FakeProbe(ok=False, detail="chain stops at blue1")
-    ok, reason = check_cascade_legitimacy(states,
-                                          _real_goal(objs),
-                                          step_options,
-                                          probe=probe)
-    assert not ok
-    assert "chain stops at blue1" in reason
+    # Goal reached: rejected whatever the probe says of the layout.
+    for works in (False, True):
+        ok, reason = check_cascade_legitimacy(states,
+                                              _real_goal(objs),
+                                              step_options,
+                                              probe=_FakeProbe(ok=works))
+        assert not ok
+        assert "cascade had stopped" in reason
 
 
-def test_stalled_relay_probe_decides():
-    """Hand-relaying a stalled cascade: the probe is the sole arbiter.
+def test_stalled_relay_is_rejected():
+    """Hand-relaying a stalled cascade: the push that stalled has failed.
 
-    If the staged layout genuinely cascades on its own, the episode
-    certifies even though the real rollout needed help after the push
-    (the bonus rewards the layout, which the probe verifies, not the
-    execution); if the layout cannot cascade, it is rejected.
+    The goal text says that a push that topples dominoes but not the
+    target loses the level, so a layout that would cascade in a replay
+    does not certify an episode in which it did not.
     """
     objs = _make_objects(["green", "blue1", "blue2", "target"])
     relay = 84
@@ -544,19 +543,13 @@ def test_stalled_relay_probe_decides():
         "target": relay + 4
     })
     step_options = _options([("Push", ("robot", "green"), 0, 7)], num)
-    bad_layout = _FakeProbe(ok=False, detail="stalls at blue2")
-    ok, reason = check_cascade_legitimacy(states,
-                                          _real_goal(objs),
-                                          step_options,
-                                          probe=bad_layout)
-    assert not ok
-    assert "stalls at blue2" in reason
-    good_layout = _FakeProbe(ok=True)
-    ok, reason = check_cascade_legitimacy(states,
-                                          _real_goal(objs),
-                                          step_options,
-                                          probe=good_layout)
-    assert ok, reason
+    for works in (False, True):
+        ok, reason = check_cascade_legitimacy(states,
+                                              _real_goal(objs),
+                                              step_options,
+                                              probe=_FakeProbe(ok=works))
+        assert not ok
+        assert "cascade had stopped" in reason
 
 
 def _slide_profile(start: Tuple[float, float], stops: Dict[int, Tuple[float,

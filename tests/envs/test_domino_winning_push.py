@@ -134,17 +134,73 @@ def test_a_push_during_the_cascade_is_not_the_winning_push() -> None:
     assert replay.layouts == [states[40]]
 
 
-@pytest.mark.parametrize("begin", [15, 41])
-def test_a_later_contact_does_not_change_the_push(begin: int) -> None:
+def test_a_later_contact_does_not_change_the_push() -> None:
     """A push that began before the green fell stays the winning push when
-    something other than a push then topples the target."""
-    falls = {"green": 42, "target": 58}
+    another one begins during the cascade."""
+    falls = {"green": 42, "target": 52}
+    # The green rocks on, so the scene does not rest before the target falls.
+    rocking = [0.0] * 42 + [
+        _FALLEN_ROLL + (0.05 if t % 2 else 0.0) for t in range(42, 61)
+    ]
     ok, _, replay, states = _judge(_objs(),
-                                   pushes=(_MISS, (begin, begin + 3)),
+                                   pushes=(_MISS, (15, 41), (44, 50)),
                                    falls=falls,
-                                   ok=False)
+                                   ok=False,
+                                   roll_profiles={"green": rocking})
     assert not ok
-    assert replay.layouts == [states[begin]]
+    assert replay.layouts == [states[15]]
+
+
+@pytest.mark.parametrize("falls", [
+    {
+        "green": 20,
+        "blue1": 53,
+        "target": 56
+    },
+    {
+        "green": 20,
+        "blue1": 23,
+        "target": 56
+    },
+    {
+        "blue1": 23,
+        "target": 56
+    },
+])
+@pytest.mark.parametrize("pushes", [((15, 30), (50, 57)),
+                                    ((15, 30), (31, 40), (50, 57)),
+                                    ((15, 30), )])
+@pytest.mark.parametrize("noisy", [False, True])
+def test_a_target_felled_after_the_cascade_stopped_does_not_count(
+        falls: Dict[str, int], pushes: Sequence[Tuple[int, int]],
+        noisy: bool) -> None:
+    """A push that topples dominoes, or the green alone, but not the target has
+    failed: neither clean contacts nor a replay that would work make a later
+    push, or the arm, win.
+
+    A rehearsal joins noisy frames of the real episode to the exact
+    states of its own rollout, and judges the same.
+    """
+    objs = _objs()
+    kwargs: Dict[str, Any] = {}
+    if noisy:
+        rng = np.random.default_rng(0)
+        kwargs["position_profiles"] = {
+            name: [(0.7 + dx, y + dy) for dx, dy in np.where(
+                np.arange(_NUM_ACTIONS + 1)[:, None] < 40,
+                rng.normal(0.0, 0.005, (_NUM_ACTIONS + 1, 2)), 0.0)]
+            for name, y in (("green", 1.0), ("blue1", 1.098), ("blue2", 1.196),
+                            ("target", 1.294))
+        }
+    ok, reason, replay, _ = _judge(objs,
+                                   pushes=pushes,
+                                   falls=falls,
+                                   clean=True,
+                                   **kwargs)
+    assert not ok
+    assert "cascade had stopped" in reason or \
+        "scene must stay standing" in reason, reason
+    assert not replay.layouts
 
 
 @pytest.mark.parametrize("breach, message", [
@@ -341,6 +397,8 @@ _EPISODES: Dict[str,
                     (True, [_GO, _WAIT, _KNOCK, _WAIT], False),
                     "the arm finishes what was a chain once":
                     (False, [*_TAKE, _GO, _WAIT, _KNOCK, _WAIT], False),
+                    "the arm finishes it with no pause":
+                    (True, [_GO, _KNOCK, _WAIT], False),
                 }
 
 
@@ -352,8 +410,9 @@ def test_the_simulator_judges_the_layout_of_the_winning_push(
     built cascades without the arm.
 
     ``arm_touches`` adds the palm brushing a blue domino as the cascade
-    runs, so that contacts cannot settle the verdict. Every verdict is
-    the same when it is asked for again, on a fresh evaluator.
+    runs, so that contacts cannot settle the verdict. A cascade that
+    stopped is lost whatever a replay would say. Every verdict is the
+    same when it is asked for again, on a fresh evaluator.
     """
     gap, lines, wins = _EPISODES[name]
     env = _domino_env()
@@ -392,7 +451,7 @@ def test_the_simulator_judges_the_layout_of_the_winning_push(
             assert verdict.rejected != wins, verdict.reason
             rewards.append(verdict.reward)
         assert len(set(rewards)) == 1
-        assert len(layouts) == (3 if arm_touches or not wins else 0)
+        assert len(layouts) == (3 if arm_touches and wins else 0)
         for layout in layouts:
             # All of the recorded state is replayed, the arm's joints too.
             assert layout.allclose(states[begin])
@@ -403,16 +462,26 @@ def test_the_simulator_judges_the_layout_of_the_winning_push(
         env.dispose()
 
 
-@pytest.mark.parametrize("name", list(_EPISODES))
-def test_a_rehearsal_after_a_real_miss_gets_the_real_verdict(
+# The same with the real pushes that a rehearsal starts after.
+_Lines = List[Tuple[str, Tuple[float, ...]]]
+_REHEARSED: Dict[str, Tuple[_Lines, bool, _Lines, bool]] = {
+    **{name: ([_AIR], *episode)
+       for name, episode in _EPISODES.items()},
+    "a push after a cascade that stopped":
+    ([_GO, _WAIT], True, [_KNOCK, _WAIT], False),
+}
+
+
+@pytest.mark.parametrize("name", list(_REHEARSED))
+def test_a_rehearsal_after_a_real_push_gets_the_real_verdict(
         name: str, monkeypatch: Any) -> None:
-    """A rehearsal from after a real push that missed judges the episode so far
-    and its own rollout by the layout that the real level judges.
+    """A rehearsal from after a real push that missed, or that failed, judges
+    the episode so far and its own rollout as the real level does.
 
     Each rehearsal draw plans its own arm paths, so a domino that the
     arm set down differs by some millimetres.
     """
-    gap, lines, wins = _EPISODES[name]
+    first, gap, lines, wins = _REHEARSED[name]
     # Every verdict replays, as a rehearsal's always does.
     env = _domino_env(domino_contact_verdict=False,
                       belief_joint_draws=2,
@@ -423,7 +492,7 @@ def test_a_rehearsal_after_a_real_miss_gets_the_real_verdict(
     try:
         states = _begin(env, gap)
         actions: List[Action] = []
-        _play(env, states, actions, [_AIR])
+        _play(env, states, actions, first)
         prefix = [sanitize_state(s) for s in states]
         labels: List[Any] = [(a.get_option().name, ("robot", ),
                               tuple(float(p) for p in a.get_option().params))
@@ -431,7 +500,7 @@ def test_a_rehearsal_after_a_real_miss_gets_the_real_verdict(
         _play(env, states, actions, lines)
         real = env.evaluate_episode(states, actions)
         assert real.terminated and real.rejected != wins, real.reason
-        real_layout = layouts[-1]
+        real_layout = layouts[-1] if wins else None
         layouts.clear()
 
         options = get_gt_options("pybullet_domino", skill_library="general")
@@ -472,8 +541,9 @@ def test_a_rehearsal_after_a_real_miss_gets_the_real_verdict(
             str(result)
         assert [d["solved"] for d in result.draws] == [wins] * 2, str(result)
         assert [d["lost"] for d in result.draws] == [not wins] * 2
-        assert layouts
+        assert bool(layouts) == wins
         for layout in layouts:
+            assert real_layout is not None
             for d in (o for o in layout if o.type.name == "domino"):
                 for f in ("x", "y", "yaw", "roll"):
                     assert layout.get(d, f) == pytest.approx(real_layout.get(

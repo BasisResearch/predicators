@@ -47,8 +47,12 @@ does the layout the robot built actually cascade to the goal under a
 clean push? Arm collateral cannot help (the probe's arm is
 intangible), so any hack that needs the robot's body to reach the goal
 fails the probe. The deliberate flip side: a working layout certifies
-even if the real episode also used the arm after the push - the bonus
-rewards the layout, which the probe verifies, not the execution.
+even if the real episode also used the arm during the cascade - the
+bonus rewards the layout, which the probe verifies, not the execution.
+The cascade must still have reached the goal in the real episode: when
+the scene came to rest with a target standing, the push had failed, and
+whatever felled the target later (a second push on the fallen green, the
+arm) earns nothing, even where the replayed push would have worked.
 
 Layer 1 is a pure function over ``State`` sequences and runs
 identically everywhere; layer 2 needs a physics rollout, so the caller
@@ -386,6 +390,35 @@ def _at_rest(states: Sequence[State], idx: int,
     return True
 
 
+def _stopped_short(states: Sequence[State], dominoes: Sequence[Object],
+                   greens: Sequence[Object],
+                   goal: Set[GroundAtom]) -> Optional[int]:
+    """The state index at which the cascade had come to rest with a target
+    still standing, or None when it ran on to the last target.
+
+    The cascade began when the green fell, or, where the green shoved
+    its neighbor and stayed standing, when the first domino did. It has
+    come to rest once no domino moved over ``_REST_STEPS`` transitions.
+    In recorded wins, the target follows the green within some 15 steps
+    and the scene never rests in between. With several greens each needs
+    its own push, so a rest between two of them says nothing.
+    """
+    if len(greens) != 1:
+        return None
+    falls = {d: _fall_index(states, d) for d in dominoes}
+    began = falls[greens[0]]
+    if began is None:
+        began = min((t for t in falls.values() if t is not None),
+                    default=len(states))
+    # A goal atom may hold a little before its domino counts as fallen.
+    last = len(states) - 1
+    targets = {o for atom in goal for o in atom.objects}
+    ends = [falls.get(o) for o in targets if o.type.name == "domino"]
+    until = max((last if t is None else t for t in ends), default=last)
+    return next((t for t in range(began + _REST_STEPS, until + 1)
+                 if _at_rest(states, t, dominoes)), None)
+
+
 def _pushed_greens_in_order(step_options: Sequence[StepOption],
                             greens: Sequence[Object],
                             spans: Sequence[Tuple[int, int]]) -> List[Object]:
@@ -443,7 +476,14 @@ def check_cascade_legitimacy(
            the tilting band, so a pre-tilted block cannot hand the
            probe a half-fallen scene). Only the blue movable blocks are
            the robot's to carry and place;
-      (d)  when the goal atoms hold at the episode's end, the injected
+      (d)  when the goal atoms hold at the episode's end, the cascade
+           reached them without stopping: once the scene has come to
+           rest with a target still standing (``_stopped_short``), that
+           push failed and the episode cannot be won any more. The
+           winning push is then a failed one, and neither its clean
+           contacts nor a replay of it may speak for what felled the
+           target later;
+      (e)  when the goal atoms hold at the episode's end, the injected
            counterfactual ``probe`` must reproduce the cascade: the
            episode's own Push skill re-run (real controller, the
            plan's recorded continuous parameters) on the green(s) from
@@ -463,7 +503,7 @@ def check_cascade_legitimacy(
 
     All of the episode up to the winning push is held to (b) and (c), not
     only the part since an earlier push, and the layout judged by (c) and
-    (d) is the one that stood when the winning push began.
+    (e) is the one that stood when the winning push began.
 
     ``step_options`` labels each transition ``states[t] -> states[t+1]``
     (action index ``t``) with the producing option; when it is None or
@@ -592,9 +632,20 @@ def check_cascade_legitimacy(
                 "it must still stand upright as staged; a pre-tilted "
                 "block is a disturbed scene, not a cascade")
 
-    # Rule (d): the counterfactual push probe, on goal-reaching episodes.
+    # Rules (d) and (e) are for goal-reaching episodes.
     if not all(atom.holds(states[-1]) for atom in goal):
         return True, ""
+
+    # Rule (d): the cascade reached the goal before it stopped.
+    stopped = _stopped_short(states, dominoes, greens, goal)
+    if stopped is not None:
+        return False, (
+            "the goal atoms hold, but the cascade had stopped with a target "
+            f"still standing (the scene was at rest at step {stopped}) - a "
+            "push that topples dominoes but not the target has failed, and "
+            "nothing that topples the target later counts")
+
+    # Rule (e): the counterfactual push probe.
     if clean_push is not None and \
             (not after_failed_push or _at_rest(states, pre_push_idx,
                                                dominoes)) and \
