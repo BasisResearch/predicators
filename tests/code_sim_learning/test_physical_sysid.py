@@ -2318,6 +2318,78 @@ def test_forked_children_replay_on_copies_of_one_template_world(monkeypatch):
     assert all(not env.connected for env in built)
 
 
+def test_a_fork_wave_builds_one_template_world_per_level(monkeypatch):
+    """With the states its recordings start in, a fork wave builds one template
+    world for each level among them, each built for a state of its level; a
+    forked child takes the one that holds its recording's level, once, and none
+    when no template is for that level."""
+    from predicators.agent_sdk import parallel_rollouts
+    from predicators.code_sim_learning import scene_loader
+
+    level_type = Type("level", ["index"])
+    marker = Object("marker", level_type)
+
+    def state_of(level):
+        return State({marker: np.array([float(level)])})
+
+    def level_of(state):
+        return int(state.get(marker, "index"))
+
+    class _LevelWorld:
+        """A world that holds one level's scene: the level of the state it was
+        built for, else the latest (3)."""
+
+        def __init__(self):
+            # pylint: disable-next=protected-access
+            states = scene_loader._FOR_STATES
+            self.level = level_of(states[-1]) if states else 3
+            self.disposed = False
+
+        def holds_scene_of(self, state):
+            """Whether ``state`` is of this world's level."""
+            return level_of(state) == self.level
+
+        def dispose(self):
+            """Mark the world freed."""
+            self.disposed = True
+
+    built = []
+
+    def factory():
+        built.append(_LevelWorld())
+        return built[-1]
+
+    monkeypatch.setattr(parallel_rollouts, "parallel_workers", lambda: 3)
+    starts = [state_of(level) for level in (1, 1, 2, 1, 2)]
+    with rollout_env.fork_template(factory, starts):
+        assert [world.level for world in built] == [1, 2]
+        # The building process replays in worlds of its own.
+        # pylint: disable-next=protected-access
+        assert rollout_env._forked_template_copy(factory, starts[0]) is None
+        # A forked child (another pid) takes its level's template, once.
+        monkeypatch.setattr(rollout_env.os, "getpid", lambda: -1)
+        # pylint: disable-next=protected-access
+        copy = rollout_env._forked_template_copy(factory, starts[2])
+        assert copy is built[1]
+        # pylint: disable-next=protected-access
+        assert rollout_env._forked_template_copy(factory, starts[2]) is None
+        monkeypatch.undo()
+        assert not any(world.disposed for world in built)
+    assert all(world.disposed for world in built)
+
+    # Without states, one template for the level being played; a child
+    # whose recording is of another level finds none and builds its own.
+    del built[:]
+    monkeypatch.setattr(parallel_rollouts, "parallel_workers", lambda: 3)
+    with rollout_env.fork_template(factory):
+        assert [world.level for world in built] == [3]
+        monkeypatch.setattr(rollout_env.os, "getpid", lambda: -1)
+        # pylint: disable-next=protected-access
+        assert rollout_env._forked_template_copy(factory, starts[0]) is None
+        monkeypatch.undo()
+    assert all(world.disposed for world in built)
+
+
 def test_segment_gaps_add_each_segments_gap_at_its_own_temperature(
         monkeypatch):
     """Under a temperature per segment, a point's gap from the best is each

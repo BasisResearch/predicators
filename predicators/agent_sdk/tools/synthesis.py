@@ -701,6 +701,8 @@ def create_synthesis_tools(
                     # back or an edited comment gives a new tag to a model
                     # that is already fitted on the same recordings.
                     fit_cache_key=loaded_code_key,
+                    last_fits=(None if exploratory else getattr(
+                        approach, "_sysid_last_fits", None)),
                     config=fit_config,
                     # An exploratory fit's belief decides nothing.
                     belief_free_specs=(() if exploratory else

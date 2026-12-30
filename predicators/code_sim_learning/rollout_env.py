@@ -20,6 +20,7 @@ from predicators.code_sim_learning.fit_space import ParamSpec
 from predicators.code_sim_learning.physics_reuse import replay_physics
 from predicators.code_sim_learning.replay_reuse import TracedParams, \
     trace_world
+from predicators.code_sim_learning.scene_loader import scene_for
 from predicators.structs import Action, State
 
 # (states, actions) with len(states) == len(actions) + 1 and states[0] at rest.
@@ -33,9 +34,10 @@ _NUM_ROLLOUTS = 0
 
 # Worlds a process built for the forked children of one parallel wave and
 # never steps itself: id(factory) -> (the building process's pid, the
-# world). A forked child replays on its private copy of the world instead
-# of building one (fork_template).
-_FORK_TEMPLATES: Dict[int, Tuple[int, Any]] = {}
+# worlds, one per level of the wave's recordings). A forked child replays
+# on its private copy of its recording's world instead of building one
+# (fork_template).
+_FORK_TEMPLATES: Dict[int, Tuple[int, List[Any]]] = {}
 
 # The model_state entries that the steps of this process's rollouts wrote
 # and their updates cannot rebuild (PyBulletEnv.memory_written_by_step),
@@ -53,20 +55,41 @@ def clear_memory_written() -> None:
     _MEMORY_WRITTEN.clear()
 
 
+def _holds_scene_of(world: Any, state: State) -> bool:
+    """Whether ``world`` is the world a replay from ``state`` runs in: the one
+    built for the state's level.
+
+    A world without levels of its own is.
+    """
+    holds = getattr(world, "holds_scene_of", None)
+    return holds is None or bool(holds(state))
+
+
+def _build_world(factory: Any, init_state: State) -> Any:
+    """A fresh world from ``factory``, for the level ``init_state`` belongs
+    to."""
+    with scene_for(init_state):
+        return factory()
+
+
 @contextlib.contextmanager
-def fork_template(factory: Any) -> Iterator[None]:
-    """Build one world from ``factory`` for the forked children of a wave.
+def fork_template(
+    factory: Any, init_states: Sequence[State] = ()) -> Iterator[None]:
+    """Build the worlds from ``factory`` that the forked children of a wave
+    replay in: one for each level among ``init_states``, the states the wave's
+    recordings start in (one for the level being played without them).
 
     Building a world dominates a short rollout (0.39 s of a 22-step
     segment's 0.51 s on the from-assets Domino scene), and a fresh world
     per rollout is what keeps rollouts deterministic. A forked child's
     copy of a world this process built and never stepped is such a fresh
-    world, so :func:`rollout_states` in a forked child replays on that
-    copy (once per child) instead of building its own. This process
-    never touches the template, so a rollout it runs itself still builds
-    a fresh world. Nothing is built when waves do not fork, when
-    ``factory`` is an env instance, or inside a template of the same
-    factory.
+    world, so :func:`rollout_states` in a forked child replays on the
+    copy built for its recording's level (once per child) instead of
+    building its own; a child whose level has no template builds one.
+    This process never touches the templates, so a rollout it runs
+    itself still builds a fresh world. Nothing is built when waves do
+    not fork, when ``factory`` is an env instance, or inside a template
+    of the same factory.
     """
     # Deferred: agent_sdk imports this package.
     # pylint: disable-next=import-outside-toplevel
@@ -80,23 +103,32 @@ def fork_template(factory: Any) -> Iterator[None]:
             parallel_workers() <= 1:
         yield
         return
-    world = factory()
-    _FORK_TEMPLATES[id(factory)] = (os.getpid(), world)
+    worlds: List[Any] = []
+    _FORK_TEMPLATES[id(factory)] = (os.getpid(), worlds)
     try:
+        for state in init_states:
+            if not any(_holds_scene_of(world, state) for world in worlds):
+                worlds.append(_build_world(factory, state))
+        if not worlds:
+            worlds.append(factory())
         yield
     finally:
         _FORK_TEMPLATES.pop(id(factory), None)
-        dispose_env(world)
+        for world in worlds:
+            dispose_env(world)
 
 
-def _forked_template_copy(factory: Any) -> Optional[Any]:
-    """This forked child's copy of ``factory``'s template world, at most once;
-    None in the process that built it."""
+def _forked_template_copy(factory: Any, init_state: State) -> Optional[Any]:
+    """This forked child's copy of the template world of ``factory`` built for
+    the level of ``init_state``, at most once; None in the process that built
+    the templates, and when none is for that level."""
     entry = _FORK_TEMPLATES.get(id(factory))
     if entry is None or entry[0] == os.getpid():
         return None
     del _FORK_TEMPLATES[id(factory)]
-    return entry[1]
+    return next(
+        (world for world in entry[1] if _holds_scene_of(world, init_state)),
+        None)
 
 
 def num_rollouts_run() -> int:
@@ -238,7 +270,10 @@ def rollout_states(
     factory is invoked to build a fresh env for this single rollout and
     the fresh env's PyBullet client is disconnected before returning. A
     forked child of a :func:`fork_template` wave uses its copy of the
-    template world instead, which is the same fresh world.
+    template world instead, which is the same fresh world. Either world
+    is built for the level ``init_state`` belongs to
+    (:func:`~predicators.code_sim_learning.scene_loader.scene_for`), so
+    a recording replays the same whichever levels came after it.
     Fresh per-rollout worlds are what make repeated evaluations of the
     same theta deterministic - state-level resets on a shared env leave
     history-dependent residuals (near-matching bodies skipped by the
@@ -260,7 +295,8 @@ def rollout_states(
     _NUM_ROLLOUTS += 1
     env = base_env
     if callable(base_env):
-        env = _forked_template_copy(base_env) or base_env()
+        env = _forked_template_copy(base_env, init_state) or \
+            _build_world(base_env, init_state)
         trace_world(env)
     try:
         # pylint: disable-next=protected-access
