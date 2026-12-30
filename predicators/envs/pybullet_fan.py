@@ -1105,9 +1105,8 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
                 raise ValueError(
                     "Fan ramp landing extension must be in [0, 0.10]")
             # The test course can add a second ramp and a slot to its last
-            # leg. Each ramp drops by the same rise, so the decks before the
-            # second ramp stand one rise higher and the target deck stays at
-            # table height.
+            # leg. The decks before the second ramp stand higher by its drop,
+            # so the target deck stays at table height.
             slot = CFG.fan_test_slot_width if transfer else 0.0
             ramp2 = CFG.fan_test_second_ramp_length if transfer else 0.0
             if not 0.0 <= slot <= 0.04:
@@ -1115,7 +1114,12 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
             if not 0.0 <= ramp2 <= 0.20:
                 raise ValueError(
                     "Fan test second ramp length must be in [0, 0.20]")
-            mid = self.table_height + (rise if ramp2 > 0 else 0.0)
+            rise2 = ((CFG.fan_test_second_ramp_rise or rise)
+                     if ramp2 > 0 else 0.0)
+            if not 0.0 <= rise2 <= 0.004:
+                raise ValueError(
+                    "Fan test second ramp rise must be in [0, 0.004]")
+            mid = self.table_height + rise2
             top = mid + rise
             if transfer:
                 leg_y = start_y + 0.14
@@ -1141,7 +1145,7 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
                     initial[self._platforms[4]] = dict(slab(
                         turn_x, leg_y + ramp2 / 2, 0.28, ramp2, mid, mid / 2),
                                                        rot=np.pi / 2,
-                                                       rise=rise)
+                                                       rise=rise2)
                 if length:
                     initial[self._target]["y"] = deck_y + 0.07
                 elif ramp2 > 0 or slot > 0:
@@ -1192,7 +1196,7 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
                 ramp[0], start_y if transfer else ramp_y, ramp[1], ramp_width,
                 top, top / 2),
                                                rise=rise)
-            initial[self._ball]["z"] += rise * (2 if ramp2 > 0 else 1)
+            initial[self._ball]["z"] += rise + rise2
             initial[self._target]["x"] = turn_x
             if transfer and CFG.fan_test_mirror_x:
                 # Mirror the course about the midline of the left and right
