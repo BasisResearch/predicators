@@ -14,6 +14,7 @@ import pybullet as p
 
 from predicators.envs.pybullet_bridge import ATTACH_SLOTS, GLUE_FACES, \
     PyBulletBridgeEnv
+from predicators.envs.pybullet_bridge_base import bottle_name
 from predicators.structs import Action, Object, State
 
 # Export and pure observer intentionally reuse the native private process API.
@@ -232,7 +233,7 @@ class _BridgeObserver(BridgeOracle):
         self._block_index = {o.name: i for i, o in enumerate(self._blocks)}
         self._robot = next(o for o in self._observed if o.type.name == "robot")
         self._bottle = next(o for o in self._observed
-                            if o.type.name == "bottle")
+                            if o.type.name == bottle_name())
         self._records = {}
         for index, block in enumerate(self._blocks):
             block.sim_data["id"] = index

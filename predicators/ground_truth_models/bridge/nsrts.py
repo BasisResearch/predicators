@@ -9,6 +9,7 @@ environment is solved/demoed by ``oracle_process_planning`` (like
 
 from typing import Dict, Set
 
+from predicators.envs.pybullet_bridge_base import bottle_name
 from predicators.ground_truth_models import GroundTruthNSRTFactory
 from predicators.ground_truth_models.bridge.processes import _ROW_LENGTHS, \
     _glue_end_b_sampler, _pick_sampler, _place_block_on_table_sampler, \
@@ -33,7 +34,7 @@ class PyBulletBridgeGroundTruthNSRTFactory(GroundTruthNSRTFactory):
         del env_name
         robot_type = types["robot"]
         block_type = types["block"]
-        bottle_type = types["bottle"]
+        bottle_type = types[bottle_name()]
         site_type = types["site"]
 
         HandEmpty = predicates["HandEmpty"]

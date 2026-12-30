@@ -11,6 +11,7 @@ from predicators import utils
 from predicators.approaches.continual_play_mixin import ContinualPlayMixin
 from predicators.envs import create_new_env
 from predicators.envs.pybullet_bridge import DROP_RULE_TEXT, row_dropped
+from predicators.ground_truth_models import get_gt_options, get_gt_simulator
 from predicators.structs import Action, State
 
 
@@ -207,3 +208,49 @@ def test_training_does_not_name_the_cabinet(env: Any) -> None:
     test = env.get_test_tasks()[0].init
     assert "cabinet" not in {t.name for t in shown(env.types, train)}
     assert set(shown(env.types, test)) == env.types
+
+
+def test_the_bottle_can_be_named_glue() -> None:
+    """With the setting on, agents see the bottle and its type as "glue", and
+    the glue rule, the skills and the oracle simulator still find it."""
+    env = _make_env(0, bridge_bottle_named_glue=True)
+    try:
+        for task in (env.get_train_tasks()[0], env.get_test_tasks()[0]):
+            names = {o.name: o.type.name for o in task.init}
+            assert names["glue"] == "glue"
+            assert "bottle" not in names
+            assert "bottle" not in names.values()
+        assert "bottle" not in {t.name for t in env.types}
+        # The skills and the oracle simulator look the object up by name.
+        assert get_gt_options("pybullet_bridge")
+        rules, _, _ = get_gt_simulator("pybullet_bridge")
+        assert rules
+        # The glue rule still wets a face under the held bottle's tip.
+        env._set_state(env.get_train_tasks()[0].init)
+        state = env._get_state()
+        leg = next(o for o in state if o.name == "leg0")
+        dab = env._face_dab_point(state, leg, "end_b")
+        glue = env._bottle
+        state.set(glue, "x", dab[0])
+        state.set(glue, "y", dab[1])
+        state.set(glue, "z", dab[2] + env.bottle_half_extents[2])
+        state.set(glue, "is_held", 1.0)
+        state.set(env._robot, "x", dab[0])
+        state.set(env._robot, "y", dab[1])
+        state.set(env._robot, "z",
+                  dab[2] + 2 * env.bottle_half_extents[2] + 0.005)
+        state.set(env._robot, "fingers", env.closed_fingers)
+        env._set_state(state)
+        hold = Action(
+            np.array(env._pybullet_robot.get_joints(), dtype=np.float32))
+        for _ in range(env.wet_streak_steps):
+            env.step(hold)
+        assert env._get_state().get(leg, "glue_end_b") > 0.5
+    finally:
+        p.disconnect(env._physics_client_id)
+
+
+def test_the_bottle_keeps_its_name_by_default(env: Any) -> None:
+    """Older runs and their saved recordings use the name "bottle"."""
+    task = env.get_test_tasks()[0]
+    assert {o.name: o.type.name for o in task.init}["bottle"] == "bottle"
