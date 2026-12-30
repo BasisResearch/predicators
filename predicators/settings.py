@@ -170,6 +170,12 @@ class GlobalSettings:
     # refusal, for a scene that never rests.
     continual_rehearsal_still_start = False
     continual_rehearsal_still_wait = 120
+    # Whether that refusal leaves out the bodies that move as one piece
+    # with the object in the hand (BeliefFrame.carried): a load that sags
+    # or creeps in the grasp never rests while it is held, so the Wait
+    # lines the refusal asks for only let it sag further. With this on, a
+    # new plan passes when such bodies are the only ones that move.
+    continual_rehearsal_still_carried = False
     # Whether the rehearsal gate on a test level also refuses, charging
     # nothing, a request whose rehearsal stopped at a failed skill in more
     # than half of its draws: the model could not run the plan, so its

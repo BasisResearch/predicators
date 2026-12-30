@@ -358,6 +358,52 @@ def test_a_held_body_gets_no_velocity_and_a_free_one_keeps_its_own():
     assert set(moved.frame.simulator_state["body_velocities"]) == {"free"}
 
 
+def test_a_body_that_sags_with_the_held_one_is_carried():
+    """A moving body that keeps its distance to the body in the hand moves as
+    one piece with it, as the far block of a glued row does when the row sags
+    in the grasp; a body that moves away from the hand does not.
+
+    Without a held body nothing is carried.
+    """
+    kind = Type("part", ["x", "y", "z", "is_held"])
+    grip, far, free = (Object(name, kind) for name in ("grip", "far", "free"))
+    noise = ObservationNoise(position=0.001, orientation=0.0)
+    rng = np.random.default_rng(3)
+
+    def seen(held: float):
+        frames = []
+        for k in range(16):
+            # The far block turns about the gripped one, 0.2 m away.
+            angle = 0.004 * k
+            data = {
+                grip: [0.5, 1.2, 0.55, held],
+                far: [
+                    0.5 - 0.2 * np.cos(angle), 1.2, 0.55 - 0.2 * np.sin(angle),
+                    0.0
+                ],
+                free: [0.3 + 0.002 * k, 1.5, 0.45, 0.0],
+            }
+            frames.append(
+                PyBulletState(
+                    {
+                        body: np.array([
+                            *(v + rng.normal(0.0, 0.001)
+                              for v in values[:3]), values[3]
+                        ])
+                        for body, values in data.items()
+                    },
+                    simulator_state={"joint_positions": [0.0]}))
+        belief = change_point_belief(frames[-8:], noise, window=8, hazard=0.02)
+        return with_motion(belief, frames, 1.0 / 12.0)
+
+    moved = seen(1.0)
+    assert set(moved.velocities) == {"far", "free"}
+    assert moved.carried == {"far"}
+    loose = seen(0.0)
+    assert {"far", "free"} <= set(loose.velocities)
+    assert loose.carried == frozenset()
+
+
 def test_motion_gets_the_slope_of_its_readings_and_rest_stays_still():
     """A body rolling through the window gets the slope of the line through its
     readings as its velocity: the frame carries it and draws scatter around it
