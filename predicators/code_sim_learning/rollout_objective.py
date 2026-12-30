@@ -543,7 +543,8 @@ def _terms_with_reuse(
     # One job forks too: a child finds a world built, this process would not.
     if parallel_workers() > 1 and jobs:
         # The longest segments start first (run_forked_rollouts' costs).
-        with fork_template(base_env):
+        with fork_template(base_env,
+                           [states[0] for states, _ in trajectories]):
             results = run_forked_rollouts(
                 jobs,
                 min(parallel_workers(), len(jobs)),
@@ -595,7 +596,7 @@ def _prefetch_trajectory_terms(
     ]
     # The longest segments start first (run_forked_rollouts' costs).
     lengths = [len(actions) for _states, actions in trajectories]
-    with fork_template(base_env):
+    with fork_template(base_env, [states[0] for states, _ in trajectories]):
         results = prefetch_parallel(jobs,
                                     "sysid objective",
                                     quiet=True,
@@ -666,7 +667,8 @@ def trajectory_terms_by_point(
         ]
         # The longest segments start first (run_forked_rollouts' costs).
         lengths = [len(actions) for _states, actions in trajectories]
-        with fork_template(base_env):
+        with fork_template(base_env,
+                           [states[0] for states, _ in trajectories]):
             results = prefetch_parallel(jobs,
                                         "sysid batch",
                                         quiet=True,

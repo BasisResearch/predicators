@@ -14,11 +14,13 @@ So the scenes are kept side by side as layouts, one per level, and
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, \
+    Tuple
 
 import pybullet as p
 
@@ -35,7 +37,6 @@ NOMINAL_DENSITY = 1000.0
 # a place of its own, the bodies of each layout in a row of their own.
 _PARK_ORIGIN = (30.0, 30.0, 1.0)
 _PARK_STEP = 1.0
-_PARK_ROW = 5.0
 _ASSET_PREFIX = "assets/"
 # Two layouts a state fits within this much of each other (a sum of
 # squared feature differences, absolute and relative) are the same scene
@@ -80,7 +81,7 @@ class LoadedScene:
     unnamed: List[int]
     # Entries the loader built only in part, and why.
     notes: List[str] = field(default_factory=list)
-    # Where the manifest has each unnamed body stand (see stage_scene).
+    # Where the manifest has each unnamed body stand.
     stands: Dict[int, Tuple[List[float],
                             List[float]]] = field(default_factory=dict)
 
@@ -177,6 +178,36 @@ def resolve_layout(layouts: Sequence[SceneLayout],
         if layout.label == current:
             return layout
     return equals[-1]
+
+
+# The states the worlds being built are for, innermost last (scene_for).
+_FOR_STATES: List[State] = []
+
+
+@contextlib.contextmanager
+def scene_for(state: State) -> Iterator[None]:
+    """Worlds built inside hold the scene of the level ``state`` belongs to.
+
+    A world built outside holds the latest level's scene. A replay of an
+    earlier level's recording needs a world that never held another
+    scene: removing the latest level's bodies to bring in the earlier
+    level's reorders what the engine solves, and the same model then
+    scores the same recording otherwise (Fan seed 2 of round es10: the
+    training recordings scored 14 while their level was the only one and
+    3,521 once the test level had a scene, at the same values).
+    """
+    _FOR_STATES.append(state)
+    try:
+        yield
+    finally:
+        _FOR_STATES.pop()
+
+
+def layout_to_build(layouts: Sequence[SceneLayout]) -> SceneLayout:
+    """The layout a world built now holds: that of the state it is built for
+    (:func:`scene_for`), else the latest."""
+    layout = resolve_layout(layouts, _FOR_STATES[-1]) if _FOR_STATES else None
+    return layout if layout is not None else layouts[-1]
 
 
 def _asset_file(asset: Callable[[str], str], reference: str) -> str:
@@ -424,18 +455,14 @@ def _load_built_body(client: int, entry: Dict[str, Any],
     return body
 
 
-def load_scene(client: int,
-               layout: SceneLayout,
-               asset: Callable[[str], str],
-               row: int = 0,
-               staged: bool = True) -> LoadedScene:
+def load_scene(client: int, layout: SceneLayout,
+               asset: Callable[[str], str]) -> LoadedScene:
     """Load every body of ``layout`` into the world ``client``.
 
     ``asset`` maps a path under ``reference/assets/`` to the file. A
     body no observation names stands at the pose the manifest lists; an
-    observed one waits out of the scene, in the park row ``row``, until
-    a state places it. With ``staged`` False every body waits there: the
-    scene is loaded but not set up (:func:`stage_scene` sets it up).
+    observed one waits out of the scene, in the park row, until a state
+    places it.
     """
     manifest = layout.manifest
     loaded = LoadedScene(layout.label, {}, [])
@@ -445,9 +472,8 @@ def load_scene(client: int,
         else:
             body = _load_built_body(client, entry, asset, loaded.notes)
         p.resetBasePositionAndOrientation(
-            body, (_PARK_ORIGIN[0] + _PARK_STEP * count,
-                   _PARK_ORIGIN[1] + _PARK_ROW * row, _PARK_ORIGIN[2]),
-            (0.0, 0.0, 0.0, 1.0),
+            body, (_PARK_ORIGIN[0] + _PARK_STEP * count, _PARK_ORIGIN[1],
+                   _PARK_ORIGIN[2]), (0.0, 0.0, 0.0, 1.0),
             physicsClientId=client)
         name = entry["object"]
         if name is None or name in loaded.bodies:
@@ -460,23 +486,16 @@ def load_scene(client: int,
     for name, kind in manifest["objects"].items():
         if kind != "robot":
             loaded.bodies.setdefault(name, None)
-    if staged:
-        stage_scene(client, loaded)
-    return loaded
-
-
-def stage_scene(client: int, loaded: LoadedScene) -> None:
-    """Put each body of a loaded scene that no observation names where the
-    manifest has it stand."""
     for body, (position, orientation) in loaded.stands.items():
         p.resetBasePositionAndOrientation(body,
                                           position,
                                           orientation,
                                           physicsClientId=client)
+    return loaded
 
 
 __all__ = [
     "NOMINAL_DENSITY", "LoadedScene", "SceneLayout", "feature_gap",
-    "load_scene", "stage_scene", "read_layouts", "resolve_layout",
-    "static_signature"
+    "layout_to_build", "load_scene", "read_layouts", "resolve_layout",
+    "scene_for", "static_signature"
 ]

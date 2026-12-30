@@ -106,6 +106,10 @@ class SysIdOutcome:
     # version's, with what the recordings say of the values taken out
     # (run_rollout_sysid's cut_ranges).
     cut_ranges: List[CutRange] = field(default_factory=list)
+    # (the SSE then, the SSE now) of the model's last fit, when its own
+    # values no longer score the same on its own recordings (see
+    # _replay_drift); None when they do, and when nothing was replayed.
+    replay_drift: Optional[Tuple[float, float]] = None
 
     @property
     def inference(self) -> LegacyInferenceResult:
@@ -150,6 +154,47 @@ _FREE_LINE_TIME_SHARE = 0.5
 # keeps its prior, while a fit stopped at its deadline returns nothing.
 _BELIEF_DEADLINE_MARGIN = 0.05
 
+# How far a fit's SSE may be from what it was when the fit is scored
+# again, as a share of it (of 1 for a smaller one). A replay repeats bit
+# for bit; the margin keeps out only the order of a sum.
+_REPLAY_DRIFT_RTOL = 1e-3
+
+
+def _replay_drift(
+        last: Optional[_FitComputation]) -> Optional[Tuple[float, float]]:
+    """Score a model's last fit again: its values, on its recordings, with its
+    scaling. (the SSE then, the SSE now) when they differ, else None.
+
+    The model, the values and the recordings are the ones the fit had,
+    so another SSE is a fault of the replay and not of the model. A fit
+    that starts from it then repairs what is not broken: in Fan seed 2
+    of round es10 the training recordings scored 18 at the end of
+    training and 3,500 at the same values once the test level had a
+    scene, and the fits of the test level moved the ball's friction and
+    damping to make up for it.
+    """
+    if last is None or last.sse_fn is None or \
+            not np.isfinite(last.post_sse):
+        return None
+    try:
+        now = float(last.sse_fn(dict(last.fit_result.point_estimate)))
+    except Exception:  # pylint: disable=broad-except
+        # The check must not stop the fit it comes before.
+        logger.exception("Rollout sysID: the last fit of this model could "
+                         "not be scored again.")
+        return None
+    if abs(now -
+           last.post_sse) <= _REPLAY_DRIFT_RTOL * max(1.0, abs(last.post_sse)):
+        return None
+    logger.error(
+        "Rollout sysID: HARNESS FAULT - the last fit of this model no "
+        "longer replays as it did. Its values scored SSE %.6g on its %d "
+        "segments then and score %.6g now, with the same model, values, "
+        "recordings and scaling. This fit goes on, but its SSE is not "
+        "comparable with the last fit's.", last.post_sse, last.num_survivors,
+        now)
+    return last.post_sse, now
+
 
 def run_rollout_sysid(
         fit_env: Any,
@@ -165,6 +210,7 @@ def run_rollout_sysid(
                                               List[Dict[str, float]]]]] = None,
         fit_cache: Optional[Dict[Tuple, _FitComputation]] = None,
         fit_cache_key: Optional[Any] = None,
+        last_fits: Optional[Dict[Any, _FitComputation]] = None,
         report_adjuster: Optional[ReportAdjuster] = None,
         held: Optional[Dict[str, float]] = None,
         config: Optional[SysIdConfig] = None,
@@ -184,6 +230,13 @@ def run_rollout_sysid(
     (cheap, caller-dependent) adjuster + trust selection re-run - on a
     deep copy of the report, so one caller's adjustments never leak
     into another's.
+
+    ``last_fits`` holds the last fit made, under its ``fit_cache_key``.
+    Before a new fit of the same model, that fit is scored again at its
+    own values on its own recordings; an SSE that differs is logged as
+    a harness fault and returned as ``replay_drift`` (see
+    :func:`_replay_drift`). It outlives ``fit_cache``, which new
+    recordings empty.
 
     ``report_adjuster`` runs after the report is built and before trust
     selection (the approach's cross-cycle consistency check plugs in
@@ -246,11 +299,16 @@ def run_rollout_sysid(
                         "artifact/data signature (no rollouts spent).")
 
     from_cache = core is not None
+    replay_drift: Optional[Tuple[float, float]] = None
     if core is None:
-        # One template world serves every fork wave of the fit.
-        with fork_template(fit_env), reuse_replays(bool(
-                CFG.code_sim_learning_reuse_replays),
-                                                   record_physics=True):
+        if last_fits is not None and fit_cache_key is not None:
+            replay_drift = _replay_drift(last_fits.get(fit_cache_key))
+        # One template world per level serves every fork wave of the fit.
+        starts = [states[0] for states, _ in rollouts]
+        with fork_template(fit_env,
+                           starts), reuse_replays(bool(
+                               CFG.code_sim_learning_reuse_replays),
+                                                  record_physics=True):
             core = _compute_fit(fit_env, rollouts, physical_specs,
                                 residual_features, rules, rule_specs,
                                 latent_init, anchors, rms_cache, config,
@@ -261,6 +319,11 @@ def run_rollout_sysid(
         if fit_cache is not None and cache_key is not None and \
                 not core.fit_result.unsettled:
             fit_cache[cache_key] = core
+        if last_fits is not None and fit_cache_key is not None and \
+                core.num_survivors > 0:
+            # One fit is kept: each holds its recordings.
+            last_fits.clear()
+            last_fits[fit_cache_key] = core
 
     fitted = dict(core.fit_result.point_estimate)
     report = copy.deepcopy(core.report)
@@ -299,7 +362,8 @@ def run_rollout_sysid(
         from_cache=from_cache,
         evidence=getattr(core, "evidence", None),
         belief=belief,
-        cut_ranges=list(getattr(core, "cut_ranges", [])))
+        cut_ranges=list(getattr(core, "cut_ranges", [])),
+        replay_drift=replay_drift)
 
 
 def _log_data_health(report: Dict[str, Dict[str, Any]],
