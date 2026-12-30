@@ -220,6 +220,8 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
         self._candidate_cache: Dict[Tuple[Any, ...],
                                     Dict[Tuple[int, ...],
                                          List[BalloonsProbeOutcome]]] = {}
+        self._reaching_cache: Optional[Tuple[List[EnvironmentTask],
+                                             List[EnvironmentTask]]] = None
         super().__init__(use_gui, **kwargs)
         self._InBand = Predicate(
             "InBand", [self._box_type, self._band_type],
@@ -484,6 +486,11 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
     # TASK GENERATION
     # =========================================================================
     def _generate_train_tasks(self) -> List[EnvironmentTask]:
+        if CFG.balloons_train_reaches_test_height:
+            return self._reaching_levels()[0]
+        return self._draw_train_tasks()
+
+    def _draw_train_tasks(self) -> List[EnvironmentTask]:
         attempts = (int(CFG.balloons_max_sampling_attempts)
                     if CFG.balloons_train_rests_identify_pulls else 1)
         for _ in range(attempts):
@@ -498,9 +505,150 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
             f"pull and weight in {attempts} draws.")
 
     def _generate_test_tasks(self) -> List[EnvironmentTask]:
+        if CFG.balloons_train_reaches_test_height:
+            return self._reaching_levels()[1]
         return self._make_tasks(num_tasks=CFG.num_test_tasks,
                                 rng=self._test_rng,
                                 train=False)
+
+    def _reaching_levels(
+            self) -> Tuple[List[EnvironmentTask], List[EnvironmentTask]]:
+        """Training levels, one of which is won high, and the test level.
+
+        The levels are drawn as without
+        ``balloons_train_reaches_test_height``. Then the training level
+        on the test level's box gets the rack and the band of
+        ``_high_training_level``, and the test band moves only when that
+        rack needs it.
+        """
+        if self._reaching_cache is None:
+            if CFG.num_test_tasks != 1 or CFG.balloons_test_bundle_sizes or \
+                    CFG.balloons_task_generation != "validated" or \
+                    CFG.balloons_scene != "chute" or \
+                    not CFG.balloons_test_hides_shown_rests:
+                raise ValueError(
+                    "balloons_train_reaches_test_height needs one validated "
+                    "chute test level without bundles, and "
+                    "balloons_test_hides_shown_rests")
+            train = self._draw_train_tasks()
+            racks = self._racks_of(train)
+            test = self._make_tasks(num_tasks=1,
+                                    rng=self._test_rng,
+                                    train=False,
+                                    train_racks=racks)
+            index, high, final = self._high_training_level(
+                [task.init for task in train], racks, test[0].init)
+            train[index] = self._add_pybullet_state_to_tasks(
+                [self._level_task(*high)])[0]
+            if final is not None:
+                test = self._add_pybullet_state_to_tasks(
+                    [self._level_task(*final)])
+            self._reaching_cache = (train, test)
+        return self._reaching_cache
+
+    def _high_training_level(
+        self, train: Sequence[State],
+        racks: Sequence[Tuple[int, Tuple[int, ...]]], test: State
+    ) -> Tuple[int, Tuple[State, Tuple[int, ...]], Optional[Tuple[State, Tuple[
+            int, ...], Tuple[int, ...]]]]:
+        """(index of the training level to replace, its new state and reference
+        subset, the test level when its band has to move).
+
+        On the new rack some set of balloons, which does not win the
+        test level, hangs the test level's box at most
+        ``balloons_train_reach_gap`` below the height at which the test
+        level's reference hangs it. The new band is centred on that
+        height, so the training level is won there. Racks that leave the
+        test band alone come first, then the rack that was drawn, then
+        racks with more balloons. A new rack stands in a random order,
+        since the palette's own order is that of the pulls.
+        """
+        half = float(CFG.balloons_band_half)
+        gap = float(CFG.balloons_train_reach_gap)
+        box = int(round(test.get(self._box, "color")))
+        colors = [
+            int(round(test.get(b, "color")))
+            for b in self._active_balloons(test)
+        ]
+        centre = float(
+            test.get(self._band, "lo") + test.get(self._band, "hi")) / 2
+        options = []
+        for index, (rack_box, old) in enumerate(racks):
+            if rack_box != box:
+                continue
+            for size in sorted(set(CFG.balloons_num_balloons_train)):
+                for rack in combinations(range(len(self.BALLOON_PALETTE)),
+                                         size):
+                    new = list(racks)
+                    new[index] = (box, rack)
+                    moved = self.hidden_band_centre(
+                        centre, half, self._shown_rests(box, new),
+                        float(CFG.balloons_shown_rest_gap))
+                    options.append((abs(moved - centre), rack != old, -size,
+                                    index, rack, moved, new))
+        for shift, _, _, index, rack, moved, new in sorted(options):
+            if not self.rests_identify_pulls(new):
+                continue
+            state = test if shift == 0 else self.level_state(
+                box, colors, (moved - half, moved + half))
+            checked = self._check_composition_level(state, new)
+            if checked is None:
+                continue
+            reference, decoy = checked
+            target = self._hang_height(
+                box, tuple(sorted(colors[i] for i in reference)))
+            assert target is not None
+            heights = sorted((abs(z - target), z)
+                             for z in self._shown_rests(box, [(box, rack)])
+                             if z >= target - gap)
+            if rack == racks[index][1]:
+                order = [
+                    int(round(train[index].get(b, "color")))
+                    for b in self._active_balloons(train[index])
+                ]
+            else:
+                order = [int(c) for c in self._train_rng.permutation(rack)]
+            for _, z in heights:
+                level = self.level_state(box, order, (z - half, z + half))
+                subset = self.solution_subset(level)
+                if subset is None:
+                    continue
+                logging.info(
+                    "Balloons training level %d: rack %s hangs box %d at "
+                    "%.3f; the test reference hangs it at %.3f; test band "
+                    "moved by %.3f", index, rack, box, z, target, shift)
+                return (index, (level, subset), None if shift == 0 else
+                        (state, reference, decoy))
+        raise RuntimeError(
+            "No training rack hangs the test box near the height of the "
+            "test level's reference without winning the test level.")
+
+    def _check_composition_level(
+        self, state: State, train_racks: Sequence[Tuple[int, Tuple[int, ...]]]
+    ) -> Optional[Tuple[Tuple[int, ...], Tuple[int, ...]]]:
+        """(reference, decoy) when ``state`` meets every condition of a test
+        level with these training racks, else None."""
+        box = int(round(state.get(self._box, "color")))
+        units = self.unit_colors(state)
+        band = (float(state.get(self._band,
+                                "lo")), float(state.get(self._band, "hi")))
+        candidates = self.candidate_outcomes(state)
+        reference = self.solution_subset(state)
+        if reference is None or len(candidates) < 2 or not all(
+                self.naive_release_bursts(state, s) for s in candidates):
+            return None
+        if not self.reference_rests_clear(candidates[reference], band,
+                                          float(
+                                              CFG.balloons_test_rest_margin)):
+            return None
+        decoy = self.composition_decoy(candidates, units, box, train_racks)
+        if decoy is None:
+            return None
+        if any(band[0] - CFG.balloons_shown_rest_gap <= z <= band[1] +
+               CFG.balloons_shown_rest_gap
+               for z in self._shown_rests(box, train_racks)):
+            return None
+        return reference, decoy
 
     def _robot_init_dict(self) -> Dict[str, float]:
         return {
@@ -1265,8 +1413,13 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
         rng.shuffle(colors)
         return box_color, colors
 
-    def _make_tasks(self, num_tasks: int, rng: np.random.Generator,
-                    train: bool) -> List[EnvironmentTask]:
+    def _make_tasks(
+        self,
+        num_tasks: int,
+        rng: np.random.Generator,
+        train: bool,
+        train_racks: Optional[Sequence[Tuple[int, Tuple[int, ...]]]] = None
+    ) -> List[EnvironmentTask]:
         # pylint: disable-next=import-outside-toplevel
         from predicators.ground_truth_models.balloons.oracle import solve_level
         if CFG.balloons_task_generation == "original":
@@ -1294,7 +1447,8 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
         bundle_sizes = [int(s) for s in CFG.balloons_test_bundle_sizes
                         ] if not train else []
         compose = not train and not bundle_sizes
-        train_racks = self._train_racks() if not train else []
+        if train_racks is None:
+            train_racks = self._train_racks() if not train else []
         for _ in range(num_tasks):
             found = None
             fallback: Optional[Tuple[State, Tuple[int, ...],
@@ -1534,92 +1688,102 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
             state, subset, decoy = found
             seen_boxes.add(box_color)
             seen_colors.update(colors)
-            goal = {GroundAtom(self._InBand, [self._box, self._band])}
-            balloons = self._active_balloons(state)
-            bundles = self.bundles(state)
-            if self.is_bundled(state):
-                names = "; ".join(f"clip{clip} frees " + " and ".join(
-                    f"{self.balloon_color_name(state.get(b, 'color'))} "
-                    f"({b.name})" for b in (balloons[i] for i in bundle))
-                                  for clip, bundle in enumerate(bundles))
-                holding = (
-                    f"The balloons are tied in bundles, one clip per "
-                    f"bundle, each bundle racked in a row behind its clip; "
-                    f"opening a clip frees every balloon of its bundle at "
-                    f"once, and each balloon's clip feature names its clip: "
-                    f"{names}.")
-            else:
-                names = ", ".join(
-                    f"{self.balloon_color_name(state.get(b, 'color'))} "
-                    f"({b.name}, clip{i})" for i, b in enumerate(balloons))
-                holding = (f"Each balloon is held by the clip in front of "
-                           f"it: {names}.")
-            digits = 4 if CFG.balloons_goal_text_band_decimals else 2
-            goal_nl = (
-                f"Open clips to free balloons so that the "
-                f"{self.box_color_name(box_color)} box floats up and hangs "
-                f"still with its centre inside the green band "
-                f"({state.get(self._band, 'lo'):.{digits}f} to "
-                f"{state.get(self._band, 'hi'):.{digits}f} m). {holding} A "
-                f"balloon that reaches the ceiling bursts and the level is "
-                f"lost; a freed balloon cannot be clipped back. Success "
-                f"requires remaining inside the band at speed below "
-                f"{CFG.balloons_settle_speed:g} m/s for "
-                f"{CFG.balloons_goal_dwell_steps} consecutive environment "
-                f"steps.")
-            if CFG.balloons_scene == "hatch":
-                dims = tuple(2 * size for size in self.box_half_extents())
-                goal_nl += (
-                    f" The payload dimensions are {dims} m. "
-                    f"A horizontal hatch at z={CFG.balloons_hatch_z:g} m "
-                    f"has an opening {2 * CFG.balloons_hatch_half_gap:g} m "
-                    f"wide, centred at x="
-                    f"{self.box_xy[0] + CFG.balloons_hatch_offset_x:g} m. "
-                    "The hatch panels collide with the payload. "
-                    "The target band is above the hatch.")
-            metrics = {
-                f"solution_{b.name}":
-                float(self.clip_index(state, b) in subset)
-                for b in balloons
-            }
-            metrics.update({
-                f"solution_clip{clip}": float(clip in subset)
-                for clip in range(len(bundles))
-            })
-            metrics["task_generation_version"] = (4.0 if CFG.balloons_scene
-                                                  == "hatch" else 3.0)
-            metrics["goal_dwell_steps"] = float(CFG.balloons_goal_dwell_steps)
-            metrics["validated_motion_planning"] = float(
-                CFG.skill_phase_use_motion_planning)
-            if compose or bundle_sizes:
-                assert decoy is not None
-                metrics.update({
-                    f"decoy_{b.name}":
-                    float(self.clip_index(state, b) in decoy)
-                    for b in balloons
-                })
-            if bundle_sizes:
-                verdict = self.bundle_level(state,
-                                            self.candidate_outcomes(state),
-                                            train_racks)
-                assert verdict is not None
-                order, decoy_clip, tempting = verdict
-                metrics["bundle_level"] = 1.0
-                metrics["bundle_decoy_clip"] = float(decoy_clip)
-                metrics["bundle_tempting_clip"] = float(tempting)
-                metrics["bundle_reference_cuts"] = float(len(order))
-                metrics["bundle_reference_first_clip"] = float(order[0])
-            metrics["witnessed_winning_candidate_subsets"] = float(
-                sum(
-                    any(o.won for o in results)
-                    for results in self.candidate_outcomes(state).values()))
-            tasks.append(
-                EnvironmentTask(state,
-                                goal,
-                                goal_nl=goal_nl,
-                                evaluator=BalloonsEvaluator(goal),
-                                offline_task_metrics=metrics))
+            tasks.append(self._level_task(state, subset, decoy, train_racks))
         return self._add_pybullet_state_to_tasks(tasks)
+
+    def _level_task(
+        self,
+        state: State,
+        subset: Tuple[int, ...],
+        decoy: Optional[Tuple[int, ...]] = None,
+        train_racks: Sequence[Tuple[int, Tuple[int, ...]]] = ()
+    ) -> EnvironmentTask:
+        """The task of a level: its goal, goal text and offline metrics.
+
+        Only a test level has a ``decoy``.
+        """
+        box_color = int(round(state.get(self._box, "color")))
+        bundled_test = decoy is not None and bool(
+            CFG.balloons_test_bundle_sizes)
+        goal = {GroundAtom(self._InBand, [self._box, self._band])}
+        balloons = self._active_balloons(state)
+        bundles = self.bundles(state)
+        if self.is_bundled(state):
+            names = "; ".join(f"clip{clip} frees " + " and ".join(
+                f"{self.balloon_color_name(state.get(b, 'color'))} "
+                f"({b.name})" for b in (balloons[i] for i in bundle))
+                              for clip, bundle in enumerate(bundles))
+            holding = (
+                f"The balloons are tied in bundles, one clip per "
+                f"bundle, each bundle racked in a row behind its clip; "
+                f"opening a clip frees every balloon of its bundle at "
+                f"once, and each balloon's clip feature names its clip: "
+                f"{names}.")
+        else:
+            names = ", ".join(
+                f"{self.balloon_color_name(state.get(b, 'color'))} "
+                f"({b.name}, clip{i})" for i, b in enumerate(balloons))
+            holding = (f"Each balloon is held by the clip in front of "
+                       f"it: {names}.")
+        digits = 4 if CFG.balloons_goal_text_band_decimals else 2
+        goal_nl = (f"Open clips to free balloons so that the "
+                   f"{self.box_color_name(box_color)} box floats up and hangs "
+                   f"still with its centre inside the green band "
+                   f"({state.get(self._band, 'lo'):.{digits}f} to "
+                   f"{state.get(self._band, 'hi'):.{digits}f} m). {holding} A "
+                   f"balloon that reaches the ceiling bursts and the level is "
+                   f"lost; a freed balloon cannot be clipped back. Success "
+                   f"requires remaining inside the band at speed below "
+                   f"{CFG.balloons_settle_speed:g} m/s for "
+                   f"{CFG.balloons_goal_dwell_steps} consecutive environment "
+                   f"steps.")
+        if CFG.balloons_scene == "hatch":
+            dims = tuple(2 * size for size in self.box_half_extents())
+            goal_nl += (
+                f" The payload dimensions are {dims} m. "
+                f"A horizontal hatch at z={CFG.balloons_hatch_z:g} m "
+                f"has an opening {2 * CFG.balloons_hatch_half_gap:g} m "
+                f"wide, centred at x="
+                f"{self.box_xy[0] + CFG.balloons_hatch_offset_x:g} m. "
+                "The hatch panels collide with the payload. "
+                "The target band is above the hatch.")
+        metrics = {
+            f"solution_{b.name}": float(self.clip_index(state, b) in subset)
+            for b in balloons
+        }
+        metrics.update({
+            f"solution_clip{clip}": float(clip in subset)
+            for clip in range(len(bundles))
+        })
+        metrics["task_generation_version"] = (4.0 if CFG.balloons_scene
+                                              == "hatch" else 3.0)
+        metrics["goal_dwell_steps"] = float(CFG.balloons_goal_dwell_steps)
+        metrics["validated_motion_planning"] = float(
+            CFG.skill_phase_use_motion_planning)
+        if decoy is not None:
+            metrics.update({
+                f"decoy_{b.name}": float(self.clip_index(state, b) in decoy)
+                for b in balloons
+            })
+        if bundled_test:
+            verdict = self.bundle_level(state, self.candidate_outcomes(state),
+                                        train_racks)
+            assert verdict is not None
+            order, decoy_clip, tempting = verdict
+            metrics["bundle_level"] = 1.0
+            metrics["bundle_decoy_clip"] = float(decoy_clip)
+            metrics["bundle_tempting_clip"] = float(tempting)
+            metrics["bundle_reference_cuts"] = float(len(order))
+            metrics["bundle_reference_first_clip"] = float(order[0])
+        metrics["witnessed_winning_candidate_subsets"] = float(
+            sum(
+                any(o.won for o in results)
+                for results in self.candidate_outcomes(state).values()))
+        return EnvironmentTask(state,
+                               goal,
+                               goal_nl=goal_nl,
+                               evaluator=BalloonsEvaluator(goal),
+                               offline_task_metrics=metrics)
 
     # =========================================================================
     # PROBE
