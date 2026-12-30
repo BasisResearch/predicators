@@ -20,7 +20,7 @@ fit maximises carries the noise it was declared with.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import FrozenSet, Iterable, Optional
+from typing import FrozenSet, Iterable, Optional, Tuple
 
 import numpy as np
 
@@ -43,6 +43,16 @@ EXACT_TYPES = frozenset({"robot"})
 # and 0 while they see almost nothing of it (predicators/rgbd/perception.py,
 # which decides it from the mask). Its other features are then a guess.
 SEEN_FEATURE = "is_seen"
+
+
+def fixed_objects() -> Tuple[str, ...]:
+    """The names of the fixed parts that the agent's object list has.
+
+    Each is the only object of a type of the same name.
+    """
+    if not CFG.continual_rgbd_observation:
+        return ()
+    return tuple(CFG.continual_rgbd_fixed_objects)
 
 
 def is_unseen(state: State, obj: Object) -> bool:
@@ -97,7 +107,8 @@ class ObservationNoise:
 
     def feature_sigma(self, obj_type: Type, feat: str) -> float:
         """The sigma of ``feat`` on an object of ``obj_type``; 0 if exact."""
-        if obj_type.name in EXACT_TYPES or feat in self.exact_features:
+        if obj_type.name in EXACT_TYPES or feat in self.exact_features or \
+                obj_type.name in fixed_objects():
             return 0.0
         if feat in POSITION_FEATURES:
             return self.position

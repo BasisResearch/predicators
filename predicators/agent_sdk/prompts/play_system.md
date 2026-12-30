@@ -69,7 +69,7 @@ That number marks the object's pixels in the mask images of every camera and eve
 The state gives you nothing else about an object: no shape, size, pose, colour or reading.
 Estimate each feature you need yourself, from the colour images, the depth and the masks.
 You choose which features to use: whatever describes the objects well enough to win the levels.
-
+__FIXED_OBJECTS__
 - `[rgbd]` names the current step's frame: `./rgbd/L<level>_e<episode>_s<step>.npz`.
   A frame is stored every __STRIDE__ steps and when a skill ends; `<step>` indexes the episode's `states` in `./data/trajectories.pkl`.
 - A frame holds, for each camera, `rgb`, `depth_mm`, `mask`, `intrinsics` and `camera_to_world`.
@@ -352,6 +352,13 @@ A request of `Wait` lines alone passes.
 Each refusal names the draws it is about with their parameter values.
 A failed rule points to the plan, the model or the condition: read what differs in the named draws before you choose which to change.
 
+<!-- section: least_margin -->
+Find the quantity your plan has the least margin on, such as a position, a tilt, a clearance or the highest point of a motion.
+Write a predicate that is true only near the values the draws give it.
+A predicate reads one observation, so put a quantity that peaks while a skill runs in a `during {...}` condition.
+Check it before any step you can't undo.
+If it fails, the model is wrong there: repair it before you go on.
+
 <!-- section: plan_function -->
 ### A plan that reacts: rehearse a plan function
 
@@ -440,6 +447,17 @@ You may lose on purpose there, and your win stays recorded.
 When you cannot test a condition, say why, and how far your tests went, in a dict `REASONS = {"<condition>": "<why>"}` in the same file.
 That a milder test did not show it is not a reason.
 The conditions must also agree with how your episodes ended.
+
+<!-- section: prediction_range_check -->
+The same check also compares each real line with the plain range of its rehearsal's draws, on those features and on the positions of the goal's objects.
+OUTSIDE means the reading is beyond every draw by more than the noise of the observations explains.
+WIDE means the draws do not say where the quantity ends.
+Both mean your model does not predict this motion, also when your predicates still hold: all draws share your model's form, so they can agree with each other and be wrong together.
+
+<!-- section: prediction_training_bar -->
+Before the first test level opens, your model must have predicted your last __MOTIONS__ different motions of the goal's objects, with at most __MISSES__ missed.
+A motion counts when an object of the goal moves at least __MIN_MOTION__ in a real line that you rehearsed.
+Repeats of one motion count once.
 
 <!-- section: training_play_passed -->
 That plan must then also win for real: `play_passed_plan` resets the level and plays it from the start.
@@ -878,6 +896,13 @@ def track(views, mask_ids, robot, previous__HISTORY_ARG__):
 - The harness assumes an error of about __POSE_SIGMA__ mm and __ANGLE_SIGMA__ rad in the poses, independent from frame to frame, and none in your own features. Check your estimates against the images, above all while the arm hides an object.
 - The goal test, the win rule and the skills read the objects through a link that the harness keeps from your first frame of each episode. A wrong pose there makes every rehearsal wrong.
 - The harness takes a changed file into use at your next tool call, reads all recordings again, and reports when it refuses the file or when `track` fails on a frame.
+
+<!-- section: rgbd_fixed_objects -->
+Fixed parts of the world in that list: __NAMES__. They never move, no skill acts on them, and their sizes are not given.
+
+<!-- section: rgbd_fixed_objects_tracked -->
+- Fixed parts (__NAMES__): your result on an episode's first frame stands for the whole episode, without noise, so measure each one well there, with its size as a feature of yours.
+  Your model builds each one at that size, under its name. Leave them out of the features that the fit scores: they never change.
 
 <!-- section: rgbd_history -->
 `history` is the episode so far, oldest step first, and empty on the first frame.

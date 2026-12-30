@@ -97,7 +97,8 @@ def _python(approach: Any, code: str) -> str:
     tool = next(t for t in approach._tool_context.extra_mcp_tools
                 if t.name == "run_python")
     result = asyncio.run(tool.handler({"code": code}))
-    return "\n".join(part["text"] for part in result["content"])
+    return "\n".join(
+        part.get("text", f"<{part['type']}>") for part in result["content"])
 
 
 def test_perception_file_is_checked() -> None:
@@ -250,17 +251,34 @@ def test_translation_between_tracked_and_true_states(tmp_path: Any) -> None:
         assert obj.type.name == "robot" or "r" not in obj.type.feature_names
 
 
-@pytest.mark.parametrize("history", [False, True])
-def test_empiric_agent_models_from_frames(tmp_path: Any,
-                                          history: bool) -> None:
+@pytest.mark.parametrize("history,fixed", [(False, []), (False, ["table"]),
+                                           (True, ["table"])])
+def test_empiric_agent_models_from_frames(tmp_path: Any, history: bool,
+                                          fixed: List[str]) -> None:
     """A scripted agent writes its perception and its scene; its states then
     hold tracked poses, and a rehearsal runs in its scene."""
     env = _domino(tmp_path)
-    utils.update_config({"continual_rgbd_history": history})
+    utils.update_config({
+        "continual_rgbd_history": history,
+        "continual_rgbd_fixed_objects": fixed,
+        "continual_rgbd_scene_check": history
+    })
     tracker = TRACKER
+    scene = SCENE
+    if fixed:
+        # The middle of the table's points is another one in each frame.
+        tracker = tracker.replace(
+            "        if previous is None:", "        if name == 'table':\n"
+            "            x, y, _ = points.mean(axis=0)\n"
+            "            out[name] = {'x': x, 'y': y, 'z': 0.38, 'roll': 0.0,"
+            " 'pitch': 0.0,\n                         'yaw': 0.0}\n"
+            "            continue\n"
+            "        if previous is None:")
+        scene = scene.replace("        box(0.0,", "        bodies['table'] ="
+                              " box(0.0,")
     if history:
         # The hand "holds" what the last command says.
-        tracker = TRACKER.replace("previous):", "previous, history):").replace(
+        tracker = tracker.replace("previous):", "previous, history):").replace(
             '"height": 0.15}', '"height": 0.15, "is_held": float('
             'bool(history and history[-1].skill))}')
     approach: Any = create_approach("agent_continual_from_assets",
@@ -291,14 +309,40 @@ def test_empiric_agent_models_from_frames(tmp_path: Any,
                 assert init.get(obj, "height") == 0.15
         with open(os.path.join(sandbox, "simulator.py"), "w",
                   encoding="utf-8") as f:
-            f.write(SCENE.replace("NAMES", repr(names)))
+            f.write(scene.replace("NAMES", repr(names)))
         out = _python(
             approach, "sim.reset(current=True)\n"
             "print(sim.run('Wait(robot:robot)[3]'))")
         assert "Goal reached: False" in out, out
+        assert ("[scene check]" in out) == history, out
+        if history:
+            # The table of the scene ends elsewhere than the real one.
+            assert "where your scene has nothing" in out or \
+                "where the images see past it" in out, out
+            assert "<image>" in out
+            use = "sim.reset(current=True)\nsim.run('Wait(robot:robot)[1]')"
+            assert "[scene check]" not in _python(approach, use)
+            path = os.path.join(sandbox, "simulator.py")
+            with open(path, encoding="utf-8") as f:
+                code = f.read()
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(code + "\n# The same scene.\n")
+            assert "[scene check]" not in _python(approach, use)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(code.replace("[0.5, 0.75, 0.02]", "[0.3, 0.75, 0.02]"))
+            assert "[scene check]" in _python(approach, use)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(code)
         _call(approach, "skills_execute_plan", plan="Wait(robot:robot)[3]")
         states = approach._online_trajectories[0].states
         assert len(states) == 4
+        tables = [
+            state[obj] for state in states for obj in state
+            if obj.name == "table"
+        ]
+        assert len(tables) == (4 if fixed else 0)
+        # Nothing moves it, and its pose carries no noise.
+        assert all(np.array_equal(t, tables[0]) for t in tables)
         status = approach._perception_status()
         assert ("is_held on 3 frames, first at level 1, episode 0, step 1: "
                 "1 with them, 0 without" in status) == history, status
@@ -320,7 +364,12 @@ def test_empiric_agent_models_from_frames(tmp_path: Any,
     assert "You choose which features to use" in prompt
     assert ("previous, history):" in prompt) == history
     assert ("OpenCV" in prompt) == history
-    assert "HISTORY_ARG" not in prompt
+    assert ("Fixed parts of the world in that list: `table`"
+            in prompt) == bool(fixed)
+    assert ("- Fixed parts (`table`)" in prompt) == bool(fixed)
+    assert ("[scene check]" in prompt) == history
+    assert "HISTORY_ARG" not in prompt and "__" not in prompt.replace(
+        "__init__", "")
 
 
 def _seen(pixels: int, far: int = 0) -> List[rgbd_tools.View]:

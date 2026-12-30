@@ -2357,3 +2357,99 @@ def test_raw_control_is_refused_where_it_is_disallowed(tmp_path: Any,
         utils.reset_config()
         env.dispose()
     assert splits == ["train", "test"]
+
+
+def test_real_lines_are_read_against_the_range_of_the_draws(
+        tmp_path: Any) -> None:
+    """Under continual_prediction_range_check a real plan line shows where the
+    features the model scores ended against the draws of its rehearsal, with no
+    word from the agent, and a training level keeps the checks; a line without
+    a rehearsal gets none."""
+    env, approach, ctx = _setup(tmp_path,
+                                continual_prediction_range_check=True)
+    task = env.get_train_tasks()[0].task
+    line = _oracle_plan_text(approach, task).splitlines()[0]
+    ctx.log_dir = str(tmp_path)
+    driver = _Driver()
+
+    def body(session: ProtocolSession) -> None:
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+        frame = session.observe().frame
+        block = next(o for o in frame if o.name == "block0")
+        ctx.scored_features_provider = lambda: {"block": ["grasp"]}
+        draws: List[List[Optional[State]]] = []
+        for value in (0.5, 0.501):
+            draw = frame.copy()
+            for obj in draw:
+                if obj.type.name == "block":
+                    draw.set(obj, "grasp", value)
+            draws.append([draw])
+        ctx.live_rehearsals.append(
+            LiveRehearsal(frame, line, 1.0, line_states=draws))
+        out = _call(tools, "skills_execute_plan", plan=line)
+        after = session.observe().frame
+        blocks = [o for o in after if o.type.name == "block"]
+        assert f"Prediction check: {len(blocks)} of {len(blocks)}" in out
+        assert f"{block.name}.grasp went" in out
+        assert "OUTSIDE" in out and "does not predict" in out
+        assert len(ctx.range_checks) == len(blocks)
+        assert not any(c.counts for c in ctx.range_checks)
+        with open(os.path.join(str(tmp_path), "prediction_range.jsonl"),
+                  encoding="utf-8") as f:
+            record = json.loads(f.readline())
+        assert record["train"] and record["verdict"] == "outside"
+        # No rehearsal covers the next request: no range, no check.
+        ctx.live_rehearsals.clear()
+        out = _call(tools, "skills_invoke", skill=line)
+        assert "Prediction check" not in out
+        assert len(ctx.range_checks) == len(blocks)
+        ctx.scored_features_provider = None
+
+    driver.body = body
+    ContinualRun(env, approach, driver).run()
+
+
+def test_the_range_check_leaves_out_a_line_that_ends_the_episode(
+        tmp_path: Any) -> None:
+    """A real line that ends the episode stopped before the draws' line did, so
+    it gets no check, and a draw that lost by a line gives no range for it."""
+    env, approach, ctx = _setup(tmp_path,
+                                continual_prediction_range_check=True)
+    driver = _Driver()
+
+    def body(session: ProtocolSession) -> None:
+        plan = _oracle_plan_text(approach, session.observe().level.task)
+        count = len(plan.splitlines())
+        assert count >= 2
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+        frame = session.observe().frame
+        ctx.scored_features_provider = lambda: {"block": ["grasp"]}
+        draws: List[List[Optional[State]]] = []
+        for value in (0.5, 0.501):
+            draw = frame.copy()
+            for obj in draw:
+                if obj.type.name == "block":
+                    draw.set(obj, "grasp", value)
+            draws.append([draw] * count)
+        ctx.live_rehearsals.append(
+            LiveRehearsal(frame,
+                          plan,
+                          1.0,
+                          line_states=draws,
+                          lost_lines=[0, None]))
+        _call(tools, "skills_execute_plan", plan=plan)
+        assert session.observe().state.name == "WIN"
+        assert ctx.range_checks
+        assert {c.verdict for c in ctx.range_checks} == {"unpredicted"}
+        assert not any(
+            c.line.startswith(f"line {count} ") for c in ctx.range_checks)
+        ctx.scored_features_provider = None
+
+    driver.body = body
+    ContinualRun(env, approach, driver).run()

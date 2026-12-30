@@ -15,7 +15,7 @@ from predicators.ground_truth_models import get_gt_options
 from predicators.observation_noise import ObservationNoise
 from predicators.rgbd import rgbd_tools
 from predicators.rgbd.channel import MASK_FEATURE, ROBOT_ID, RGBDChannel, \
-    check_supported, masked_type
+    check_supported, masked_type, masked_types, tracked_type
 from predicators.run.continual import ContinualRun
 from predicators.run.level_players import create_level_player
 from predicators.structs import Dataset, Type
@@ -85,6 +85,51 @@ def test_view_holds_mask_ids_and_the_robot_only(tmp_path: Any) -> None:
     readings: Any = view.simulator_state
     assert "joint_positions" in readings
     assert set(readings) <= {"joint_positions", "base_pose", "wrist_wrench"}
+
+
+@pytest.mark.parametrize("env_name,names", [
+    ("pybullet_domino", ["table"]),
+    ("pybullet_balloons", ["table", "ceiling"]),
+    ("pybullet_fan", ["table"]),
+    ("pybullet_boil", ["table"]),
+    ("pybullet_bridge", ["table"]),
+])
+def test_fixed_parts_join_the_agents_list(tmp_path: Any, env_name: str,
+                                          names: List[str]) -> None:
+    """A named fixed part is an object of the agent's view alone: with a mask
+    id after the others', and pixels where it stands."""
+    env = _domino(tmp_path, env=env_name, continual_rgbd_depth_noise=0.0)
+    if env_name != "pybullet_domino":
+        env = create_new_env(env_name, do_cache=False, use_gui=False)
+    state = env.reset("test", 0)
+    channel = RGBDChannel(env)
+    before = channel.mask_ids(state)
+    assert not set(names) & {o.name for o in channel.view(state)}
+    assert not set(names) & {t.name for t in masked_types(env.types)}
+    utils.update_config({"continual_rgbd_fixed_objects": names})
+    ids = channel.mask_ids(state)
+    assert ids == {
+        **before,
+        **{n: max(before.values()) + 1 + i
+           for i, n in enumerate(names)}
+    }
+    view = channel.view(state)
+    for name in names:
+        obj = next(o for o in view if o.name == name)
+        assert obj.type.name == name and obj.type in masked_types(env.types)
+        assert list(obj.type.feature_names) == [MASK_FEATURE]
+        noise = ObservationNoise(position=0.1, orientation=0.1)
+        assert noise.feature_sigma(tracked_type(obj.type), "x") == 0.0
+    assert not set(names) & {o.name for o in state}
+    path = os.path.join(str(tmp_path), "frame.npz")
+    np.savez(path, **channel.capture(state, np.random.default_rng(0)))
+    views = rgbd_tools.load_frame(path)
+    points = rgbd_tools.object_points(views, ids["table"])
+    assert len(points) > 1000
+    # Its top is its highest and largest face.
+    assert abs(points[:, 2].max() - 0.4) < 0.01
+    if "ceiling" in names:
+        assert rgbd_tools.object_points(views, ids["ceiling"])[:, 2].min() > 1
 
 
 def test_masked_points_lie_on_the_objects(tmp_path: Any) -> None:

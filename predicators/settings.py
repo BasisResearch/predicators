@@ -230,6 +230,13 @@ class GlobalSettings:
     # check, continual_training_ready_gate and
     # continual_training_whole_plan_check do not change.
     continual_strict_conditions_test_only = False
+    # Whether the text on plan conditions also says to write a predicate for
+    # the quantity the plan has the least margin on, true only near the
+    # values the draws give it, and to check it before a step that cannot be
+    # undone. Advice only: no request is refused for want of one. The
+    # agents' own conditions were loose: in round es9's Fan runs they held
+    # while the ball stopped centimetres from where every draw put it.
+    continual_least_margin_prompt = False
     continual_condition_kept_share = 0.9
     continual_rehearsal_win_share = 0.75
     # Whether a motion request on a training level waits, charging
@@ -292,6 +299,51 @@ class GlobalSettings:
     # Needs continual_training_whole_plan_check, and takes the place of
     # continual_unmoved_readings_note.
     continual_goal_conditions_check = False
+    # Whether the predictive check also compares each real plan line that a
+    # rehearsal covers with the plain range of that rehearsal's draws
+    # (agent_sdk/prediction_range.py), on the features the model scores and
+    # on the position (continual_prediction_position_features) of the
+    # goal's objects. The agent writes nothing for it and sets no limit. It
+    # sees each miss: OUTSIDE when the reading is more than
+    # continual_prediction_range_floor beyond every draw, WIDE when the
+    # draws cover more than continual_prediction_wide_share of the real
+    # motion. Information only. continual_predictive_check scores in units
+    # of a spread that holds the fit's own error width, so a model that fits
+    # badly or draws widely is never surprised: on round es9's Fan seeds 1
+    # and 2 it scored 26 requests and found no miss of the ball, worst 1.6
+    # spreads against a limit of 3.4. In 17 saved Fan runs the stop distance
+    # of the training rolls was outside or wide in at most 1 roll of each of
+    # the 3 won runs, and in at least 6 of 10 rolls of each of the 14 lost
+    # runs. Needs continual_predictive_check, which installs the scored
+    # features.
+    continual_prediction_range_check = False
+    # How far beyond the draws a real reading may lie: this floor, or
+    # continual_prediction_range_sigmas times the feature's observation
+    # noise where that is more. The reading carries the noise and the draws
+    # carry none: with the floor alone, an object at rest under a perfect
+    # model read OUTSIDE in 1.4% of readings at 2 mm of noise, 32% at 5 mm
+    # and 62% at 10 mm. A quantity that stays within the tolerance for real
+    # and in every draw gets no check.
+    continual_prediction_range_floor = 0.005
+    continual_prediction_range_sigmas = 3.0
+    continual_prediction_wide_share = 0.3
+    # Whether the last won training level is also held until the newest
+    # continual_prediction_bar_motions checks that count have at most
+    # continual_prediction_bar_misses not predicted. A check counts for a
+    # position (continual_prediction_position_features) of an object in the
+    # goal that moved at least continual_prediction_min_motion in the real
+    # line, and repeats of one motion count once, so neither a quantity
+    # that stays still nor one easy motion run many times meets the bar.
+    # The hold ends at the same
+    # share of the run's steps as the others. Needs
+    # continual_prediction_range_check and continual_training_whole_plan_check.
+    # On the saved Fan runs, 5 motions with 1 miss allowed pass the 3 won
+    # runs and none of the 14 lost ones.
+    continual_prediction_training_bar = False
+    continual_prediction_bar_motions = 5
+    continual_prediction_bar_misses = 1
+    continual_prediction_min_motion = 0.05
+    continual_prediction_position_features = ["x", "y", "z"]
     # Whether such a rehearsal also names the parameters that the recordings
     # have hardly narrowed and that change what the plan does, so that the
     # agent knows what to measure next.
@@ -578,6 +630,18 @@ class GlobalSettings:
     # without them, and the agent is told where an object in view differs.
     continual_rgbd_history = False
     continual_rgbd_unseen_pixels = 30
+    # Fixed parts of the world, such as "table", that the agent's object list
+    # names beside the objects, with a mask id as theirs. Only the agent's
+    # view has them: the skills, the goal and the win rule know nothing of
+    # them. An arm that tracks objects gives each a pose, and the one of an
+    # episode's first frame stands for the whole episode, without noise.
+    continual_rgbd_fixed_objects: List[str] = []
+    # After an arm that models the scene loads a new version of its scene,
+    # draw it from the real cameras and tell it where the depths differ from
+    # the frame that opened the episode (predicators/rgbd/scene_check.py).
+    # Information only: nothing is refused for it. Needs
+    # continual_rgbd_perception.
+    continual_rgbd_scene_check = False
     continual_rgbd_num_cameras = 3
     continual_rgbd_width = 640
     continual_rgbd_height = 480
