@@ -366,9 +366,9 @@ class PyBulletBalance2BaseEnv(PyBulletBridgeBaseEnv):
         for i, blk in enumerate(self._blocks):
             for j, face in enumerate(GLUE_FACES):
                 patch_id = self._glue_patch_ids[blk.name][face]
-                wet = blk in in_state and \
-                    self._attr(blk, f"glue_{face}", 0.0) > 0.5
-                if not wet:
+                color = self._glue_patch_color(state, blk, face) \
+                    if blk in in_state else None
+                if color is None:
                     update_object(patch_id,
                                   position=(oov_x + 0.3 * i, oov_y + 0.3 * j,
                                             -1.0),
@@ -387,4 +387,6 @@ class PyBulletBalance2BaseEnv(PyBulletBridgeBaseEnv):
                                   state.get(blk, "pitch"),
                                   state.get(blk, "yaw")
                               ]),
+                              color=color if CFG.bridge_glue_patch_fades_in \
+                              else None,
                               physics_client_id=self._physics_client_id)

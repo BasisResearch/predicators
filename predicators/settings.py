@@ -2779,6 +2779,11 @@ class GlobalSettings:
     # saved recordings use. A camera agent gets no feature that says what
     # the object holds, so the name is the only place that can say it.
     bridge_bottle_named_glue = False
+    # Whether the yellow patch of a face shows before the face is fully
+    # wet: fainter for a smaller glue value, and gone again when the value
+    # returns to zero. Off, only a fully wet face shows a patch, so a camera
+    # sees nothing of a value that a state feature shows.
+    bridge_glue_patch_fades_in = False
 
     # Balance2 (the bridge scene with one narrow fixed leg): span counts
     # for the train/test task distributions; the body pool is their max.
