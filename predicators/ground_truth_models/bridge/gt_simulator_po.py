@@ -33,6 +33,7 @@ from predicators.code_sim_learning.commands import CommandBuffer
 from predicators.code_sim_learning.fit_space import ParamSpec
 from predicators.code_sim_learning.utils import History, Params, \
     ResidualUpdate, objs_by_type
+from predicators.envs.pybullet_bridge_base import bottle_name
 from predicators.ground_truth_models import GroundTruthSimulatorFactory
 from predicators.settings import CFG
 from predicators.structs import Object, State
@@ -182,7 +183,7 @@ def _gluing(observation: State, latent: Dict[str, Any], history: History,
     attached: Dict[str, str] = latent.setdefault("attached", {})
     objs = objs_by_type(observation)
     blocks = objs.get("block", [])
-    bottles = objs.get("bottle", [])
+    bottles = objs.get(bottle_name(), [])
 
     # Defaults: carry the glue observables.
     glue_next: Dict[Any, Dict[str, float]] = {}

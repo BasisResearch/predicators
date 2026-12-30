@@ -15,6 +15,7 @@ must never latch.
 """
 
 import numpy as np
+import pytest
 
 from predicators import utils
 from predicators.code_sim_learning.utils import apply_rules, \
@@ -50,8 +51,8 @@ def _make_state(blocks):
     return State(dict(blocks))
 
 
-def _bridge_sim():
-    utils.reset_config({"env": "pybullet_bridge", "seed": 0})
+def _bridge_sim(**overrides):
+    utils.reset_config({"env": "pybullet_bridge", "seed": 0, **overrides})
     rules, specs, _ = get_gt_simulator("pybullet_bridge")
     params = {s.name: s.init_value for s in specs}
     return rules, params
@@ -68,20 +69,18 @@ def _roll_until_latched(state, rules, params, blk, slot, max_steps):
     return None, state
 
 
-_BOTTLE_TYPE = Type("bottle", ["x", "y", "z", "rot", "is_held"])
-
-
-def test_sustained_wetting_matches_env():
+@pytest.mark.parametrize("name", ["bottle", "glue"])
+def test_sustained_wetting_matches_env(name):
     """The sim's glue rule requires the same sustained dwell as the env: a tip
     parked at a dab wets on the WET_STREAK_STEPS-th consecutive step, and an
     interrupted streak resets -- so a drive-by crossing of the apply radius can
     never wet a face in the sandbox either."""
     from predicators.ground_truth_models.bridge.gt_simulator import \
         WET_STREAK_STEPS  # pylint: disable=import-outside-toplevel
-    rules, params = _bridge_sim()
+    rules, params = _bridge_sim(bridge_bottle_named_glue=name == "glue")
     span0, span0_feats = _make_block("span0", 0.6, 1.2,
                                      _TABLE_Z + _SPAN_HALF[2])
-    bottle = Object("bottle", _BOTTLE_TYPE)
+    bottle = Object(name, Type(name, ["x", "y", "z", "rot", "is_held"]))
     # Held bottle with its tip at span0's end_b dab (above the face's
     # top edge: z + half_z + dab margin, tip = center - half height).
     dab_z = _TABLE_Z + 2 * _SPAN_HALF[2] + 0.005

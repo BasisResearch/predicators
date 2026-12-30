@@ -136,13 +136,22 @@ def _oracle_bridge_config(n_spans: int = 3, pool: int = 0) -> dict:
     }
 
 
-@pytest.mark.parametrize("n_spans,pool", [(3, 0), (4, 0), (3, 4)])
-def test_oracle_process_planning_solves_bridge_task(n_spans, pool):
+@pytest.mark.parametrize("n_spans,pool,named_glue", [(3, 0, False),
+                                                     (4, 0, False),
+                                                     (3, 4, False),
+                                                     (3, 0, True)])
+def test_oracle_process_planning_solves_bridge_task(n_spans, pool, named_glue):
     """Smoke test: oracle_process_planning builds the n-bridge, for the three-
     span training rows, the four-span test rows, and a three-span row built
     from the four-span pool (the transfer run's training level, whose
-    certificate must ignore the pooled fourth span)."""
-    utils.reset_config(_oracle_bridge_config(n_spans, pool))
+    certificate must ignore the pooled fourth span).
+
+    The last case names the bottle "glue", as agents can see it.
+    """
+    utils.reset_config({
+        **_oracle_bridge_config(n_spans, pool), "bridge_bottle_named_glue":
+        named_glue
+    })
     env = create_new_env("pybullet_bridge", do_cache=False, use_gui=False)
     options = get_gt_options(env.get_name())
     train_tasks = [t.task for t in env.get_train_tasks()]
