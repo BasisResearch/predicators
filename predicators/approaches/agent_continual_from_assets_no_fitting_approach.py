@@ -90,8 +90,6 @@ _REFERENCE_WORDING: Dict[str, List[Tuple[str, str]]] = {
          "scale, meaning)."),
         ("plausibly has, narrower than the fit boxes\n",
          "plausibly has, narrower than the boxes\n"),
-        ("        the fit forks for a replay then holds",
-         "        forked for a replay then holds"),
         ("        another level's, and the fit replays every level's "
          "recordings.",
          "        another level's, and a replay runs every level's "

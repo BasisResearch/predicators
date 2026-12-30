@@ -41,8 +41,8 @@ from predicators import utils
 from predicators.code_sim_learning.fit_space import ParamSpec
 from predicators.code_sim_learning.replay_reuse import TracedParams
 from predicators.code_sim_learning.scene_loader import LoadedScene, \
-    SceneLayout, feature_gap, load_scene, read_layouts, resolve_layout, \
-    stage_scene
+    SceneLayout, feature_gap, layout_to_build, load_scene, read_layouts, \
+    resolve_layout
 from predicators.envs.pybullet_env import PyBulletEnv
 from predicators.observation_noise import ObservationNoise
 from predicators.pybullet_helpers.geometry import Quaternion
@@ -69,9 +69,6 @@ _BodyPose = Tuple[Tuple[float, ...], Tuple[float, ...], Tuple[float, ...]]
 # The key initialize_pybullet returns the loaded scene under, beside the
 # bodies (scene_manifest_loader).
 _LOADED_SCENE = "__loaded_scene__"
-# The key for the scenes of the other levels, loaded beside it and not set
-# up: label -> scene.
-_IDLE_SCENES = "__idle_scenes__"
 # scene directory -> (its files and their modification times, the layouts
 # read from them).
 _LAYOUTS: Dict[str, Tuple[Tuple[Tuple[str, int], ...], List[SceneLayout]]] = {}
@@ -381,10 +378,6 @@ class SceneBase(PyBulletEnv):
         # The layout the loader built this world's bodies from
         # (scene_manifest_loader); None for a scene the model builds.
         self._loaded_scene: Optional[LoadedScene] = None
-        # The scenes of the other levels, loaded with it and waiting out
-        # of the scene until the first state says which level this world
-        # is for; the rest are removed then.
-        self._idle_scenes: Dict[str, LoadedScene] = {}
         self._feature_store: Dict[Tuple[str, str], float] = {}
         # (group, property) -> the value the scene itself gave the group's
         # first body, before any declared value was set.
@@ -531,30 +524,22 @@ class SceneBase(PyBulletEnv):
             cls, using_gui: bool
     ) -> Tuple[int, SingleArmPyBulletRobot, Dict[str, Any]]:
         """Connect the engine and load the ground plane and the robot; under
-        ``scene_manifest_loader`` also every body of the scene of the level
-        being played, each observed object's under its name.
+        ``scene_manifest_loader`` also every body of one level's scene, each
+        observed object's under its name.
 
-        The scenes of the levels before it are loaded too, out of the
-        scene, until the first state names this world's level. A world
-        the fit forks for a replay then holds its level's scene already,
-        whichever level the recording is from, and only removes the
-        others; loading a scene in every forked replay would cost more
-        than the replay of a short recording.
+        The level is the one being played, or inside
+        :func:`~predicators.code_sim_learning.scene_loader.scene_for`
+        the one its state belongs to. No other level's bodies are
+        loaded: a world must hold what a world built while its level was
+        the only one held, body for body, or the same model replays the
+        level's recordings otherwise (see ``scene_for``).
         """
         client, robot, bodies = super().initialize_pybullet(using_gui)
         layouts = cls._scene_layouts() if CFG.scene_manifest_loader else []
         if layouts:
-            loaded = load_scene(client, layouts[-1], cls.asset)
+            loaded = load_scene(client, layout_to_build(layouts), cls.asset)
             bodies.update(loaded.bodies)
             bodies[_LOADED_SCENE] = loaded
-            bodies[_IDLE_SCENES] = {
-                layout.label: load_scene(client,
-                                         layout,
-                                         cls.asset,
-                                         row=row + 1,
-                                         staged=False)
-                for row, layout in enumerate(layouts[:-1])
-            }
         return client, robot, bodies
 
     def _announce_scene(self) -> None:
@@ -572,19 +557,29 @@ class SceneBase(PyBulletEnv):
         constraint, a motor setting); the bodies are in ``self.bodies``.
         """
 
-    def _use_layout_of(self, state: State) -> None:
-        """Hold the scene of the level ``state`` belongs to, and no other
-        level's."""
+    def _layout_of(self, state: State) -> Optional[SceneLayout]:
+        """The layout of the level ``state`` belongs to, when this world holds
+        another level's scene; else None."""
         loaded = self._loaded_scene
         if loaded is None:
-            return
+            return None
         layout = resolve_layout(
             type(self)._scene_layouts(), state, loaded.label)
-        if layout is not None and layout.label != loaded.label:
-            self._swap_scene(loaded, layout)
-        for idle in self._idle_scenes.values():
-            self._remove_scene(idle)
-        self._idle_scenes = {}
+        if layout is None or layout.label == loaded.label:
+            return None
+        return layout
+
+    def holds_scene_of(self, state: State) -> bool:
+        """Whether this world holds the scene of the level ``state`` belongs
+        to; a world the loader did not build holds every state's."""
+        return self._layout_of(state) is None
+
+    def _use_layout_of(self, state: State) -> None:
+        """Hold the scene of the level ``state`` belongs to."""
+        layout = self._layout_of(state)
+        if layout is not None:
+            assert self._loaded_scene is not None
+            self._swap_scene(self._loaded_scene, layout)
 
     def _remove_scene(self, scene: LoadedScene) -> Set[int]:
         """Remove a scene's bodies and what is kept per body id; the ids."""
@@ -609,9 +604,12 @@ class SceneBase(PyBulletEnv):
         return gone
 
     def _swap_scene(self, loaded: LoadedScene, layout: SceneLayout) -> None:
-        """Replace this world's scene ``loaded`` by the scene of ``layout``:
+        """Replace this world's scene ``loaded`` by the scene of ``layout``.
 
-        the one waiting out of the scene, else a new one.
+        The world is then not the one built for that level alone: a
+        removed body changes the order the engine keeps the others in,
+        and so what it solves first. A replay that must repeat runs in a
+        world built for its state instead (``scene_for``).
         """
         client = self._physics_client_id
         # Nothing of the old scene survives: grasp, welds, bodies.
@@ -624,11 +622,7 @@ class SceneBase(PyBulletEnv):
         self._remove_scene(loaded)
         for name in loaded.bodies:
             self._scene_bodies.pop(name, None)
-        fresh = self._idle_scenes.pop(layout.label, None)
-        if fresh is None:
-            fresh = load_scene(client, layout, type(self).asset)
-        else:
-            stage_scene(client, fresh)
+        fresh = load_scene(client, layout, type(self).asset)
         self._scene_bodies.update(fresh.bodies)
         self._loaded_scene = fresh
         self._build_poses = {
@@ -684,7 +678,6 @@ class SceneBase(PyBulletEnv):
     def _store_pybullet_bodies(self, pybullet_bodies: Dict[str, Any]) -> None:
         pybullet_bodies = dict(pybullet_bodies)
         self._loaded_scene = pybullet_bodies.pop(_LOADED_SCENE, None)
-        self._idle_scenes = pybullet_bodies.pop(_IDLE_SCENES, {})
         self._scene_bodies = dict(pybullet_bodies)
         self._build_poses = {
             name: self._body_pose(body)
@@ -1296,14 +1289,10 @@ class SceneBase(PyBulletEnv):
         return groups, menu
 
     def _observed_scene_bodies(self) -> Set[int]:
-        """Every body loaded under an observed object's name: those of the
-        scene in play and of the scenes held out of it."""
-        scenes = [self._scene_bodies]
-        scenes.extend(idle.bodies for idle in self._idle_scenes.values())
+        """Every body loaded under an observed object's name."""
         return {
             body
-            for bodies in scenes for body in bodies.values()
-            if isinstance(body, int)
+            for body in self._scene_bodies.values() if isinstance(body, int)
         }
 
     def _note_material_baselines(self) -> None:

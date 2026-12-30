@@ -162,6 +162,62 @@ def test_run_rollout_sysid_fit_cache_and_report_isolation():
     assert len(fit_cache) == 2
 
 
+def test_a_fit_scores_the_last_fit_again_and_reports_a_changed_replay(caplog):
+    """Before a model's next fit, its last fit is scored again at its own
+    values on its own recordings.
+
+    The same SSE passes in silence; a world that steps otherwise for the
+    same model, values and recordings is a harness fault, logged and
+    returned, and the fit goes on. A fit of another model replays
+    nothing.
+    """
+    utils.reset_config({})
+
+    class _DriftEnv(_GainEnv):
+        """Steps a further ``drift`` each step: a replay that changed."""
+        drift = 0.0
+
+        def step(self, action):
+            self._x += self.drift
+            return super().step(action)
+
+    spec = ParamSpec("gain", 1.0, lo=0.1, hi=10.0, scale="log")
+    last_fits = {}
+
+    def fit(num_steps, key="vers_001"):
+        return run_rollout_sysid(_DriftEnv(), [_trajectory(num_steps)], [spec],
+                                 _RESIDUAL_FEATURES,
+                                 anchors={"gain": 1.0},
+                                 rms_cache={},
+                                 fit_cache={},
+                                 fit_cache_key=key,
+                                 last_fits=last_fits)
+
+    first = fit(10)
+    assert first.replay_drift is None  # no fit before it
+    assert list(last_fits) == ["vers_001"]
+    # More recordings, the same world: the last fit replays as it did.
+    count = num_rollouts_run()
+    second = fit(12)
+    assert second.replay_drift is None
+    assert num_rollouts_run() > count
+    assert "HARNESS FAULT" not in caplog.text
+    # The world steps otherwise now, with nothing of the model changed.
+    _DriftEnv.drift = 0.01
+    third = fit(14)
+    assert third.replay_drift is not None
+    then, now = third.replay_drift
+    assert then == pytest.approx(second.post_sse)
+    assert now > then + 0.1
+    assert "HARNESS FAULT" in caplog.text
+    assert third.num_survivors == 1  # the fit went on
+    # Another model's fit has no last fit to replay; one fit is kept.
+    caplog.clear()
+    assert fit(14, key="vers_002").replay_drift is None
+    assert list(last_fits) == ["vers_002"]
+    assert "HARNESS FAULT" not in caplog.text
+
+
 def test_fit_reports_the_laplace_evidence_when_asked():
     """With code_sim_learning_fit_evidence on, a fit with a Jacobian at the MAP
     carries a finite evidence; off, none is computed."""

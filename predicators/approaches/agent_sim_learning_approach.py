@@ -350,6 +350,11 @@ class AgentSimLearningApproach(AgentBaseApproach):
         # declaration/data signature); values are
         # orchestrator._FitComputation bundles.
         self._sysid_fit_cache: Dict[Tuple, Any] = {}
+        # The last whole fit, under its model's code: the orchestrator
+        # scores it again before the next fit of the same model, to see
+        # that its recordings still replay as they did. New recordings do
+        # not empty it.
+        self._sysid_last_fits: Dict[Any, Any] = {}
 
     @classmethod
     def get_name(cls) -> str:

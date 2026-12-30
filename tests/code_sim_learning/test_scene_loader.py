@@ -11,15 +11,17 @@ import pytest
 import yaml
 
 from predicators import utils
+from predicators.code_sim_learning.rollout_env import rollout_states
 from predicators.code_sim_learning.scene_base import scene_base_class
 from predicators.code_sim_learning.scene_loader import NOMINAL_DENSITY, \
-    SceneLayout, load_scene, read_layouts, resolve_layout, static_signature
+    SceneLayout, load_scene, read_layouts, resolve_layout, scene_for, \
+    static_signature
 from predicators.code_sim_learning.scene_manifest import GeneratedAsset, \
     build_scene_manifest, manifest_asset_files, scene_manifest_text
 from predicators.envs import create_new_env
 from predicators.pybullet_helpers.objects import engine_joint_limits, \
     is_hard_stop_joint
-from predicators.structs import Object, State, Type
+from predicators.structs import Action, Object, State, Type
 
 _CONFIGS = Path(__file__).resolve().parents[2] / "scripts" / "configs"
 _BENCHMARK = ("fan", "balloons", "domino_high_friction_turn", "bridge", "boil")
@@ -190,12 +192,9 @@ def test_a_built_moving_body_gets_its_volume_at_the_nominal_density(
         p.disconnect(env._physics_client_id)
 
 
-def _fan_levels(tmp_path: Path) -> Tuple[Any, State, State]:
-    """A sandbox ``reference/`` holding the scenes of Fan's training level and
-    its test level, and a scene base bound to it."""
-    env = _benchmark_env("fan")
-    reference = tmp_path / "reference"
-    states = [env.reset("train", 0), env.reset("test", 0)]
+def _write_levels(env: Any, reference: Path, states: List[State]) -> None:
+    """Put under ``reference`` the scene of each level ``states`` starts, as
+    the sandbox holds them once the last of them is being played."""
     levels = reference / "scene" / "levels"
     levels.mkdir(parents=True)
     for index, state in enumerate(states):
@@ -210,6 +209,15 @@ def _fan_levels(tmp_path: Path) -> Tuple[Any, State, State]:
             scene_manifest_text(record), encoding="utf-8")
         (reference / "scene" / "scene_manifest.json").write_text(
             scene_manifest_text(manifest), encoding="utf-8")
+
+
+def _fan_levels(tmp_path: Path) -> Tuple[Any, State, State]:
+    """A sandbox ``reference/`` holding the scenes of Fan's training level and
+    its test level, and a scene base bound to it."""
+    env = _benchmark_env("fan")
+    reference = tmp_path / "reference"
+    states = [env.reset("train", 0), env.reset("test", 0)]
+    _write_levels(env, reference, states)
     types = env.types
     p.disconnect(env._physics_client_id)
     base: Any = scene_base_class("pybullet_fan", types,
@@ -272,6 +280,106 @@ def test_a_scene_base_holds_the_scene_of_the_state_s_level(
         assert loads == ["level_02", "level_01", "level_02"]
     finally:
         p.disconnect(scene._physics_client_id)
+
+
+def test_a_world_built_for_a_state_holds_its_level_s_scene_alone(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A world built for a state of the training level holds that level's scene
+    from the start, though the test level is the latest: it loads no other
+    level's bodies and removes none when the state is set.
+
+    Its bodies are then those of a world built while the training level
+    was the only one.
+    """
+    base, train, test = _fan_levels(tmp_path)
+    removed: List[int] = []
+    remove_body = p.removeBody
+
+    def counted(body: int, **kwargs: Any) -> None:
+        removed.append(body)
+        remove_body(body, **kwargs)
+
+    monkeypatch.setattr(p, "removeBody", counted)
+    with scene_for(train):
+        scene = base(use_gui=False)
+    latest = base(use_gui=False)
+    try:
+        assert scene._loaded_scene.label == "level_01"
+        assert scene.holds_scene_of(train) and not scene.holds_scene_of(test)
+        assert latest._loaded_scene.label == "level_02"
+        assert latest.holds_scene_of(test) and not latest.holds_scene_of(train)
+        bodies = dict(scene.bodies)
+        count = p.getNumBodies(physicsClientId=scene._physics_client_id)
+        # Its scene's bodies are the last the world loaded.
+        loaded = sorted(scene._loaded_scene.body_ids())
+        assert loaded == list(range(count - len(loaded), count))
+        scene._set_state(train)
+        assert not removed
+        assert scene.bodies == bodies
+        assert p.getNumBodies(physicsClientId=scene._physics_client_id) == \
+            count
+        # The other way is a swap: the old scene's bodies are removed.
+        latest._set_state(train)
+        assert removed
+    finally:
+        p.disconnect(scene._physics_client_id)
+        p.disconnect(latest._physics_client_id)
+
+
+def _arm_swing(env: Any, steps: int = 40) -> List[Action]:
+    """Joint targets that swing the deployment's arm from where it rests to
+    the ends of its joints' ranges in ten steps, fingers closed, and hold it
+    there: the engine then solves the joints' limits with their motors."""
+    robot = env._pybullet_robot
+    rest = np.array(robot.get_joints(), dtype=np.float32)
+    space = env.action_space
+    end = np.where(np.arange(len(rest)) % 2 == 0, space.low, space.high)
+    for finger in (robot.left_finger_joint_idx, robot.right_finger_joint_idx):
+        end[finger] = robot.closed_fingers
+    return [
+        Action((rest + (end - rest) * min(1.0,
+                                          (step + 1) / 10)).astype(np.float32))
+        for step in range(steps)
+    ]
+
+
+def test_a_recording_replays_the_same_once_a_later_level_has_a_scene(
+        tmp_path: Path) -> None:
+    """A recording of the training level replays bit for bit the same while its
+    level is the only one with a scene and once the test level has one.
+
+    The fit compares each replay with its recording, so a replay that
+    changes when a level is added changes the loss of a model nobody
+    touched. A world that held the test level's scene first and removed
+    it moved the arm otherwise within a few steps: in Fan seed 2 of
+    round es10 the training recordings then scored 3,521 in place of 14
+    at the same values, and the fits of the test level made the ball
+    slower to make up for it.
+    """
+    env = _benchmark_env("fan")
+    train, test = env.reset("train", 0), env.reset("test", 0)
+    for name, states in (("alone", [train]), ("both", [train, test])):
+        _write_levels(env, tmp_path / name / "reference", states)
+    env.reset("train", 0)
+    actions = _arm_swing(env)
+    types = env.types
+    p.disconnect(env._physics_client_id)
+    replays = {}
+    for name in ("alone", "both"):
+        base: Any = scene_base_class("pybullet_fan", types,
+                                     str(tmp_path / name / "reference/assets"))
+        replays[name] = rollout_states(lambda b=base: b(use_gui=False),
+                                       train,
+                                       actions, {})
+    for alone, both in zip(replays["alone"], replays["both"]):
+        by_name = {obj.name: obj for obj in both}
+        assert set(by_name) == {obj.name for obj in alone}
+        for obj in alone:
+            assert np.array_equal(alone[obj], both[by_name[obj.name]])
+    # The arm moved: the replays are not the same for want of motion.
+    robot, = [o for o in replays["alone"][0] if o.type.name == "robot"]
+    assert not np.array_equal(replays["alone"][0][robot],
+                              replays["alone"][-1][robot])
 
 
 def test_a_static_object_stands_where_its_level_s_scene_has_it(
