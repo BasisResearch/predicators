@@ -316,3 +316,44 @@ def test_a_wet_glue_patch_can_carry_its_blocks_mask_id(tmp_path: Any) -> None:
     changed = on["mask"] != off["mask"]
     assert (off["mask"][changed] == 0).all()
     assert (on["mask"][changed] == span_id).all()
+
+
+def test_a_glue_patch_can_fade_in_before_the_face_is_wet(
+        tmp_path: Any) -> None:
+    """A face with a glue value below wet shows nothing, or with the setting a
+    fainter patch that carries its block's id and goes when the value does."""
+    _domino(tmp_path,
+            env="pybullet_bridge",
+            continual_rgbd_depth_noise=0.0,
+            continual_rgbd_marks_in_masks=True)
+    env: Any = create_new_env("pybullet_bridge", do_cache=False, use_gui=False)
+    state = env.reset("train", 0)
+    span = next(o for o in state if o.name == "span0")
+    channel = RGBDChannel(env)
+    span_id = channel.mask_ids(state)["span0"]
+
+    def _shot(value: float) -> Any:
+        state.set(span, "glue_top", value)
+        env._set_state(state)  # pylint: disable=protected-access
+        return channel.capture(state, np.random.default_rng(0))
+
+    dry = _shot(0.0)
+    assert (_shot(0.2)["rgb"] == dry["rgb"]).all()
+    assert (_shot(0.4)["rgb"] == dry["rgb"]).all()
+    utils.update_config({"bridge_glue_patch_fades_in": True})
+    wet = _shot(1.0)
+    patch = np.abs(wet["rgb"].astype(int) -
+                   dry["rgb"].astype(int)).sum(axis=-1) > 60
+    assert patch.sum() > 50
+
+    def _step_from_dry(shot: Any) -> float:
+        diff = shot["rgb"].astype(int) - dry["rgb"].astype(int)
+        return float(np.abs(diff).sum(axis=-1)[patch].mean())
+
+    first, second = _shot(0.2), _shot(0.4)
+    assert 30 < _step_from_dry(first) < _step_from_dry(second) < \
+        _step_from_dry(wet)
+    assert (first["mask"][patch] == span_id).all()
+    assert (second["mask"][patch] == span_id).all()
+    # A value that returns to zero takes the patch away again.
+    assert (_shot(0.0)["rgb"] == dry["rgb"]).all()

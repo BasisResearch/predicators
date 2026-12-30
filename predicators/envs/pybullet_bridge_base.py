@@ -20,7 +20,7 @@ learning target - the glue, cure and attachment laws and their
 constants, the task distribution, predicate and goal thresholds - must
 live in ``pybullet_bridge.py`` (the concrete subclass), never here.
 """
-from typing import Any, ClassVar, Dict, List, Sequence, Set, Tuple
+from typing import Any, ClassVar, Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 import pybullet as p
@@ -676,6 +676,27 @@ class PyBulletBridgeBaseEnv(PyBulletEnv):
                               position=(oov_x + 0.3 * i, oov_y, 0.0),
                               physics_client_id=self._physics_client_id)
 
+    def _glue_patch_color(
+            self, state: State, blk: Object,
+            face: str) -> Optional[Tuple[float, float, float, float]]:
+        """The colour of the patch on a face, or None when it shows none.
+
+        A wet face shows the full glue colour. Under
+        ``bridge_glue_patch_fades_in`` a face with a smaller glue value
+        shows the glue colour mixed into the block's own colour, more of
+        it for a larger value.
+        """
+        value = self._attr(blk, f"glue_{face}", 0.0)
+        if value > 0.5:
+            return self.glue_wet_color
+        if not CFG.bridge_glue_patch_fades_in or value <= 0.0:
+            return None
+        share = float(np.sqrt(value))
+        own = (state.get(blk, "r"), state.get(blk, "g"), state.get(blk, "b"))
+        mixed = [(1.0 - share) * c + share * g
+                 for c, g in zip(own, self.glue_wet_color[:3])]
+        return (mixed[0], mixed[1], mixed[2], 1.0)
+
     def _update_glue_patches(self, state: State) -> None:
         """Show a yellow patch on each wet face; park all other patches out of
         view.
@@ -687,9 +708,9 @@ class PyBulletBridgeBaseEnv(PyBulletEnv):
         for i, blk in enumerate(self._blocks):
             for j, face in enumerate(GLUE_FACES):
                 patch_id = self._glue_patch_ids[blk.name][face]
-                wet = blk in in_state and \
-                    self._attr(blk, f"glue_{face}", 0.0) > 0.5
-                if not wet:
+                color = self._glue_patch_color(state, blk, face) \
+                    if blk in in_state else None
+                if color is None:
                     update_object(patch_id,
                                   position=(oov_x + 0.3 * i, oov_y + 0.3 * j,
                                             -1.0),
@@ -712,4 +733,6 @@ class PyBulletBridgeBaseEnv(PyBulletEnv):
                                   state.get(blk, "pitch"),
                                   state.get(blk, "yaw")
                               ]),
+                              color=color if CFG.bridge_glue_patch_fades_in \
+                              else None,
                               physics_client_id=self._physics_client_id)
