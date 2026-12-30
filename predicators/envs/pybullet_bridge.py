@@ -139,7 +139,11 @@ def _row_shape(state: State, row: Sequence[Object]) -> np.ndarray:
 
 def row_dropped(states: Sequence[State]) -> bool:
     """Whether a row of blocks was carried, let go and then fell in one piece
-    by more than ``DROP_BREAK_HEIGHT``, flat or tipped."""
+    by more than ``DROP_BREAK_HEIGHT``, flat or tipped.
+
+    The fall is measured as the level measures it (see
+    ``PyBulletBridgeEnv._break_dropped_assemblies``).
+    """
     if not states:
         return False
     blocks = [o for o in states[0] if o.type.name == "block"]
@@ -159,7 +163,8 @@ def row_dropped(states: Sequence[State]) -> bool:
         if len(row) < 2:
             continue
         now = float(np.mean([state.get(b, "z") for b in row]))
-        height = max(height, now)
+        if not CFG.bridge_drop_from_release:
+            height = max(height, now)
         if height - now > DROP_BREAK_HEIGHT:
             if np.abs(_row_shape(state, row) - shape).max() < _ROW_SHAPE_TOL:
                 return True
@@ -1061,8 +1066,10 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
 
         An assembly is dropped when no block of it is held and its
         centre is more than ``DROP_BREAK_HEIGHT`` below where it was let
-        go (or below its highest point since), whether it lands flat or
-        tips.
+        go, whether it lands flat or tips. Without
+        ``bridge_drop_from_release`` the fall counts from its highest
+        point since it was let go, when that is higher. An assembly that
+        was never held counts from where it was glued.
         """
         if not CFG.bridge_drop_breaks:
             return
@@ -1074,9 +1081,11 @@ class PyBulletBridgeEnv(PyBulletBridgeBaseEnv):
             height = float(np.mean([state.get(blk, "z") for blk in blocks]))
             key = frozenset(component)
             if not any(state.get(blk, "is_held") > 0.5 for blk in blocks):
-                height = max(height, self._assembly_heights.get(key, height))
-                fall = height - float(
-                    np.mean([state.get(blk, "z") for blk in blocks]))
+                now = height
+                height = self._assembly_heights.get(key, now)
+                if not CFG.bridge_drop_from_release:
+                    height = max(height, now)
+                fall = height - now
                 if fall > DROP_BREAK_HEIGHT:
                     self._break_assembly(component)
                     self._assembly_dropped = True

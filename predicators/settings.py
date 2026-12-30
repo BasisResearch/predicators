@@ -2753,6 +2753,12 @@ class GlobalSettings:
     # A glued row that is dropped breaks at every joint, on training and test
     # levels; on a test level that also loses the level.
     bridge_drop_breaks = False
+    # Whether such a drop is measured from the height at which the hand
+    # let the row go. Off, it is measured from the row's highest point
+    # since then, so a row that springs up as the hand opens (a row that
+    # sagged in the grasp does) counts as dropped from the top of that
+    # spring.
+    bridge_drop_from_release = False
 
     # Balance2 (the bridge scene with one narrow fixed leg): span counts
     # for the train/test task distributions; the body pool is their max.
