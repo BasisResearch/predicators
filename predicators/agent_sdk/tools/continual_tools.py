@@ -863,6 +863,29 @@ def build_continual_tools(
         return isinstance(velocities, dict) and any(
             any(linear) for linear, _ in velocities.values())
 
+    def _only_the_load_moves() -> bool:
+        """Under ``continual_rehearsal_still_carried``: whether every body the
+        belief sees moving moves as one piece with the object in the hand
+        (``BeliefFrame.carried``).
+
+        Such a load does not come to rest while it is held.
+        """
+        if not CFG.continual_rehearsal_still_carried:
+            return False
+        observation = session.observe()
+        belief = observation.belief
+        sim_state = getattr(observation.frame, "simulator_state", None)
+        if belief is None or not isinstance(sim_state, dict):
+            return False
+        velocities = sim_state.get("body_velocities")
+        if not isinstance(velocities, dict):
+            return False
+        moving = {
+            name
+            for name, (linear, _) in velocities.items() if any(linear)
+        }
+        return bool(moving) and moving <= belief.carried
+
     def _lost_draws(match: _RehearsalMatch) -> int:
         """The draws of the match's rehearsal, the added ones too, lost at its
         next line or later."""
@@ -1002,6 +1025,8 @@ def build_continual_tools(
             still_refused.clear()
             return None
         if continuing is not None or _safer_than_waiting(match):
+            return None
+        if _only_the_load_moves():
             return None
         steps = session.observe().ledger.run_steps
         first = still_refused.setdefault("first", steps)
