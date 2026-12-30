@@ -401,6 +401,9 @@ def build_play_system_prompt(tool_names: Sequence[str],
         if CFG.continual_rgbd_compare_colour_images:
             observations += "\n\n" + render("play_system",
                                             "rgbd_compare_colour_images")
+        if CFG.continual_rgbd_values_from_sight:
+            observations += "\n\n" + render("play_system",
+                                            "rgbd_values_from_sight")
         if CFG.continual_rgbd_perception:
             observations += "\n\n" + render(
                 "play_system",
