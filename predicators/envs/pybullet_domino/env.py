@@ -251,8 +251,11 @@ class DominoEvaluator(TaskEvaluator):
                 "able to touch anything (the arm's body is intangible): the "
                 "layout you built must cascade to the goal under the legal "
                 "fingertip push alone - topples that needed the arm's body "
-                "earn nothing. Extra consumed blues cost reward but never "
-                "invalidate a success, so a robust over-built cascade "
+                "earn nothing. The cascade must also reach the target in the "
+                "episode itself: once the scene is at rest with the green "
+                "or any other domino toppled and a target standing, no "
+                "later topple counts. Extra consumed blues cost reward but "
+                "never invalidate a success, so a robust over-built cascade "
                 "always outscores a failed minimal one.")
 
 
