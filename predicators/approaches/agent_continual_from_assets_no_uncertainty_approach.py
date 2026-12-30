@@ -28,12 +28,11 @@ class refuses an experiment id that does.
 from __future__ import annotations
 
 import re
-from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 from predicators.agent_sdk.point_probe import reward_model
 from predicators.agent_sdk.sandbox_setup import GeneratedReference, \
-    ReferenceFiles
+    ReferenceFiles, reword_reference
 from predicators.agent_sdk.tools.exploration import ProbeSurface
 from predicators.approaches.agent_continual_from_assets_approach import \
     AgentContinualFromAssetsApproach
@@ -217,20 +216,7 @@ def reference_wording(name: str, source: Any) -> GeneratedReference:
     """The reference file ``name`` with every passage that names a withheld
     element reworded (``_REFERENCE_WORDING``); ``source`` is the file's path or
     its generated text."""
-    if isinstance(source, GeneratedReference):
-        text, origin = source.text, source.origin
-    else:
-        path = Path(source)
-        if not path.is_absolute():
-            path = Path(__file__).resolve().parents[2] / path
-        text, origin = path.read_text(encoding="utf-8"), str(source)
-    for old, new in _REFERENCE_WORDING[name]:
-        if text.count(old) != 1:
-            raise ValueError(f"reference/{name}: the passage {old!r} occurs "
-                             f"{text.count(old)} times, not once; update "
-                             "_REFERENCE_WORDING to the source's current text")
-        text = text.replace(old, new)
-    return GeneratedReference(text, f"{origin}, its comments reworded")
+    return reword_reference(name, source, _REFERENCE_WORDING[name])
 
 
 class AgentContinualFromAssetsNoUncertaintyApproach(

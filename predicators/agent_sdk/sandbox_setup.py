@@ -14,7 +14,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from predicators.agent_sdk.tools.sandbox_guard import \
     SANDBOX_ALLOWED_MODULES_PATTERN, SANDBOX_HIDDEN_MODULES_PATTERN, \
@@ -820,6 +820,49 @@ class GeneratedReference:
 # Sandbox reference path -> a source file (relative to the repo root, or
 # absolute) or text the harness generates.
 ReferenceFiles = Dict[str, Union[str, GeneratedReference]]
+
+
+def reword_reference(name: str, source: Union[str, GeneratedReference],
+                     wording: Sequence[Tuple[str, str]]) -> GeneratedReference:
+    """The reference file ``name`` with its passages reworded.
+
+    Each passage of ``wording`` is replaced by its new text, and
+    ``source`` is the file's path or its generated text. Each passage
+    must occur once, so that a change of the source's text cannot leave
+    a passage in place unseen.
+    """
+    if isinstance(source, GeneratedReference):
+        text, origin = source.text, source.origin
+    else:
+        path = Path(source)
+        if not path.is_absolute():
+            path = Path(__file__).resolve().parents[2] / path
+        text, origin = path.read_text(encoding="utf-8"), str(source)
+    for old, new in wording:
+        if text.count(old) != 1:
+            raise ValueError(f"reference/{name}: the passage {old!r} occurs "
+                             f"{text.count(old)} times, not once; update "
+                             "_REFERENCE_WORDING to the source's current text")
+        text = text.replace(old, new)
+    return GeneratedReference(text, f"{origin}, its comments reworded")
+
+
+def write_reference_copies(root: Path, files: ReferenceFiles) -> None:
+    """Bring the copies of ``files`` under ``root`` up to date.
+
+    Generated text is written when it differs, and a source file is
+    copied once.
+    """
+    repo_root = find_repo_root()
+    for relative, source in files.items():
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(source, GeneratedReference):
+            if not target.is_file() or \
+                    target.read_text(encoding="utf-8") != source.text:
+                target.write_text(source.text, encoding="utf-8")
+        elif not target.is_file():
+            shutil.copy2(str(repo_root / source), str(target))
 
 
 def setup_sandbox_directory(
