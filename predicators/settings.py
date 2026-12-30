@@ -1824,6 +1824,9 @@ class GlobalSettings:
     # A second downhill ramp of this length, in metres, in front of the
     # target deck (and of the slot, when there is one).
     fan_test_second_ramp_length = 0.0
+    # The drop of that second ramp, in metres. At 0 it drops by fan_ramp_rise,
+    # like the first ramp.
+    fan_test_second_ramp_rise = 0.0
     # The length of the target deck, in metres, the same on every test level.
     # The deck then moves with the start row and the target stands 7 cm from
     # its near end. At 0 the deck ends at a fixed far edge, so its length

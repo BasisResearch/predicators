@@ -21,7 +21,7 @@ from tests.run.test_continual import _config, _make, _Preempted
 _ENVS = [
     "domino_turn_v2_general", "balance2_v2_general", "balloons_general",
     "boil_v5_general", "fan_v3_general", "fan_v4_general", "fan_v5_general",
-    "fan_v6_general", "fan_v7_general", "bridge_general",
+    "fan_v6_general", "fan_v7_general", "fan_v8_general", "bridge_general",
     "domino_high_friction_turn"
 ]
 
