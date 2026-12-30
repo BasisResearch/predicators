@@ -841,29 +841,6 @@ def _track_in_world_frame(track: Any, config: SysIdConfig) -> Any:
                                pre_cascade_xy=_moved(track.pre_cascade_xy))
 
 
-def _track_for(tracks: List[Any], index: int, n_trajectories: int) -> Any:
-    """Which track scores trajectory ``index``.
-
-    One track per episode, paired in order, which is how the manifest is
-    written. When the counts disagree every trajectory is scored against
-    the most recent track and the mismatch is logged loudly: the usual
-    cause is rest-point segmentation splitting one episode into several
-    scored segments, which is legitimate -- every segment of an episode
-    does belong to that episode's track -- but the positional pairing
-    can no longer say which.
-    """
-    if len(tracks) == n_trajectories:
-        return tracks[index]
-    if index == 0:
-        logging.warning(
-            "%d trajectory/ies but %d track(s): scoring all of them against "
-            "the most recent track. Rest-point segmentation splitting an "
-            "episode is the usual cause; a per-segment track would need the "
-            "episode identity that segmentation drops.", n_trajectories,
-            len(tracks))
-    return tracks[-1]
-
-
 def _episode_id_maps(tracks: List[Any], trajectories: List[RolloutTrajectory],
                      config: SysIdConfig,
                      paired: bool) -> List[Dict[str, int]]:

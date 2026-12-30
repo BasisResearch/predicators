@@ -2818,26 +2818,6 @@ class GlobalSettings:
 
     # Agent bilevel approach settings
     agent_bilevel_max_samples_per_step = 50  # param samples per step
-    # Total options one policy rollout of sim.run_policy may issue: the
-    # anti-oscillation bound that converts a retry loop that never
-    # progresses into a bounded, attributable failure.
-    agent_policy_max_options = 50
-    # Consecutive identical failures (same option, objects, and params)
-    # after which a sim.run_policy rollout ends with a fatal stuck-loop
-    # error. An unchanged command that
-    # just failed fails the same way; re-issuing it is a policy bug, not
-    # recovery (the 2026-08-22 policy-arm tests burned 20+ of their 50
-    # options on one identical colliding PickBlock). 3 still allows a
-    # couple of deliberate retries against stochastic motion planning.
-    agent_policy_max_repeated_failures = 3
-    # The no-effect twin of the guard above: consecutive re-issues of one
-    # identical command that keeps COMPLETING with no observable state
-    # change (e.g. a MoveTo to the pose the robot already holds). The
-    # 2026-08-26 policy-arm cycle-6 test livelocked this way, spinning
-    # 10+ of its 50 options on one completed MoveTo the failure guard
-    # cannot see (nothing fails). 3 tolerates a benign settle-in-place
-    # step without letting a livelock burn the budget.
-    agent_policy_max_repeated_noops = 3
     # --auto_resume only resumes from checkpoints modified within this
     # many hours. The checkpoint path ignores the run timestamp, so a
     # RELAUNCH of a finished experiment under the same experiment_id
