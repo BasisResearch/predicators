@@ -281,6 +281,54 @@ def test_fan_v7_gives_a_long_level_roll_before_a_smaller_drop():
         p.disconnect(env._physics_client_id)
 
 
+def test_fan_v8_removes_the_slot_and_lowers_the_second_ramp():
+    """fan_v8_general keeps the training level of fan_v7_general.
+
+    On the test level the target deck touches the second ramp, which
+    drops 1.8 mm, and a ball that comes slowly over that ramp against
+    the brake fan stays on the deck.
+    """
+    old_env, old_train, old_test = _general_fan_env("fan_v7_general")
+    p.disconnect(old_env._physics_client_id)
+    env, train, test = _general_fan_env("fan_v8_general")
+    try:
+        before, after = _features(old_train), _features(train)
+        assert before.keys() == after.keys()
+        for name, values in before.items():
+            assert np.array_equal(values, after[name]), name
+        before, after = _features(old_test), _features(test)
+        assert before.keys() == after.keys()
+        moved = {n for n in before if not np.allclose(before[n], after[n])}
+        assert moved == {
+            "platform_0", "platform_1", "platform_2", "ramp_0", "ramp_1",
+            "ball", "target"
+        }
+        objs = {o.name: o for o in test}
+        ramp, deck = objs["ramp_1"], objs["platform_2"]
+        near = test.get(deck, "y") - test.get(deck, "y_len") / 2
+        far = near + test.get(deck, "y_len")
+        assert np.isclose(
+            test.get(ramp, "y") + test.get(ramp, "y_len") / 2, near)
+        assert np.isclose(test.get(deck, "y_len"), 0.2)
+        assert np.isclose(test.get(ramp, "rise"), 0.0018)
+        assert np.isclose(test.get(objs["ramp_0"], "rise"), 0.003)
+        assert np.isclose(test.get(objs["target"], "y"), near + 0.07)
+        state = env.reset("test", 0).copy()
+        top = near - test.get(ramp, "y_len")
+        state.set(env._ball, "x", test.get(deck, "x"))
+        state.set(env._ball, "y", top + 0.001)
+        state.set(env._ball, "z", env.table_height + 0.0018 + env.ball_radius)
+        state.set(env._switches[3], "is_on", 1.0)
+        farthest = top
+        for _ in range(80):
+            state = env.simulate(state, _noop(state))
+            farthest = max(farthest, state.get(env._ball, "y"))
+        assert near + 0.07 < farthest < far
+        assert state.get(env._ball, "z") > env.table_height
+    finally:
+        p.disconnect(env._physics_client_id)
+
+
 @pytest.mark.parametrize("name, value", [("start_length", 0.6),
                                          ("ball_inset", 0.4),
                                          ("ball_inset", 0.01)])

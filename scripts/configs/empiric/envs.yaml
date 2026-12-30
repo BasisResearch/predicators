@@ -728,6 +728,58 @@ ENVS:
       fan_train_ramp_rise: 0.0005
       # No fence around the training course: a ball that overshoots falls.
       fan_train_open_edges: true
+  # fan_v7_general without the slot in front of the target deck. The slot
+  # slowed the ball, so the second ramp drops less in its place: 1.8 mm. The
+  # training level is the same.
+  fan_v8_general:
+    NAME: pybullet_fan
+    SKIP: true
+    FLAGS:
+      skill_library: general
+      # Every Push ends in one arm posture, so the same press takes the same time.
+      skill_push_end_at_home_joints: true
+      max_initial_demos: 0
+      terminate_on_goal_reached: true
+      process_planning_heuristic_weight: 10.0
+      horizon: 500
+      pybullet_birrt_path_subsample_ratio: 2
+      process_planning_max_execution_replans: 3
+      fan_train_num_pos_x: 3
+      fan_train_num_pos_y: 3
+      fan_exposed_transfer: true
+      fan_inertial_transfer: true
+      fan_ramp_transfer: true
+      fan_ramp_rise: 0.003
+      fan_ramp_landing_extension: 0.1
+      fan_train_num_walls_per_task: [0]
+      fan_test_num_walls_per_task: [0]
+      fan_test_num_pos_x: 3
+      fan_test_num_pos_y: 3
+      fan_train_task_generation: uniform
+      fan_test_task_generation: uniform
+      continual_obs_noise_position: 0.002
+      continual_obs_noise_orientation: 0.02
+      continual_obs_noise_scalar: 0.0
+      continual_steps_per_level: 5000
+      num_train_tasks: 1
+      fan_test_second_ramp_length: 0.14
+      fan_test_slot_width: 0.0
+      fan_test_second_ramp_rise: 0.0018
+      fan_test_mirror_x: true
+      fan_far_row_setback: 0.1
+      # 7 cm in front of the target and 13 cm past it, as in fan_v5_general.
+      fan_test_deck_length: 0.2
+      # The pad rolls like the deck: it marks the goal and brakes nothing.
+      fan_target_pad_rolls_as_deck: true
+      # Training only: a long level first deck with the ball near its outer
+      # end, so the ball rolls 34 cm on the level before the ramp. Then a short
+      # ramp with a small drop, and the second deck with the target.
+      fan_train_start_length: 0.42
+      fan_train_ball_inset: 0.08
+      fan_train_ramp_length: 0.05
+      fan_train_ramp_rise: 0.0005
+      # No fence around the training course: a ball that overshoots falls.
+      fan_train_open_edges: true
   balloons_general:
     NAME: pybullet_balloons
     SKIP: true
