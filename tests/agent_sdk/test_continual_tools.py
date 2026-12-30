@@ -400,6 +400,19 @@ def test_give_up_is_refused_on_a_training_level_under_its_flag(
             refused = _call(tools, "give_up", note="stuck")
             assert refused.startswith("ERROR")
             assert "training level" in refused and "env_reset" in refused
+            assert "the run ends by itself" in refused
+            assert state.pending_give_up is None
+            assert session.level_card().steps == 0
+            # Under continual_give_up_refusal_no_idle the refusal does not
+            # say that the run ends by itself, which read as leave to idle.
+            utils.update_config({"continual_give_up_refusal_no_idle": True})
+            refused = _call(tools, "give_up", note="stuck")
+            utils.update_config({"continual_give_up_refusal_no_idle": False})
+            assert refused.startswith("ERROR") and "env_reset" in refused
+            assert "the run ends by itself" not in refused
+            assert ("Reset and try another approach. Steps spent waiting "
+                    "for the run to end add no recording and test no idea."
+                    ) in refused
             assert state.pending_give_up is None
             assert session.level_card().steps == 0
             plan = _oracle_plan_text(approach, session.observe().level.task)
