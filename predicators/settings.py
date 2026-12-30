@@ -712,7 +712,7 @@ class GlobalSettings:
     # colour of its pixels (mean_red, mean_green, mean_blue, 0 to 1). It is
     # measured on an episode's first frame and stands for the whole episode.
     continual_rgbd_mean_colour = False
-    # A mark that a level draws on an object, such as the patch of wet glue
+    # A mark that a level puts on an object, such as the patch of wet glue
     # on a bridge block, carries that object's mask id. When off, the mark's
     # pixels carry the id of no object, so code that reads an object through
     # its mask sees a hole where the mark is and never the mark's colour. The

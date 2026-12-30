@@ -3053,7 +3053,7 @@ class PyBulletEnv(BaseEnv):
     # ── Grasp Detection & Constraint Management ─────────────────
 
     def mark_bodies(self) -> Dict[str, List[int]]:
-        """The bodies of the marks that this level draws on each object, by the
+        """The bodies of the marks that this level puts on each object, by the
         object's name.
 
         A mark has no physics and no object of its own.
