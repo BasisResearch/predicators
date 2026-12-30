@@ -898,6 +898,7 @@ ENVS:
       bridge_test_legs_at_sites: true
       bridge_test_cabinet: true
       bridge_drop_breaks: true
+      bridge_drop_from_release: true
   boil_v5_general:
     NAME: pybullet_boil
     SKIP: true

@@ -40,8 +40,13 @@ def _env() -> Iterator[Any]:
 def _drop_row(env: Any,
               split: str,
               clearance: float,
-              pitch: float = 0.0) -> List[State]:
-    """Let a glued row go ``clearance`` above the table and watch it."""
+              pitch: float = 0.0,
+              let_go_below: float = 0.0) -> List[State]:
+    """Let a glued row go ``clearance`` above the table and watch it.
+
+    With ``let_go_below``, the hand let it go that much lower, and the
+    row sprang up to ``clearance`` as the hand opened.
+    """
     env.reset(split, 0)
     state = env._get_state().copy()
     spans = [o for o in state if o.name.startswith("span")]
@@ -73,6 +78,12 @@ def _drop_row(env: Any,
         state.privileged = privileged
     env._set_state(state)
     assert len(env._weld_constraints) == len(spans) - 1
+    if let_go_below:
+        centre = float(np.mean([state.get(blk, "z") for blk in spans]))
+        env._assembly_heights = {
+            frozenset(component): centre - let_go_below
+            for component in env._weld_components()
+        }
     env._current_observation = state
     states = [state]
     stay = Action(np.array(env._pybullet_robot.get_joints(), dtype=np.float32))
@@ -111,6 +122,37 @@ def test_dropped_row_breaks_but_training_goes_on(env: Any) -> None:
         for face in ("end_a", "end_b"):
             assert env._attr(blk, f"attached_{face}", -1.0) < 0
             assert env._attr(blk, f"glue_{face}", 0.0) == 0
+
+
+@pytest.mark.parametrize("from_release", [False, True])
+def test_a_row_that_springs_up_counts_from_where_it_was_let_go(
+        env: Any, from_release: bool) -> None:
+    """A row that springs up as the hand opens is placed, not dropped.
+
+    The hand lets the row go 1.5 cm up and the row is 8 cm up right
+    after. Under bridge_drop_from_release its fall counts from 1.5 cm;
+    without the setting it counts from the top of the spring and the row
+    breaks. The level and a rehearsal agree, and a row let go 8 cm up
+    breaks either way.
+    """
+    utils.update_config({"bridge_drop_from_release": from_release})
+    try:
+        states = _drop_row(env, "test", .08, let_go_below=.065)
+        assert env.episode_terminated(states) != from_release
+        assert bool(env._weld_constraints) == from_release
+        held = states[0].copy()
+        for blk in (o for o in held if o.name.startswith("span")):
+            held.set(blk, "z", held.get(blk, "z") - .065)
+        held.set(next(o for o in held if o.name == "span1"), "is_held", 1.0)
+        assert row_dropped([held] + states) != from_release
+        states = _drop_row(env, "test", .08)
+        assert not env._weld_constraints
+        assert env.episode_terminated(states)
+        held = states[0].copy()
+        held.set(next(o for o in held if o.name == "span1"), "is_held", 1.0)
+        assert row_dropped([held] + states)
+    finally:
+        utils.update_config({"bridge_drop_from_release": False})
 
 
 @pytest.mark.parametrize("clearance", [.015, .08])
