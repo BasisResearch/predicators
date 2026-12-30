@@ -286,6 +286,78 @@ def test_training_levels_are_redrawn_until_they_identify_the_pulls(
         env.dispose()
 
 
+@pytest.mark.parametrize("seed, test_band_moves", [(1, False), (2, True)])
+def test_a_training_level_is_won_as_high_as_the_test_level(
+        seed, test_band_moves):
+    """With the setting on, a set that does not win the test level hangs the
+    test box about as high; other levels stay as they were."""
+    flags = {
+        "seed": seed,
+        "num_train_tasks": 2,
+        "balloons_centred_pull": True,
+        "balloons_side_walls": False,
+        "balloons_train_rests_identify_pulls": True,
+        "balloons_test_hides_shown_rests": True,
+    }
+    _, env = _make_env(**flags)
+    try:
+        old = env.get_train_tasks() + env.get_test_tasks()
+    finally:
+        env.dispose()
+    _, env = _make_env(balloons_train_reaches_test_height=True, **flags)
+    try:
+        # The test level may be asked for first.
+        test = env.get_test_tasks()[0]
+        train = env.get_train_tasks()
+
+        def level(task):
+            state = task.init
+            return (state.get(env._box, "color"), [
+                state.get(b, "color") for b in env._active_balloons(state)
+            ], state.get(env._band, "lo"), state.get(env._band, "hi"))
+
+        assert level(train[0]) == level(old[0])
+        assert level(train[1]) != level(old[1])
+        box, colors, lo, hi = level(test)
+        assert (box, colors) == level(old[2])[:2]
+        assert (abs(lo - level(old[2])[2]) > 1e-6) == test_band_moves
+        assert abs(lo - level(old[2])[2]) < 0.02
+
+        # The training level is won near the height the test level needs.
+        assert train[1].init.get(env._box, "color") == box
+        won = [
+            outcome.height
+            for outcomes in env.candidate_outcomes(train[1].init).values()
+            for outcome in outcomes if outcome.won
+        ]
+        reference = env.solution_subset(test.init)
+        target = env._hang_height(
+            int(box), tuple(sorted(int(colors[i]) for i in reference)))
+        assert won and min(won) >= target - 0.03 - 0.005
+        # No set that training can show hangs the box in the test band, and
+        # every winning set is new.
+        racks = env._racks_of(train)
+        assert all(not lo - 0.005 <= z <= hi + 0.005
+                   for z in env._shown_rests(int(box), racks))
+        units = env.unit_colors(test.init)
+        outcomes = env.candidate_outcomes(test.init)
+        assert env.composition_decoy(outcomes, units, int(box), racks)
+        assert all(env.naive_release_bursts(test.init, s) for s in outcomes)
+        assert env.rests_identify_pulls(racks)
+    finally:
+        env.dispose()
+
+
+def test_a_high_training_level_needs_a_single_composition_test_level():
+    """The setting refuses level kinds that it does not cover."""
+    _, env = _make_env(balloons_train_reaches_test_height=True)
+    try:
+        with pytest.raises(ValueError):
+            env.get_train_tasks()
+    finally:
+        env.dispose()
+
+
 def test_reaching_the_ceiling_bursts_and_loses(env_module):
     """A box lifted to the ceiling bursts a balloon; the evaluator ends the
     episode without certifying it."""
