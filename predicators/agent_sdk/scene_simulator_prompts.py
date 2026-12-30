@@ -152,6 +152,8 @@ def build_scene_simulator_system_prompt(
                 _shared("rehearsal_still_start",
                         more_wins=more_wins_text(),
                         wait=str(CFG.continual_rehearsal_still_wait)))
+            if CFG.continual_rehearsal_still_carried:
+                sections.append(_shared("rehearsal_still_carried"))
     if CFG.continual_practise_after_reset:
         sections.append(render(_ARM, "practise_after_reset"))
     if CFG.continual_claim_check:

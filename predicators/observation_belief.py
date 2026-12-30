@@ -38,8 +38,8 @@ with it.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, \
-    Tuple
+from typing import Dict, FrozenSet, Iterable, List, Mapping, Optional, \
+    Sequence, Set, Tuple
 
 import numpy as np
 # SciPy exports ndtr and ndtri through compiled ufuncs.
@@ -92,6 +92,9 @@ class BeliefFrame:
     # (:func:`with_motion`); a body absent here is at rest.
     velocities: Dict[str, Tuple[np.ndarray,
                                 np.ndarray]] = field(default_factory=dict)
+    # The moving bodies that keep their distance to the object in the
+    # hand: they move as one piece with it (:func:`with_motion`).
+    carried: FrozenSet[str] = frozenset()
     # The objects the scene's file has fixed in place, at the pose it gives
     # (:func:`stand_fixed`): no spread, and no draw moves them.
     fixed: Set[str] = field(default_factory=set)
@@ -759,6 +762,37 @@ def _speed_now(values: np.ndarray,
     return slope, error
 
 
+def _keeps_distance(body: np.ndarray, other: np.ndarray, sigma: float) -> bool:
+    """Whether the distance between two bodies shows no trend over their
+    readings (one row of x, y and z per step, oldest first): the slope of the
+    least-squares line through the distances is one that readings with noise
+    ``sigma`` on the distance give at a constant distance more often than
+    ``_MOTION_P / _SPANS``, the level at which :func:`_line_velocity` calls a
+    body moving."""
+    distance = np.linalg.norm(body - other, axis=1)
+    count = len(distance)
+    centred = np.arange(count) - (count - 1) / 2.0
+    spread = float(np.sum(centred**2))
+    slope = float(centred @ (distance - distance.mean()) / spread)
+    error = sigma / np.sqrt(spread)
+    if error <= 0.0:
+        return abs(slope) < 1e-9
+    return bool(chi2.sf((slope / error)**2, 1) > _MOTION_P / _SPANS)
+
+
+def _positions(frames: Sequence[State],
+               name: str) -> Optional[List[List[float]]]:
+    """The readings of x, y and z of the object named ``name`` in each of
+    ``frames``, or None when a frame lacks it."""
+    series = []
+    for frame in frames:
+        match = [o for o in frame if o.name == name]
+        if not match:
+            return None
+        series.append([float(frame.get(match[0], f)) for f in _POSITION])
+    return series
+
+
 def with_motion(belief: BeliefFrame,
                 frames: Sequence[State],
                 seconds_per_step: float,
@@ -787,11 +821,17 @@ def with_motion(belief: BeliefFrame,
     speed from all of ``frames`` where a line or a parabola through its
     readings explains them (:func:`_speed_now`), so an axis that changes
     speed neither costs the others their frames nor lags behind.
+
+    ``carried`` names the moving bodies that keep their distance to the
+    body in the hand over the readings their velocity came from
+    (:func:`_keeps_distance`): they move as one piece with it, as a
+    glued row does that sags in the grasp. They keep their velocity.
     """
     if not frames or seconds_per_step <= 0.0 or not isinstance(
             getattr(belief.frame, "simulator_state", None), dict):
         return belief
     velocities: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
+    carried: Set[str] = set()
     held = utils.held_object(belief.frame)
     for obj in belief.frame:
         if obj == held:
@@ -821,6 +861,21 @@ def with_motion(belief: BeliefFrame,
                             velocity[axis], error[axis] = speed
                 velocities[obj.name] = (velocity / seconds_per_step,
                                         error / seconds_per_step)
+                # Only when every frame has both bodies do the rows of
+                # the two series belong to the same steps.
+                grip = None if held is None else _positions(frames, held.name)
+                if grip is not None and len(series) == len(frames):
+                    assert held is not None
+                    # The noise on a distance is at most the noise of
+                    # the two readings along the noisiest axis.
+                    grip_sigmas = np.array([
+                        belief.sigmas.get((held.name, f), 0.0)
+                        for f in _POSITION
+                    ])
+                    sigma = float(np.sqrt(np.max(sigmas**2 + grip_sigmas**2)))
+                    if _keeps_distance(values[-span:],
+                                       np.asarray(grip)[-span:], sigma):
+                        carried.add(obj.name)
                 break
     if not velocities:
         return belief
@@ -831,7 +886,10 @@ def with_motion(belief: BeliefFrame,
     for name, (mean, _) in velocities.items():
         recorded[name] = (tuple(float(v) for v in mean), (0.0, 0.0, 0.0))
     sim_state["body_velocities"] = recorded
-    return replace(belief, frame=frame, velocities=velocities)
+    return replace(belief,
+                   frame=frame,
+                   velocities=velocities,
+                   carried=frozenset(carried))
 
 
 def _truncated_normal(mean: float, sd: float, lo: float, hi: float,

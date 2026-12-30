@@ -289,6 +289,9 @@ Send `Wait` lines until the scene rests, rehearse the whole plan from rest, then
 If waiting itself is the danger, a plan that loses fewer draws than `Wait` lines alone from the current observation__MORE_WINS__ passes.
 After __WAIT__ steps from the first refusal any plan passes.
 
+<!-- section: rehearsal_still_carried -->
+A body that moves as one piece with the object in your hand does not count as moving for this refusal: a load that sags in the grasp does not come to rest while you hold it.
+
 <!-- section: rehearsal_runnable_plan -->
 A rehearsed request is refused too, charging nothing, when a failed skill stopped more than half of its rehearsal's draws: the model could not run the plan, so its P-hat is no prediction.
 The report then says `THE MODEL CANNOT RUN THIS PLAN` and names what the model had moved before the stop.

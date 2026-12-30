@@ -196,6 +196,12 @@ class GlobalSettings:
     # each draw ends, and continual_rehearsal_safe_plan still refuses a plan
     # with a lost draw.
     continual_moving_start_more_wins = False
+    # Whether that refusal leaves out the bodies that move as one piece
+    # with the object in the hand (BeliefFrame.carried): a load that sags
+    # or creeps in the grasp never rests while it is held, so the Wait
+    # lines the refusal asks for only let it sag further. With this on, a
+    # new plan passes when such bodies are the only ones that move.
+    continual_rehearsal_still_carried = False
     # Whether the rehearsal gate on a test level also refuses, charging
     # nothing, a request whose rehearsal stopped at a failed skill in more
     # than half of its draws: the model could not run the plan, so its

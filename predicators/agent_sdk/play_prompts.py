@@ -535,6 +535,9 @@ def build_play_system_prompt(tool_names: Sequence[str],
                            "rehearsal_still_start",
                            more_wins=more_wins_text(),
                            wait=str(CFG.continual_rehearsal_still_wait)))
+                if CFG.continual_rehearsal_still_carried:
+                    sections.append(
+                        render("play_system", "rehearsal_still_carried"))
             if CFG.continual_rehearsal_runnable_plan:
                 sections.append(
                     render("play_system", "rehearsal_runnable_plan"))

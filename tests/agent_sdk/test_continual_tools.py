@@ -7,7 +7,7 @@ import json
 import logging
 import os
 import re
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 import pytest
@@ -30,6 +30,7 @@ from predicators.approaches.agent_continual_approach import \
 from predicators.envs import create_new_env
 from predicators.envs.pybullet_fan import PyBulletFanEnv
 from predicators.ground_truth_models import get_gt_options
+from predicators.observation_belief import BeliefFrame
 from predicators.run.continual import ContinualRun, InvocationResult, \
     ProtocolSession, RunEnded, StepRefused
 from predicators.run.episode import EpisodeState
@@ -1023,6 +1024,71 @@ def test_rehearsal_gate_lets_the_wait_lines_that_end_a_request_through(
         assert session.observe().ledger.level_steps == 0
         assert not refused(line + "\nWait()[25]\nWait()[5]")
         assert session.observe().ledger.level_steps > 0
+        ctx.rehearsal_gate = None
+
+    driver.body = body
+    ContinualRun(env, approach, driver).run()
+
+
+def test_the_still_start_gate_passes_a_load_that_moves_in_the_hand(
+        tmp_path: Any, monkeypatch: Any) -> None:
+    """Under continual_rehearsal_still_carried, the still-start gate passes a
+    new plan when every moving body moves as one piece with the object in the
+    hand; with a free body moving too, or with the setting off, it refuses."""
+    env, approach, ctx = _setup(tmp_path)
+    ctx.options = set(ctx.options) | {_wait_option()}
+    line = _oracle_plan_text(approach,
+                             env.get_train_tasks()[0].task).splitlines()[0]
+    driver = _Driver()
+
+    def body(session: ProtocolSession) -> None:
+        utils.update_config({
+            "continual_rehearsal_still_start": True,
+            "continual_rehearsal_still_carried": True,
+            "continual_rehearsal_still_wait": 120,
+        })
+        ctx.rehearsal_gate = lambda: True
+        ctx.live_rehearsals.clear()
+        real_observe = session.observe
+        carried: Dict[str, FrozenSet[str]] = {"names": frozenset()}
+
+        def observe() -> Any:
+            obs = real_observe()
+            frame = _moving(obs.frame)
+            return dataclasses.replace(obs,
+                                       frame=frame,
+                                       belief=BeliefFrame(
+                                           frame, carried=carried["names"]))
+
+        monkeypatch.setattr(session, "observe", observe)
+        ctx.current_observation = session.observe().frame
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+        ctx.live_rehearsals.append(
+            LiveRehearsal(ctx.current_observation,
+                          line,
+                          0.5,
+                          lost_lines=[None, None]))
+
+        def request() -> str:
+            return _call(tools, "skills_invoke", skill=line)
+
+        # block0 moves on its own.
+        assert "a body is moving" in request()
+        carried["names"] = frozenset({"block0"})
+        utils.update_config({"continual_rehearsal_still_carried": False})
+        assert "a body is moving" in request()
+        assert session.observe().ledger.level_steps == 0
+        utils.update_config({"continual_rehearsal_still_carried": True})
+        out = request()
+        assert "a body is moving" not in out
+        assert session.observe().ledger.level_steps > 0
+        utils.update_config({
+            "continual_rehearsal_still_start": False,
+            "continual_rehearsal_still_carried": False,
+        })
         ctx.rehearsal_gate = None
 
     driver.body = body
