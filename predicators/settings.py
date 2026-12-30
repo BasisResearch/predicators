@@ -735,6 +735,10 @@ class GlobalSettings:
     # its mask sees a hole where the mark is and never the mark's colour. The
     # mark gets no id of its own: the agent must find its colour itself.
     continual_rgbd_marks_in_masks = False
+    # Tell an arm that observes through cameras that masks and depth do not
+    # show how an object looks, and to compare the colour images from before
+    # and after a step that tests an idea. Text only, and it names no domain.
+    continual_rgbd_compare_colour_images = False
     # After an arm that models the scene loads a new version of its scene,
     # draw it from the real cameras and tell it where the depths differ from
     # the frame that opened the episode (predicators/rgbd/scene_check.py).

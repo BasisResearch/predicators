@@ -398,6 +398,9 @@ def build_play_system_prompt(tool_names: Sequence[str],
             fixed_objects=render(
                 "play_system", "rgbd_fixed_objects", names=fixed_names) +
             "\n" if fixed_names else "")
+        if CFG.continual_rgbd_compare_colour_images:
+            observations += "\n\n" + render("play_system",
+                                            "rgbd_compare_colour_images")
         if CFG.continual_rgbd_perception:
             observations += "\n\n" + render(
                 "play_system",

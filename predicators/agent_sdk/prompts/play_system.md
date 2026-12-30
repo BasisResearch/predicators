@@ -973,6 +973,11 @@ Fixed parts of the world in that list: __NAMES__. They never move, no skill acts
 - Fixed parts (__NAMES__): your result on an episode's first frame stands for the whole episode, without noise, so measure each one well there, with its size as a feature of yours.
   Your model builds each one at that size, under its name. Leave them out of the features that the fit scores: they never change.
 
+<!-- section: rgbd_compare_colour_images -->
+Masks and depth show where an object is, not how it looks.
+An object can change colour or gain a mark while its shape stays the same.
+After a step that tests an idea, compare the colour images from before and after it.
+
 <!-- section: rgbd_mean_colour -->
 - Every object also has `mean_red`, `mean_green` and `mean_blue`, which the harness measures: the mean colour of the object's pixels on the episode's first frame, from 0 to 1. They stay the same for the whole episode, so a colour that changes is yours to track. Light and shade change them a little between cameras and levels.
 
