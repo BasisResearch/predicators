@@ -819,3 +819,57 @@ def test_the_learn_prompt_names_no_share_of_the_steps() -> None:
     told = prompt(continual_training_learn_prompt=True,
                   continual_training_hold_step_share=1.0)
     assert "without evidence. No other way leads to the next level" in told
+
+
+@pytest.mark.parametrize("arm", ["fitted", "declared", "point"])
+def test_the_whole_plan_prompt_rewords_the_step_that_cannot_be_undone(
+        arm: str) -> None:
+    """Under continual_whole_plan_first_step each from-assets arm is told to
+    send a step that a level cannot undo as the first lines of a whole plan,
+    a step that only measures included, and nothing else changes."""
+    config = {
+        "approach": "agent_continual_from_assets",
+        "belief_joint_draws": 0 if arm == "point" else 16,
+        "continual_uncertainty_decisions": arm != "point",
+        "agent_sim_learn_declared_params_only": arm == "declared",
+        "continual_obs_noise_position": 0.005,
+    }
+    tools = ["run_python"] + play_tool_names(CONTINUAL_TOOL_NAMES)
+
+    def prompt(**overrides: Any) -> str:
+        utils.reset_config({**config, **overrides})
+        return play_prompts.build_play_system_prompt(tools, scene_built=True)
+
+    run = "rolled out" if arm == "point" else "rehearsed"
+    old = [
+        ", and choose it to exercise what this level combines that no "
+        "training level showed.",
+        "Make a measurement step only with parts some winning plan uses, "
+        "and check first that " +
+        ("the outcome its rollout predicts"
+         if arm == "point" else "each outcome its rehearsal allows") +
+        " still leaves a plan that can win.",
+    ]
+    new = [
+        f", and send it as the first lines of a whole plan that you have "
+        f"{run} to the goal from where the level stands.",
+        "A step that only measures can be that first step, when the plan "
+        "goes on from it to the goal; that some winning plan uses the same "
+        "part is not enough, because the order of the steps can decide a "
+        "level. When no whole plan reaches the goal in your model, a step "
+        "the level cannot undo will not find one: work on the model first, "
+        "with the recordings you have and with steps the level can undo.",
+    ]
+    plain = prompt()
+    told = prompt(continual_whole_plan_first_step=True)
+    for was, now in zip(old, new):
+        assert plain.count(was) == 1 and was not in told, was
+        assert told.count(now) == 1 and now not in plain, now
+        # Nothing else changes.
+        plain = plain.replace(was, now)
+    assert plain == told
+    # The advice names no step the agent must take and no count of wins.
+    for passage in new:
+        for word in ("must", "at least", "draws"):
+            assert word not in passage, word
+    utils.reset_config({})

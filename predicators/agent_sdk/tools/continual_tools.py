@@ -2447,9 +2447,11 @@ def build_continual_tools(
                 "Refused: this is a training level. It can always be reset "
                 "(env_reset, one step), and a reset keeps every file and "
                 "recording, while giving up forfeits every remaining level, "
-                "the test levels included. Reset and try another approach; "
-                "the run ends by itself when its steps or time run out." +
-                _footer())
+                "the test levels included. Reset and try another approach" +
+                (". Steps spent waiting for the run to end add no recording "
+                 "and test no idea." if CFG.continual_give_up_refusal_no_idle
+                 else "; the run ends by itself when its steps or time run "
+                 "out.") + _footer())
         note = str(args.get("note", "")) or "agent gave up"
         tried = await _last_try(note)
         if tried is not None:

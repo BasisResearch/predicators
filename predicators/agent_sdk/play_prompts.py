@@ -131,6 +131,42 @@ _PROTOCOL_ADVICE = (" Recover in place when possible; inspect why an "
 # What the run rules say of time, for a run with a limit on it.
 _PROTOCOL_TIME = (", but uses wall-clock time", " wall-clock time,")
 
+# What the from-assets arms say of a step that a level cannot undo, under
+# continual_whole_plan_first_step: each old passage with its new one. The
+# word for a run of the model differs by arm ("rehearsed" for the arms with
+# draws, "rolled out" for the one that runs one value for each constant).
+_FIRST_STEP_EXERCISE = (", and choose it to exercise what this level "
+                        "combines that no training level showed.")
+_FIRST_STEP_WHOLE_PLAN = (", and send it as the first lines of a whole plan "
+                          "that you have {run} to the goal from where the "
+                          "level stands.")
+_MEASURE_STEP_PARTS = {
+    "rehearsed":
+    ("Make a measurement step only with parts some winning plan uses, and "
+     "check first that each outcome its rehearsal allows still leaves a "
+     "plan that can win."),
+    "rolled out":
+    ("Make a measurement step only with parts some winning plan uses, and "
+     "check first that the outcome its rollout predicts still leaves a plan "
+     "that can win."),
+}
+_MEASURE_STEP_WHOLE_PLAN = (
+    "A step that only measures can be that first step, when the plan goes "
+    "on from it to the goal; that some winning plan uses the same part is "
+    "not enough, because the order of the steps can decide a level. "
+    "When no whole plan reaches the goal in your model, a step the level "
+    "cannot undo will not find one: work on the model first, with the "
+    "recordings you have and with steps the level can undo.")
+
+
+def _whole_plan_first_step(text: str, point_estimate: bool) -> str:
+    """``text``, a from-assets arm section, with its advice on steps that a
+    level cannot undo reworded (``continual_whole_plan_first_step``)."""
+    run = "rolled out" if point_estimate else "rehearsed"
+    text = _without(text, _FIRST_STEP_EXERCISE,
+                    _FIRST_STEP_WHOLE_PLAN.format(run=run))
+    return _without(text, _MEASURE_STEP_PARTS[run], _MEASURE_STEP_WHOLE_PLAN)
+
 
 def _without(text: str, passage: str, replacement: str = "") -> str:
     """``text`` with ``passage`` replaced; a missing passage is an error."""
@@ -409,17 +445,19 @@ def build_play_system_prompt(tool_names: Sequence[str],
             arm_section = "arm_from_assets_point_estimate"
         else:
             arm_section = "arm_from_assets"
-        sections.append(
-            render(
-                "play_system",
-                arm_section,
-                source="cameras"
-                if CFG.continual_rgbd_observation else "assets",
-                geometry_note=render("play_system", _built("geometry_note")),
-                scene_ownership=render(
-                    "play_system", "scene_ownership_cameras"
-                    if CFG.continual_rgbd_observation else _loaded(
-                        "scene_ownership_built", "scene_ownership_loaded"))))
+        arm_text = render(
+            "play_system",
+            arm_section,
+            source="cameras" if CFG.continual_rgbd_observation else "assets",
+            geometry_note=render("play_system", _built("geometry_note")),
+            scene_ownership=render(
+                "play_system", "scene_ownership_cameras"
+                if CFG.continual_rgbd_observation else _loaded(
+                    "scene_ownership_built", "scene_ownership_loaded")))
+        if CFG.continual_whole_plan_first_step:
+            arm_text = _whole_plan_first_step(
+                arm_text, arm_section == "arm_from_assets_point_estimate")
+        sections.append(arm_text)
     # The joint belief replaces trials / solved / belief_draws with one
     # rehearsal over its K joint draws (paper Section 3.3).
     joint = (int(CFG.belief_joint_draws) > 0 and not point_estimate
