@@ -745,6 +745,10 @@ class GlobalSettings:
     # show how an object looks, and to compare the colour images from before
     # and after a step that tests an idea. Text only, and it names no domain.
     continual_rgbd_compare_colour_images = False
+    # Tell an arm that observes through cameras that a new level has other
+    # objects in other places, and to tie each value of its model to something
+    # it can see of an object. Text only, and it names no domain.
+    continual_rgbd_values_from_sight = False
     # After an arm that models the scene loads a new version of its scene,
     # draw it from the real cameras and tell it where the depths differ from
     # the frame that opened the episode (predicators/rgbd/scene_check.py).
