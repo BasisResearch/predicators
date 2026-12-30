@@ -19,6 +19,7 @@ import numpy as np
 import torch
 
 from predicators.envs.pybullet_bridge import PyBulletBridgeEnv
+from predicators.envs.pybullet_bridge_base import bottle_name
 from predicators.ground_truth_models import GroundTruthProcessFactory
 from predicators.structs import Array, CausalProcess, DelayDistribution, \
     EndogenousProcess, ExogenousProcess, GroundAtom, LiftedAtom, Object, \
@@ -195,7 +196,7 @@ def _seat_span_sampler(state: State, goal: Set[GroundAtom],
 def _footprint_radius(state: State, obj: Object) -> float:
     """Conservative horizontal footprint radius from the LIVE geometry (a
     toppled leg is span-sized; never dispatch on the name role)."""
-    if obj.type.name == "bottle":
+    if obj.type.name == bottle_name():
         return float(np.hypot(*_ENV.bottle_half_extents[:2]))
     half = _ENV._world_half_extents(state, obj)  # pylint: disable=protected-access
     return float(np.hypot(*half[:2]))
@@ -258,7 +259,8 @@ def _stage_spot_sampler(state: State, held: Object,
     for col, row in candidates:
         clear = True
         for o in state:
-            if o.type.name not in ("block", "bottle", "site") or o == held:
+            if o.type.name not in ("block", bottle_name(),
+                                   "site") or o == held:
                 continue
             if o.type.name == "site":
                 # Keep sites usable for later leg placements.
@@ -325,7 +327,7 @@ class PyBulletBridgeGroundTruthProcessFactory(GroundTruthProcessFactory):
         del env_name
         robot_type = types["robot"]
         block_type = types["block"]
-        bottle_type = types["bottle"]
+        bottle_type = types[bottle_name()]
         site_type = types["site"]
 
         HandEmpty = predicates["HandEmpty"]

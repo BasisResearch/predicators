@@ -25,6 +25,7 @@ from scipy.spatial.transform import Rotation as R
 
 from predicators import utils
 from predicators.envs import create_new_env
+from predicators.envs.pybullet_bridge_base import bottle_name
 from predicators.ground_truth_models import get_gt_options
 from predicators.settings import CFG
 from predicators.structs import GroundAtom, Object, State, _Option
@@ -85,7 +86,7 @@ def main() -> None:
     ]
     if args.glue:
         plan += [
-            g("PickBottle", [robot, objs["bottle"]], [0.0]),
+            g("PickBottle", [robot, objs[bottle_name()]], [0.0]),
             g("MoveTo", [robot],
               list(DAB_MOVETO) + [0.0]),
             g("Place", [robot], [0.45, 1.12, 0.45, 0.0]),

@@ -2759,6 +2759,11 @@ class GlobalSettings:
     # sagged in the grasp does) counts as dropped from the top of that
     # spring.
     bridge_drop_from_release = False
+    # The name agents see for the glue bottle and for its type: "glue" when
+    # on, "bottle" when off. Off keeps the name that older runs and their
+    # saved recordings use. A camera agent gets no feature that says what
+    # the object holds, so the name is the only place that can say it.
+    bridge_bottle_named_glue = False
 
     # Balance2 (the bridge scene with one narrow fixed leg): span counts
     # for the train/test task distributions; the body pool is their max.

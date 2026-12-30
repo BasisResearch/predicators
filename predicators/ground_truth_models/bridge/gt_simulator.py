@@ -32,6 +32,7 @@ from predicators.code_sim_learning.commands import CommandBuffer
 from predicators.code_sim_learning.fit_space import ParamSpec
 from predicators.code_sim_learning.utils import Params, ResidualUpdate, \
     objs_by_type, sigmoid
+from predicators.envs.pybullet_bridge_base import bottle_name
 from predicators.ground_truth_models import GroundTruthSimulatorFactory
 from predicators.settings import CFG
 from predicators.structs import Object, State
@@ -225,7 +226,7 @@ def _glue_application(state: State, updates: ResidualUpdate,
     """
     objs = objs_by_type(state)
     blocks = objs.get("block", [])
-    bottles = objs.get("bottle", [])
+    bottles = objs.get(bottle_name(), [])
     held = [b for b in bottles if state.get(b, "is_held") > 0.5]
     best, best_d = None, float(params["apply_glue_radius"])
     if held:

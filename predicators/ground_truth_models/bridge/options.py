@@ -15,6 +15,7 @@ import numpy as np
 from gym.spaces import Box
 
 from predicators.envs.pybullet_bridge import PyBulletBridgeEnv
+from predicators.envs.pybullet_bridge_base import bottle_name
 from predicators.ground_truth_models import GroundTruthOptionFactory
 from predicators.ground_truth_models.skill_factories import SkillConfig, \
     build_params_space, create_move_to_skill, create_pick_skill, \
@@ -106,7 +107,7 @@ class PyBulletBridgeGroundTruthOptionFactory(GroundTruthOptionFactory):
 
         robot_type = types["robot"]
         block_type = types["block"]
-        bottle_type = types["bottle"]
+        bottle_type = types[bottle_name()]
 
         config = cls._build_skill_config(pybullet_robot)
 

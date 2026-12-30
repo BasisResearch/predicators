@@ -41,6 +41,14 @@ GLUE_FACES = ("top", "end_a", "end_b")
 ATTACH_SLOTS = ("top", "bottom", "end_a", "end_b")
 
 
+def bottle_name() -> str:
+    """The name of the glue bottle object, and of its type, as agents see it.
+
+    Code that looks the bottle up by name must use this function.
+    """
+    return "glue" if CFG.bridge_bottle_named_glue else "bottle"
+
+
 class PyBulletBridgeBaseEnv(PyBulletEnv):
     """Sim core of the bridge scene: identical rectangular blocks, a glue
     bottle, and two site pads on a table.
@@ -263,7 +271,14 @@ class PyBulletBridgeBaseEnv(PyBulletEnv):
         }
 
         # Glue bottle and the two leg sites.
-        self._bottle = Object("bottle", self._bottle_type)
+        if CFG.bridge_bottle_named_glue:
+            old = self._bottle_type
+            self._bottle_type = Type(bottle_name(),
+                                     list(old.feature_names),
+                                     sim_features=list(old.sim_features),
+                                     angular_features=list(
+                                         old.angular_features))
+        self._bottle = Object(bottle_name(), self._bottle_type)
         self._sites = [Object(f"site{i}", self._site_type) for i in range(2)]
         # The cabinet's two parts; only a test state holds them.
         self._cabinet_parts: List[Object] = [
