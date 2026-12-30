@@ -355,5 +355,9 @@ def test_a_glue_patch_can_fade_in_before_the_face_is_wet(
         _step_from_dry(wet)
     assert (first["mask"][patch] == span_id).all()
     assert (second["mask"][patch] == span_id).all()
+    # Without the mask setting the faint patch is no object, as a wet one.
+    utils.update_config({"continual_rgbd_marks_in_masks": False})
+    assert (_shot(0.4)["mask"][patch] == 0).all()
+    assert (_shot(0.4)["rgb"] == second["rgb"]).all()
     # A value that returns to zero takes the patch away again.
     assert (_shot(0.0)["rgb"] == dry["rgb"]).all()
