@@ -78,6 +78,23 @@ class GlobalSettings:
     # 1, sure that its switches could only turn fans on, with 8,575 steps
     # and 45 hours left, while seed 1 turned the same switches off.
     continual_refuse_training_give_up = False
+    # Whether that refusal ends by saying that steps spent waiting for the
+    # run to end add no recording and test no idea, in place of "the run
+    # ends by itself when its steps or time run out". Camera round EC2's
+    # cabinet seed 0 read the old sentence as leave to idle: after the
+    # refusal at step 11,168 it sent 64 Waits of 120 steps, 7,582 steps,
+    # with the note "idling to use up the step budget".
+    continual_give_up_refusal_no_idle = False
+    # Whether the from-assets prompts tell the agent to send a step that a
+    # level cannot undo only as the first lines of a whole plan rehearsed to
+    # the goal, in place of "choose it to exercise what this level combines"
+    # and "make a measurement step only with parts some winning plan uses".
+    # A step that only measures stays allowed as the start of such a plan,
+    # and no step is required. Camera round EC2's Balloons seeds 0 and 1
+    # followed the old text: each freed one weak balloon first as a "safe
+    # measurement", with no plan that won in any draw, and that release
+    # left no order that could win.
+    continual_whole_plan_first_step = False
     # Whether giving up on a test level first plays, once per run, the plan
     # that won the most draws of a rehearsal from where the level stands
     # (agent_sdk/last_try.py). The plan's own conditions stay on; the rules
@@ -724,6 +741,10 @@ class GlobalSettings:
     # its mask sees a hole where the mark is and never the mark's colour. The
     # mark gets no id of its own: the agent must find its colour itself.
     continual_rgbd_marks_in_masks = False
+    # Tell an arm that observes through cameras that masks and depth do not
+    # show how an object looks, and to compare the colour images from before
+    # and after a step that tests an idea. Text only, and it names no domain.
+    continual_rgbd_compare_colour_images = False
     # After an arm that models the scene loads a new version of its scene,
     # draw it from the real cameras and tell it where the depths differ from
     # the frame that opened the episode (predicators/rgbd/scene_check.py).
