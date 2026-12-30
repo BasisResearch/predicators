@@ -636,6 +636,12 @@ class GlobalSettings:
     # them. An arm that tracks objects gives each a pose, and the one of an
     # episode's first frame stands for the whole episode, without noise.
     continual_rgbd_fixed_objects: List[str] = []
+    # After an arm that models the scene loads a new version of its scene,
+    # draw it from the real cameras and tell it where the depths differ from
+    # the frame that opened the episode (predicators/rgbd/scene_check.py).
+    # Information only: nothing is refused for it. Needs
+    # continual_rgbd_perception.
+    continual_rgbd_scene_check = False
     continual_rgbd_num_cameras = 3
     continual_rgbd_width = 640
     continual_rgbd_height = 480
