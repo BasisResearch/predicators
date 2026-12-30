@@ -825,8 +825,8 @@ def test_the_learn_prompt_names_no_share_of_the_steps() -> None:
 def test_the_whole_plan_prompt_rewords_the_step_that_cannot_be_undone(
         arm: str) -> None:
     """Under continual_whole_plan_first_step each from-assets arm is told to
-    send a step that a level cannot undo as the first lines of a whole plan,
-    a step that only measures included, and nothing else changes."""
+    send a step that a level cannot undo as the first lines of a whole plan, a
+    step that only measures included, and nothing else changes."""
     config = {
         "approach": "agent_continual_from_assets",
         "belief_joint_draws": 0 if arm == "point" else 16,
