@@ -138,6 +138,8 @@ def test_own_features_reach_the_state() -> None:
 
 def test_a_failed_frame_keeps_the_features_before_it() -> None:
     """A failure on one frame is counted and does not stop the episode."""
+    # Fixed objects that an earlier test named would be looked up here.
+    utils.reset_config({})
     code = ("def track(views, mask_ids, robot, previous):\n"
             "    if robot['x'] == 1: raise ValueError('hidden')\n"
             f"    return {{'a': {{**{_POSE}, 'x': robot['x']}}}}")
