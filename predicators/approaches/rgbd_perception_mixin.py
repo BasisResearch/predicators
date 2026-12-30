@@ -12,13 +12,14 @@ import hashlib
 import logging
 import os
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
 
 from predicators.agent_sdk.tools.sandbox_guard import model_file_import_refusal
-from predicators.observation_noise import EXACT_TYPES
+from predicators.observation_noise import EXACT_TYPES, fixed_objects
 from predicators.rgbd.channel import tracked_types
 from predicators.rgbd.perception import PERCEPTION_FILE, Perception, \
     PerceptionError, PoseTracks
+from predicators.rgbd.scene_check import check_scene
 from predicators.rgbd.true_scene import skills_on_tracked_states
 from predicators.settings import CFG
 from predicators.structs import ParameterizedOption, Predicate, Type
@@ -69,11 +70,18 @@ class RGBDPerceptionMixin(_Base):
     # The file version looked at last, in use or not.
     _perception_seen: str = ""
     _perception_problem: str = ""
+    # The simulator that the code just run used, if it used one.
+    _probed_model: Any = None
+    # The level and the files of the scene checked last, and per level what
+    # the last check found.
+    _checked_scene: Tuple[Any, ...] = ()
+    _scene_findings: Dict[int, Tuple[Any, ...]]
 
     def __init__(self, initial_predicates: Set[Predicate],
                  initial_options: Set[ParameterizedOption], types: Set[Type],
                  *args: Any, **kwargs: Any) -> None:
         self._named_types = set(types)
+        self._scene_findings = {}
         if CFG.continual_rgbd_perception:
             types = tracked_types(types, {})
         super().__init__(initial_predicates, initial_options, types, *args,
@@ -127,7 +135,7 @@ class RGBDPerceptionMixin(_Base):
             names = {
                 typ.name
                 for typ in self._named_types if typ.name not in EXACT_TYPES
-            }
+            } | set(fixed_objects())
             perception = Perception(code, names, path)
             perception.poses(session.opening_frame(), None)
         except PerceptionError as e:
@@ -162,6 +170,48 @@ class RGBDPerceptionMixin(_Base):
         self._train_tasks = tasks
         self._refresh_arm_data(session)
         self._export_sandbox_data()
+
+    def _scene_check(self, session: Any) -> List[Dict[str, Any]]:
+        """Compare a new version of the agent's scene with the frame that
+        opened the episode (``continual_rgbd_scene_check``).
+
+        Returns what to add to the tool's result: nothing for a scene
+        that was checked before, or one whose differences are the same
+        as before.
+        """
+        model, tracks = self._probed_model, self._object_tracks
+        scope = self._tool_context.probe_validation_env_scope
+        path = os.path.join(self._tool_context.sandbox_dir or "",
+                            "simulator.py")
+        if not CFG.continual_rgbd_scene_check or model is None or \
+                tracks is None or scope is None or not os.path.isfile(path):
+            return []
+        with open(path, "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        level = session.level_index
+        version = (level, digest, tracks.perception.digest)
+        if version == self._checked_scene:
+            return []
+        self._checked_scene = version
+        frame = session.opening_frame()
+        opening = session.episode_prefix()[0][0]
+        try:
+            with scope():
+                world = model.sim_env
+                world._set_state(opening.copy())  # pylint: disable=protected-access
+                check = check_scene(frame.views, frame.mask_ids, world)
+        except Exception as e:  # pylint: disable=broad-except
+            # The agent's own scene code runs here; `sim` reports its errors.
+            logging.warning("[rgbd] scene check failed: %s", e)
+            return []
+        logging.info("[rgbd] level %d, scene %s: %s", level + 1, digest[:8],
+                     check.text())
+        findings = check.signature()
+        if self._scene_findings.get(level) == findings:
+            return []
+        self._scene_findings[level] = findings
+        told: List[Dict[str, Any]] = [{"type": "text", "text": check.text()}]
+        return told + ([check.block()] if check.differences else [])
 
     # -- What the agent is told ----------------------------------------------
 
@@ -205,7 +255,8 @@ class RGBDPerceptionMixin(_Base):
             if self._object_tracks is None:
                 raise RuntimeError("run_python probe: " +
                                    self._perception_status())
-            return model_provider()
+            self._probed_model = model_provider()
+            return self._probed_model
 
         def skill_gate() -> Optional[str]:
             self._adopt_perception(session)
@@ -222,7 +273,9 @@ class RGBDPerceptionMixin(_Base):
         async def handler(args: Dict[str, Any]) -> Dict[str, Any]:
             before = self._perception_status()
             self._adopt_perception(session)
+            self._probed_model = None
             result = await tool.handler(args)
+            checked = self._scene_check(session)
             # The code just run may have written the file.
             self._adopt_perception(session)
             after = self._perception_status()
@@ -233,6 +286,9 @@ class RGBDPerceptionMixin(_Base):
                         "type": "text",
                         "text": f"[perception] {after}"
                     }]
+            if checked:
+                result = dict(result)
+                result["content"] = list(result.get("content", [])) + checked
             return result
 
         return replace(tool, handler=handler)

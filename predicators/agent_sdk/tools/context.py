@@ -219,6 +219,14 @@ class ToolContext:
     # Under ``continual_goal_conditions_check``, on the last training level:
     # where the agent's conditions for winning and losing stand.
     goal_conditions_provider: Optional[Callable[[], ConditionsReport]] = None
+    # Under ``continual_prediction_range_check``: the range checks of the
+    # real plan lines on the training levels so far, oldest first
+    # (agent_sdk/prediction_range.py). The training bar reads them.
+    range_checks: List[Any] = field(default_factory=list)
+    range_checks_loaded: bool = False
+    # Whether the level in progress is the last training level, where the
+    # bar of ``continual_prediction_training_bar`` holds the win.
+    range_bar_applies: bool = False
     # Under ``continual_training_experiment_hint``: the declared range of
     # each parameter a rollout's world applies.
     param_ranges_provider: Optional[Callable[[], Dict[str, Any]]] = None

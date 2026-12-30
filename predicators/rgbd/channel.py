@@ -18,7 +18,9 @@ from typing import Any, Dict, Iterable, List, Mapping, Sequence, Set, Tuple
 import numpy as np
 import pybullet as p
 
-from predicators.observation_noise import EXACT_TYPES, SEEN_FEATURE
+from predicators.observation_noise import EXACT_TYPES, SEEN_FEATURE, \
+    fixed_objects
+from predicators.rgbd import rgbd_tools
 from predicators.run.recording import sanitize_state
 from predicators.settings import CFG
 from predicators.structs import Object, ParameterizedOption, State, Type
@@ -38,6 +40,11 @@ _NEAR, _FAR = 0.05, 6.0
 # The robot's own readings: the only entries of a simulator state that an
 # observation keeps. Welds and body speeds are facts about the objects.
 _ROBOT_READINGS = ("joint_positions", "base_pose", "wrist_wrench")
+# Where a world keeps the bodies of a fixed part; the first one it has counts.
+_FIXED_BODIES = {
+    "table": ("_switch_bench_id", "_table_ids", "_table_id"),
+    "ceiling": ("_ceiling_id", ),
+}
 # getCameraImage packs the body id in the low bits of a mask pixel.
 _BODY_BITS = (1 << 24) - 1
 # The wrist camera in the frame of the gripper link, whose x axis runs along
@@ -77,6 +84,15 @@ class Camera:
         return np.linalg.inv(view) @ _FLIP
 
 
+def camera_of(view: rgbd_tools.View) -> Camera:
+    """The camera that took ``view``."""
+    height, width = view.depth.shape
+    engine = np.linalg.inv(view.camera_to_world @ _FLIP)
+    fov = 2 * np.degrees(np.arctan(0.5 * height / view.intrinsics[1, 1]))
+    return Camera(view.camera, tuple(engine.T.ravel()), float(fov), width,
+                  height)
+
+
 def masked_type(typ: Type) -> Type:
     """``typ`` as the agent sees it: the robot's own type, or the mask id."""
     if typ.name in EXACT_TYPES:
@@ -86,7 +102,17 @@ def masked_type(typ: Type) -> Type:
 
 def masked_types(types: Iterable[Type]) -> Set[Type]:
     """The types the agent reads about."""
-    return {masked_type(typ) for typ in types}
+    return {masked_type(typ) for typ in (*types, *_fixed_types(types))}
+
+
+def _fixed_types(types: Iterable[Type]) -> Set[Type]:
+    """The types of the fixed parts in the agent's object list, which ``types``
+    must not have."""
+    names = set(fixed_objects())
+    taken = sorted(names & {typ.name for typ in types})
+    if taken:
+        raise ValueError(f"the world has a type of its own named {taken}")
+    return {Type(name, []) for name in names}
 
 
 def tracked_type(typ: Type, own: Sequence[str] = ()) -> Type:
@@ -104,7 +130,10 @@ def tracked_types(types: Iterable[Type],
                   own: Mapping[str, Sequence[str]]) -> Set[Type]:
     """The types of the states an arm that tracks objects works with; ``own``
     maps a type's name to the arm's own features."""
-    return {tracked_type(typ, own.get(typ.name, ())) for typ in types}
+    return {
+        tracked_type(typ, own.get(typ.name, ()))
+        for typ in (*types, *_fixed_types(types))
+    }
 
 
 def is_tracked(typ: Type) -> bool:
@@ -197,13 +226,25 @@ class RGBDChannel:
     def mask_ids(self, state: State) -> Dict[str, int]:
         """The mask id of each object of ``state`` that has a body.
 
-        Ids follow the names' order, so a level's ids never change.
+        Ids follow the names' order, so a level's ids never change. The
+        fixed parts that the agent's list names come after the objects.
         """
         known = self._env_objects()
         names = sorted(obj.name for obj in state
                        if obj.type.name not in EXACT_TYPES
                        and obj.name in known and _bodies(known[obj.name]))
+        names += fixed_objects()
         return {name: _FIRST_OBJECT_ID + i for i, name in enumerate(names)}
+
+    def _bodies_of(self, name: str) -> List[int]:
+        """The engine bodies of an entry of :meth:`mask_ids`."""
+        if name not in fixed_objects():
+            return _bodies(self._env_objects()[name])
+        for attribute in _FIXED_BODIES[name]:
+            bodies = getattr(self._env, attribute, None)
+            if bodies is not None:
+                return [int(b) for b in np.atleast_1d(bodies)]
+        raise ValueError(f"{type(self._env).__name__} has no {name}")
 
     def view(self, state: State) -> State:
         """``state`` as the agent observes it: the robot, and mask ids."""
@@ -216,6 +257,11 @@ class RGBDChannel:
             elif obj.name in ids:
                 data[Object(obj.name, masked_type(obj.type))] = np.array(
                     [ids[obj.name]], dtype=np.float32)
+        for name in fixed_objects():
+            data[Object(name,
+                        Type(name,
+                             [MASK_FEATURE]))] = np.array([ids[name]],
+                                                          dtype=np.float32)
         sim_state: Any = clean.simulator_state
         if sim_state is None:
             return State(data)
@@ -235,9 +281,8 @@ class RGBDChannel:
         # pylint: disable=protected-access
         client = self._env._physics_client_id
         labels = {self._env._pybullet_robot.robot_id: ROBOT_ID}
-        known = self._env_objects()
         for name, mask_id in self.mask_ids(state).items():
-            for body in _bodies(known[name]):
+            for body in self._bodies_of(name):
                 labels[body] = mask_id
         cameras = self.cameras()
         shots = [self._shoot(cam, client, labels, rng) for cam in cameras]
@@ -255,29 +300,37 @@ class RGBDChannel:
     def _shoot(cam: Camera, client: int, labels: Dict[int, int],
                rng: np.random.Generator) -> Tuple[np.ndarray, ...]:
         """One camera's colour, depth in whole millimetres, and mask."""
-        shape = (cam.height, cam.width)
-        projection = p.computeProjectionMatrixFOV(cam.fov,
-                                                  cam.width / cam.height,
-                                                  _NEAR, _FAR)
-        _, _, rgb, buffer, seg = p.getCameraImage(cam.width,
-                                                  cam.height,
-                                                  cam.view_matrix,
-                                                  projection,
-                                                  renderer=p.ER_TINY_RENDERER,
-                                                  physicsClientId=client)
-        colour = np.asarray(rgb, dtype=np.uint8).reshape(*shape, 4)[..., :3]
-        raw = np.asarray(buffer, dtype=np.float64).reshape(shape)
-        depth = _FAR * _NEAR / (_FAR - (_FAR - _NEAR) * raw)
-        lost = raw >= 1.0 - 1e-9
-        depth, edge_lost = _sensor(depth, rng)
-        depth[lost | edge_lost] = 0.0
-        pixels = np.asarray(seg, dtype=np.int64).reshape(shape)
-        body = np.where(pixels >= 0, pixels & _BODY_BITS, -1)
-        mask = np.full(shape, NO_OBJECT, dtype=np.uint8)
+        colour, exact, body = look(cam, client)
+        depth, edge_lost = _sensor(exact, rng)
+        depth[np.isinf(exact) | edge_lost] = 0.0
+        mask = np.full(body.shape, NO_OBJECT, dtype=np.uint8)
         for body_id, mask_id in labels.items():
             mask[body == body_id] = mask_id
         millimetres = np.clip(np.rint(depth * 1000.0), 0, 65535)
-        return colour.copy(), millimetres.astype(np.uint16), mask
+        return colour, millimetres.astype(np.uint16), mask
+
+
+def look(cam: Camera,
+         client: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """What a camera sees of an engine world: colour, exact depth in metres
+    (infinite past the far end of its range), and the body at each pixel (-1
+    for none)."""
+    shape = (cam.height, cam.width)
+    projection = p.computeProjectionMatrixFOV(cam.fov, cam.width / cam.height,
+                                              _NEAR, _FAR)
+    _, _, rgb, buffer, seg = p.getCameraImage(cam.width,
+                                              cam.height,
+                                              cam.view_matrix,
+                                              projection,
+                                              renderer=p.ER_TINY_RENDERER,
+                                              physicsClientId=client)
+    colour = np.asarray(rgb, dtype=np.uint8).reshape(*shape, 4)[..., :3]
+    raw = np.asarray(buffer, dtype=np.float64).reshape(shape)
+    depth = _FAR * _NEAR / (_FAR - (_FAR - _NEAR) * raw)
+    depth[raw >= 1.0 - 1e-9] = np.inf
+    pixels = np.asarray(seg, dtype=np.int64).reshape(shape)
+    body = np.where(pixels >= 0, pixels & _BODY_BITS, -1)
+    return colour.copy(), depth, body
 
 
 def _sensor(depth: np.ndarray,
