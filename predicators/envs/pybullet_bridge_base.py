@@ -527,6 +527,16 @@ class PyBulletBridgeBaseEnv(PyBulletEnv):
     # -------------------------------------------------------------------------
     # State Management
     # -------------------------------------------------------------------------
+    def mark_bodies(self) -> Dict[str, List[int]]:
+        """The glue patches of each block.
+
+        A patch of a dry face waits out of view.
+        """
+        return {
+            name: list(patches.values())
+            for name, patches in self._glue_patch_ids.items()
+        }
+
     def _get_object_ids_for_held_check(self) -> List[int]:
         ids = [blk.id for blk in self._blocks if blk.id is not None]
         if self._bottle.id is not None:

@@ -291,8 +291,10 @@ class RGBDChannel:
         # pylint: disable=protected-access
         client = self._env._physics_client_id
         labels = {self._env._pybullet_robot.robot_id: ROBOT_ID}
+        marks = self._env.mark_bodies() \
+            if CFG.continual_rgbd_marks_in_masks else {}
         for name, mask_id in self.mask_ids(state).items():
-            for body in self._bodies_of(name):
+            for body in self._bodies_of(name) + marks.get(name, []):
                 labels[body] = mask_id
         cameras = self.cameras()
         shots = [self._shoot(cam, client, labels, rng) for cam in cameras]

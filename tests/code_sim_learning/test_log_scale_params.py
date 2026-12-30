@@ -79,6 +79,8 @@ def test_rows_to_external_only_touches_log_columns():
 
 def test_prior_widths_log_param_is_constant_in_log_space():
     """A log param's prior sigma is the scale itself, independent of init."""
+    # Another test's settings must not reach this one.
+    utils.reset_config({})
     specs = _mixed_specs()
     widths = prior_widths(specs, 0.75)
     # Log param: sigma = the scale itself, independent of init — one
