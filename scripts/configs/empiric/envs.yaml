@@ -119,6 +119,7 @@ ENVS:
       script_option_file_name: boil.txt
       boil_water_fill_speed: 0.0015
       pybullet_birrt_path_subsample_ratio: 2
+      pybullet_birrt_path_check_step: 0.01
       boil_num_jugs_train: [1]
       boil_num_jugs_test: [2]
       boil_num_burner_train: [1]
@@ -260,6 +261,7 @@ ENVS:
       script_option_file_name: boil.txt
       boil_water_fill_speed: 0.0015
       pybullet_birrt_path_subsample_ratio: 2
+      pybullet_birrt_path_check_step: 0.01
       boil_num_jugs_train: [1]
       boil_num_jugs_test: [2]
       boil_num_burner_train: [1]
@@ -288,6 +290,7 @@ ENVS:
       script_option_file_name: boil.txt
       boil_water_fill_speed: 0.0015
       pybullet_birrt_path_subsample_ratio: 2
+      pybullet_birrt_path_check_step: 0.01
       boil_num_jugs_train: [1]
       boil_num_jugs_test: [2]
       boil_num_burner_train: [1]
@@ -316,6 +319,7 @@ ENVS:
       script_option_file_name: boil.txt
       boil_water_fill_speed: 0.0015
       pybullet_birrt_path_subsample_ratio: 2
+      pybullet_birrt_path_check_step: 0.01
       boil_num_jugs_train: [1]
       boil_num_jugs_test: [2]
       boil_num_burner_train: [1]
@@ -345,6 +349,7 @@ ENVS:
       script_option_file_name: boil.txt
       boil_water_fill_speed: 0.0015
       pybullet_birrt_path_subsample_ratio: 2
+      pybullet_birrt_path_check_step: 0.01
       boil_num_jugs_train: [1]
       boil_num_jugs_test: [2]
       boil_num_burner_train: [1]
@@ -902,6 +907,7 @@ ENVS:
       script_option_file_name: boil.txt
       boil_water_fill_speed: 0.0015
       pybullet_birrt_path_subsample_ratio: 2
+      pybullet_birrt_path_check_step: 0.01
       boil_num_jugs_train: [1]
       boil_num_jugs_test: [2]
       boil_num_burner_train: [1]
@@ -989,6 +995,7 @@ ENVS:
       script_option_file_name: boil.txt
       boil_water_fill_speed: 0.0015
       pybullet_birrt_path_subsample_ratio: 2
+      pybullet_birrt_path_check_step: 0.01
       boil_num_jugs_train: [1]
       boil_num_jugs_test: [2]
       boil_num_burner_train: [1]
@@ -1022,6 +1029,7 @@ ENVS:
       script_option_file_name: boil.txt
       boil_water_fill_speed: 0.0015
       pybullet_birrt_path_subsample_ratio: 2
+      pybullet_birrt_path_check_step: 0.01
       boil_num_jugs_train: [1]
       boil_num_jugs_test: [2]
       boil_num_burner_train: [1]
@@ -1058,6 +1066,7 @@ ENVS:
       script_option_file_name: boil.txt
       boil_water_fill_speed: 0.0015
       pybullet_birrt_path_subsample_ratio: 2
+      pybullet_birrt_path_check_step: 0.01
       boil_num_jugs_train: [1]
       boil_num_jugs_test: [2]
       boil_num_burner_train: [1]
