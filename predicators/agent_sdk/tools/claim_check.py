@@ -28,14 +28,31 @@ _REASONS = {
                   "so a belief behind these attempts may be wrong"),
     READY_TO_WIN: ("this request's rehearsal has P-hat {p_hat:.2f}, and a win "
                    "can end this level and the experiments it allows"),
-    LOW_P_HAT: ("this request's rehearsal has P-hat {p_hat:.2f}, so acting on "
-                "it dismisses the failing draws"),
 }
 _TEXT_FIELDS = ("claim", "rules_out", "what_varied", "rival",
                 "next_experiment")
 _VERDICTS = ("supported", "refuted", "unresolved", "not_run")
 # A verdict that reports an experiment needs something run since the record.
 _NEEDS_A_RUN = ("supported", "refuted", "unresolved")
+
+
+def _low_p_hat_reason(p_hat: float, lost: int, scored: int) -> str:
+    """Why a record is due for a rehearsal with a low P-hat: what its draws
+    did, of the ``scored`` ones the task's evaluator scored and the ``lost`` of
+    them that end the episode in GAME_OVER.
+
+    A plan that stops before the goal has a low P-hat with no lost draw.
+    """
+    head = f"this request's rehearsal has P-hat {p_hat:.2f}"
+    if lost:
+        return (f"{head}, and {lost} of the {scored} draws the task's "
+                "evaluator scored lose the level, so acting on it dismisses "
+                "them")
+    if scored:
+        return (f"{head}: not every draw reaches the goal by the plan's end, "
+                f"and none of the {scored} draws the task's evaluator scored "
+                "loses the level")
+    return f"{head}: not every draw reaches the goal by the plan's end"
 
 
 @dataclass
@@ -108,11 +125,24 @@ class ClaimCheck:
             r["id"] for r in self.records if r["id"] not in self.resolutions
         ]
 
-    def refusal(self, trigger: str, resets: int,
-                p_hat: Optional[float]) -> str:
-        """The text of a refusal for ``trigger``, which it leaves pending."""
+    def refusal(self,
+                trigger: str,
+                resets: int,
+                p_hat: Optional[float],
+                lost: int = 0,
+                scored: int = 0) -> str:
+        """The text of a refusal for ``trigger``, which it leaves pending.
+
+        ``scored`` and ``lost`` count the draws of the request's
+        rehearsal that the task's evaluator scored, and those of them
+        that lose the level.
+        """
         self.pending = trigger
-        reason = _REASONS[trigger].format(resets=resets, p_hat=p_hat or 0.0)
+        if trigger == LOW_P_HAT:
+            reason = _low_p_hat_reason(p_hat or 0.0, lost, scored)
+        else:
+            reason = _REASONS[trigger].format(resets=resets,
+                                              p_hat=p_hat or 0.0)
         text = (f"Claim check: {reason}. Before this request, call "
                 "claims_record with the belief it leans on most.")
         if self.open_ids():

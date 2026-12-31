@@ -2706,3 +2706,41 @@ def test_the_range_check_leaves_out_a_line_that_ends_the_episode(
 
     driver.body = body
     ContinualRun(env, approach, driver).run()
+
+
+def test_the_range_check_says_when_a_real_line_lost_the_level(
+        tmp_path: Any) -> None:
+    """A real line that loses the level gets no reading, and the note sets the
+    loss against the draws: here none of them lost by that line."""
+    env, approach, ctx = _setup(tmp_path,
+                                continual_prediction_range_check=True)
+    utils.update_config({"continual_episode_horizon": 1})
+    driver = _Driver()
+
+    def body(session: ProtocolSession) -> None:
+        plan = _oracle_plan_text(approach, session.observe().level.task)
+        assert len(plan.splitlines()) >= 2
+        tools = build_continual_tools(ctx,
+                                      session,
+                                      PlayState(),
+                                      save_render=lambda tag: None)
+        frame = session.observe().frame
+        ctx.scored_features_provider = lambda: {"block": ["grasp"]}
+        ctx.live_rehearsals.append(
+            LiveRehearsal(frame,
+                          plan,
+                          1.0,
+                          line_states=[[frame.copy()], [frame.copy()]],
+                          lost_lines=[None, None]))
+        out = _call(tools, "skills_execute_plan", plan=plan)
+        assert session.observe().state.name == "GAME_OVER"
+        assert "Prediction check: line 1 (" in out
+        assert "lost the level, so it has no reading above" in out
+        assert "0 of the 2 draws" in out
+        assert "did not predict this loss" in out
+        assert "readings ended" not in out and not ctx.range_checks
+        ctx.scored_features_provider = None
+        session.end_run("checked")
+
+    driver.body = body
+    ContinualRun(env, approach, driver).run()
