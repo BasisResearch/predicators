@@ -38,7 +38,7 @@ import os
 import random
 import re
 import tempfile
-from typing import Any, ClassVar, Dict, List, Optional, Set, Tuple
+from typing import Any, ClassVar, Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 import pybullet as p
@@ -553,6 +553,15 @@ class PyBulletBoilBaseEnv(PyBulletEnv):
         self._faucet_switch.id = pybullet_bodies["faucet_switch_id"]
         if self._shelf is not None:
             self._shelf.id = pybullet_bodies["shelf_id"]
+        self._shelf_post_ids = tuple(pybullet_bodies.get("shelf_post_ids", ()))
+
+    def get_extra_collision_ids(self) -> Sequence[int]:
+        """The shelf's two posts.
+
+        The state has the board only, so a planner that reads the
+        state's bodies would carry a jug through a post.
+        """
+        return self._shelf_post_ids
 
     # -------------------------------------------------------------------------
     # State Creation / Feature Extraction

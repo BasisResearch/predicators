@@ -64,6 +64,16 @@ def _get_ee_home_pose() -> Pose:
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _default_config():
+    """Start every test from the default settings.
+
+    Settings are global, so a test in another file can leave its own
+    behind.
+    """
+    utils.reset_config({"seed": 123})
+
+
 @pytest.fixture(scope="module", name="robot_scene")
 def _setup_robot_scene():
     """Connect to PyBullet DIRECT, create a Fetch robot, yield both."""

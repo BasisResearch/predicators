@@ -3238,10 +3238,19 @@ class PyBulletEnv(BaseEnv):
     def _fingers_opening(self, action: Action) -> bool:
         """True if this action's finger target is above current position.
 
-        Called by step() to decide whether to release a held object.
+        Called by step() to decide whether to release a held object. A
+        target at the closed stop never opens: a finger pressed slightly
+        past its stop reads below every legal target, so a command to
+        keep closing would otherwise release the object.
         """
         f_delta = self._action_to_finger_delta(action)
-        return f_delta > self._finger_action_tol
+        if f_delta <= self._finger_action_tol:
+            return False
+        robot = self._pybullet_robot
+        joint_positions, _ = self._split_action(action)
+        idx = robot.left_finger_joint_idx
+        closed_stop = robot.joint_lower_limits[idx]
+        return joint_positions[idx] > closed_stop + self._finger_action_tol
 
     def _get_finger_position(self, state: State) -> float:
         """Return the current left-finger joint position from state.
