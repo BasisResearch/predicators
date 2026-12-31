@@ -886,6 +886,12 @@ def build_continual_tools(
         }
         return bool(moving) and moving <= belief.carried
 
+    def _scored_lost_lines(rehearsal: LiveRehearsal) -> List[Optional[int]]:
+        """The lost line of each draw of ``rehearsal`` that the task's
+        evaluator scored."""
+        flags = rehearsal.scored or [True] * len(rehearsal.lost_lines)
+        return [line for line, was in zip(rehearsal.lost_lines, flags) if was]
+
     def _lost_draws(match: _RehearsalMatch) -> int:
         """The draws of the match's rehearsal, the added ones too, lost at its
         next line or later."""
@@ -1086,9 +1092,15 @@ def build_continual_tools(
         trigger = check.due(obs.level.split, obs.ledger.level_index,
                             obs.ledger.level_resets, p_hat)
         if trigger is not None:
+            scored = [] if match is None else _scored_lost_lines(
+                match.rehearsal)
             return _error_result(
-                check.refusal(trigger, obs.ledger.level_resets, p_hat) +
-                " Nothing was charged." + _footer())
+                check.refusal(trigger,
+                              obs.ledger.level_resets,
+                              p_hat,
+                              lost=sum(line is not None for line in scored),
+                              scored=len(scored)) + " Nothing was charged." +
+                _footer())
         # A test level has no resets, so a step there comes after the
         # experiment; a training level's experiment is itself a step.
         if obs.level.split == "test" and check.open_ids():
@@ -1491,15 +1503,23 @@ def build_continual_tools(
                         if ctx.scored_features_provider is not None else
                         None) or {}
             checks: List[prediction_range.Check] = []
+            ended = ""
             for index, skill in enumerate(progress.skills):
                 if index >= match.lines:
                     break
-                if skill.result.outcome.episode_state is not \
-                        EpisodeState.NOT_FINISHED:
-                    # The line stopped where the episode ended, and the
-                    # draws show the end of the whole line.
-                    break
                 line = match.start + index
+                outcome = skill.result.outcome
+                if outcome.episode_state is not EpisodeState.NOT_FINISHED:
+                    # The line stopped where the episode ended, and the
+                    # draws show the end of the whole line: it gets no
+                    # reading, and the note says what the draws did by it.
+                    if outcome.episode_state is EpisodeState.GAME_OVER:
+                        lost_lines = _scored_lost_lines(match.rehearsal)
+                        ended = prediction_range.lost_note(
+                            f"line {index + 1} ({outcome.label})",
+                            sum(at is not None and at <= line
+                                for at in lost_lines), len(lost_lines))
+                    break
                 # A draw that lost by this line did not reach its end as
                 # the real line did.
                 gone = {
@@ -1516,13 +1536,14 @@ def build_continual_tools(
                                 match.rehearsal.line_states)
                         ], goal_objects, ObservationNoise.from_cfg()))
             if not checks:
-                return ""
+                return "\n" + ended if ended else ""
             train = obs.level.split == "train"
             if train:
                 ctx.range_checks.extend(checks)
             prediction_range.log(ctx.log_dir, checks, train,
                                  obs.ledger.level_index)
-            return "\n" + prediction_range.note(checks)
+            return "\n" + prediction_range.note(checks) + ("\n" + ended
+                                                           if ended else "")
         except Exception:  # pylint: disable=broad-except
             logging.exception("Range check failed")
             return ""

@@ -259,6 +259,25 @@ def note(checks: Sequence[Check]) -> str:
     return "\n".join(lines)
 
 
+def lost_note(line: str, lost: int, scored: int) -> str:
+    """What to say of a real line that lost the level: it has no reading, since
+    it stopped where the episode ended, and ``lost`` of the ``scored`` draws
+    the task's evaluator scored lost the level by that line.
+
+    "" when the evaluator scored no draw.
+    """
+    if not scored:
+        return ""
+    text = (f"Prediction check: {line} lost the level, so it has no reading "
+            f"above. {lost} of the {scored} draws the task's evaluator "
+            "scored lost the level by that line")
+    if lost == scored:
+        return text + "."
+    return text + (": the rehearsal's draws did not predict this loss."
+                   if not lost else
+                   ": the other draws did not predict this loss.")
+
+
 def _same_motion(a: Check, b: Check) -> bool:
     if a.name != b.name:
         return False
