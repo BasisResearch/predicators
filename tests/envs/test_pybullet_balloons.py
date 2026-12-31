@@ -346,6 +346,8 @@ def test_a_training_level_is_won_as_high_as_the_test_level(
         assert env.rests_identify_pulls(racks)
     finally:
         env.dispose()
+        # Later tests share an environment and read these settings.
+        utils.update_config({"balloons_train_reaches_test_height": False})
 
 
 def test_a_high_training_level_needs_a_single_composition_test_level():
@@ -356,6 +358,8 @@ def test_a_high_training_level_needs_a_single_composition_test_level():
             env.get_train_tasks()
     finally:
         env.dispose()
+        # Later tests share an environment and read these settings.
+        utils.update_config({"balloons_train_reaches_test_height": False})
 
 
 def test_reaching_the_ceiling_bursts_and_loses(env_module):
