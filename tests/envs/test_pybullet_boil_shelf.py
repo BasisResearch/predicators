@@ -142,4 +142,58 @@ def test_the_default_boil_has_no_shelf_and_no_broken_feature() -> None:
     assert "broken" not in jug.type.feature_names
     assert state.get(jug, "z") == pytest.approx(env.jug_init_z)
     assert env.get_task("test", 0).evaluator is None
+    assert not env.get_extra_collision_ids()
+    p.disconnect(env._physics_client_id)
+
+
+def test_the_planner_is_told_about_the_shelf_posts(
+        env: PyBulletBoilEnv) -> None:
+    """The two posts are not in the state, so the env names them.
+
+    One stands under each end of the board, from the table up to it.
+    """
+    state = env.reset("test", 0)
+    shelf = next(o for o in state if o.type.name == "shelf")
+    posts = env.get_extra_collision_ids()
+    assert len(posts) == 2
+    assert not set(posts) & {o.id for o in state if o.id is not None}
+    boxes = [
+        p.getAABB(post, physicsClientId=env._physics_client_id)
+        for post in posts
+    ]
+    xs = [
+        state.get(shelf, "x") + side * state.get(shelf, "x_len") / 2
+        for side in (-1, 1)
+    ]
+    assert boxes[0][0][0] == pytest.approx(xs[0], abs=3e-3)
+    assert boxes[1][1][0] == pytest.approx(xs[1], abs=3e-3)
+    for low, high in boxes:
+        assert low[2] == pytest.approx(env.table_height, abs=3e-3)
+        assert high[2] == pytest.approx(state.get(shelf, "z") -
+                                        state.get(shelf, "z_len") / 2,
+                                        abs=3e-3)
+
+
+def test_a_close_command_at_the_stop_keeps_the_jug() -> None:
+    """A command to stay closed does not open the hand.
+
+    A finger pressed just past its closed stop reads below every legal
+    target.
+    """
+    env = _make_env()
+    env.reset("test", 0)
+    robot = env._pybullet_robot
+    fingers = [robot.left_finger_joint_idx, robot.right_finger_joint_idx]
+    stop = robot.joint_lower_limits[fingers[0]]
+    # The reading of the lost jug (Boil, 2026-12-31, action 725).
+    for idx in fingers:
+        p.resetJointState(robot.robot_id,
+                          robot.arm_joints[idx],
+                          stop - 0.00038,
+                          physicsClientId=env._physics_client_id)
+    env._current_observation = env._get_state()
+    joints = np.array(robot.get_joints(), dtype=np.float32)
+    for target, opens in ((stop, False), (stop + 0.002, True)):
+        joints[fingers] = target
+        assert env._fingers_opening(Action(joints.copy())) == opens
     p.disconnect(env._physics_client_id)
