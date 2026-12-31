@@ -993,8 +993,9 @@ class GlobalSettings:
     # (radians, largest joint move). The search itself samples more
     # coarsely, by pybullet_birrt_extend_num_interp, and a path can pass
     # through a body between two of its samples. A path that fails is
-    # planned once more with this spacing. 0 skips the check.
-    pybullet_birrt_path_check_step = 0.01
+    # planned once more with this spacing. 0 skips the check. The Boil
+    # configs set 0.01.
+    pybullet_birrt_path_check_step = 0.0
     # The most collision checks that second plan may use before the move
     # is refused.
     pybullet_birrt_replan_max_checks = 50000

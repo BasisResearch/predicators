@@ -1067,7 +1067,11 @@ def test_path_check_between_samples(physics_client_id):
                                     physics_client_id=physics_client_id)
 
     def _plan(**flags):
-        utils.reset_config({"pybullet_birrt_extend_num_interp": 10, **flags})
+        utils.reset_config({
+            "pybullet_birrt_extend_num_interp": 10,
+            "pybullet_birrt_path_check_step": 0.01,
+            **flags
+        })
         robot.set_joints(start)
         return run_motion_planning(robot,
                                    start,
