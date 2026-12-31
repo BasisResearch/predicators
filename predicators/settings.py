@@ -2163,6 +2163,14 @@ class GlobalSettings:
     # measured in training can win the test level.
     balloons_test_hides_shown_rests = False
     balloons_shown_rest_gap = 0.005
+    # Make one training level hang the test level's box about as high as the
+    # test level's reference does, with balloons that do not win the test
+    # level: at most ``balloons_train_reach_gap`` (m) lower. That training
+    # level's band is centred there. The test band moves only when no
+    # training rack fits it as drawn. When False, training may show the box
+    # only well below the height that the test level needs.
+    balloons_train_reaches_test_height = False
+    balloons_train_reach_gap = 0.03
     balloons_hatch_box_half_extents = [0.10, 0.035, 0.018]
     balloons_hatch_attach_span = 0.09
     balloons_hatch_half_gap = 0.085
