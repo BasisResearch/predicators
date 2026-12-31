@@ -1011,3 +1011,94 @@ def test_move_to_shelf():
             for _ in range(100):
                 p.stepSimulation(physicsClientId=physics_client_id)
                 time.sleep(0.001)
+
+
+def test_path_check_between_samples(physics_client_id):
+    """A path may not pass through a body between two of its samples.
+
+    The held rod reaches far from the arm's base, so its tip moves about
+    10 cm between two samples of a turn that the search checks every
+    0.095 rad. The pole stands between two of those samples.
+    """
+    ee_position = (1.35, 0.75, 0.75)
+    ee_orn = p.getQuaternionFromEuler([0.0, np.pi / 2, -np.pi])
+    robot = create_single_arm_pybullet_robot("fetch", physics_client_id,
+                                             Pose(ee_position, ee_orn))
+    robot.reset_state(ee_position + tuple(ee_orn) + (robot.open_fingers, ))
+    start = list(robot.get_joints())
+    goal = list(start)
+    goal[0] += 0.95
+
+    rod_half_length = 0.25
+    rod_id = create_pybullet_block(color=(0., 0., 1., 1.),
+                                   half_extents=(rod_half_length, 0.005,
+                                                 0.005),
+                                   mass=0.1,
+                                   friction=1,
+                                   physics_client_id=physics_client_id)
+    ee_pose = get_link_state(robot.robot_id,
+                             robot.end_effector_id,
+                             physics_client_id=physics_client_id).com_pose
+    rod_position = np.add(ee_pose[0], (rod_half_length + 0.05, 0.0, 0.0))
+    base_link_to_rod = p.multiplyTransforms(*p.invertTransform(*ee_pose),
+                                            rod_position, [0., 0., 0., 1.])
+
+    def _place_rod(joints):
+        robot.set_joints(list(joints))
+        link = get_link_state(robot.robot_id,
+                              robot.end_effector_id,
+                              physics_client_id=physics_client_id).com_pose
+        pose = p.multiplyTransforms(*link, *base_link_to_rod)
+        p.resetBasePositionAndOrientation(rod_id,
+                                          *pose,
+                                          physicsClientId=physics_client_id)
+        return pose
+
+    between = list(start)
+    between[0] += 4.5 * 0.095
+    pole_position = p.multiplyTransforms(*_place_rod(between),
+                                         (rod_half_length - 0.03, 0.0, 0.0),
+                                         (0., 0., 0., 1.))[0]
+    pole_id = create_pybullet_block(color=(1., 0., 0., 1.),
+                                    half_extents=(0.005, 0.005, 0.1),
+                                    mass=0,
+                                    friction=1,
+                                    position=pole_position,
+                                    physics_client_id=physics_client_id)
+
+    def _plan(**flags):
+        utils.reset_config({"pybullet_birrt_extend_num_interp": 10, **flags})
+        robot.set_joints(start)
+        return run_motion_planning(robot,
+                                   start,
+                                   goal,
+                                   collision_bodies={pole_id},
+                                   seed=0,
+                                   physics_client_id=physics_client_id,
+                                   held_object=rod_id,
+                                   base_link_to_held_obj=base_link_to_rod)
+
+    def _hits_pole(path):
+        for pt1, pt2 in zip(path, path[1:]):
+            for frac in np.linspace(0, 1, 40):
+                _place_rod(np.array(pt1) * (1 - frac) + np.array(pt2) * frac)
+                for body in (rod_id, robot.robot_id):
+                    if any(c[8] < 0 for c in p.getClosestPoints(
+                            body, pole_id, 0.01,
+                            physicsClientId=physics_client_id)):
+                        return True
+        return False
+
+    # Without the check, the straight turn is accepted and sweeps the pole.
+    path = _plan(pybullet_birrt_path_check_step=0)
+    assert path is not None and _hits_pole(path)
+    # With it, the planner goes around, also when the path is thinned.
+    for ratio in (1, 2):
+        path = _plan(pybullet_birrt_path_subsample_ratio=ratio)
+        assert path is not None and not _hits_pole(path)
+        assert np.allclose(path[0], start) and np.allclose(path[-1], goal)
+        # The second plan depends on the seed only.
+        assert np.allclose(path,
+                           _plan(pybullet_birrt_path_subsample_ratio=ratio))
+    # A second plan that runs out of checks refuses the move.
+    assert _plan(pybullet_birrt_replan_max_checks=5) is None

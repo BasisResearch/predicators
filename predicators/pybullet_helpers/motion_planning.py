@@ -173,6 +173,10 @@ def _direct_cartesian_path(
     return path
 
 
+class _PlanningBudgetSpent(Exception):
+    """The finer second search used all of its collision checks."""
+
+
 def run_motion_planning(
     robot: SingleArmPyBulletRobot,
     initial_positions: JointPositions,
@@ -299,6 +303,7 @@ def run_motion_planning(
                           dtype=np.float32)
     joint_space.seed(seed)
     num_interp = CFG.pybullet_birrt_extend_num_interp
+    check_step = CFG.pybullet_birrt_path_check_step
 
     def _sample_fn(pt: JointPositions) -> JointPositions:
         new_pt: JointPositions = list(joint_space.sample())
@@ -507,9 +512,21 @@ def run_motion_planning(
         # over, 2026-09-08). The replay thins the resulting micro-
         # waypoints on execution (PhaseSkill._execute_move_birrt), so
         # the density costs no env steps.
+        # The spacing is in joint space, so it does not bound how far the
+        # hand or a carried object moves between two samples; the final
+        # path is therefore checked again more finely (_segment_clear).
         num = int(np.ceil(max(abs(pt1_arr - pt2_arr)))) * num_interp
         if num == 0:
             yield pt2
+        for i in range(1, num + 1):
+            yield list(pt1_arr * (1 - i / num) + pt2_arr * i / num)
+
+    def _fine_extend_fn(pt1: JointPositions,
+                        pt2: JointPositions) -> Iterator[JointPositions]:
+        """Like _extend_fn, with samples at most check_step apart."""
+        pt1_arr = np.array(pt1)
+        pt2_arr = np.array(pt2)
+        num = max(1, int(np.ceil(max(abs(pt1_arr - pt2_arr)) / check_step)))
         for i in range(1, num + 1):
             yield list(pt1_arr * (1 - i / num) + pt2_arr * i / num)
 
@@ -613,12 +630,20 @@ def run_motion_planning(
         if _collision_fn(release_config):
             return None
 
+    # The search asks for the distance to every node of its trees again and
+    # again, so each configuration's position is computed once.
+    ee_positions: Dict[Tuple[float, ...], Any] = {}
+
+    def _ee_position(pt: JointPositions) -> Any:
+        key = tuple(pt)
+        if key not in ee_positions:
+            ee_positions[key] = robot.forward_kinematics(pt).position
+        return ee_positions[key]
+
     def _distance_fn(from_pt: JointPositions, to_pt: JointPositions) -> float:
         # NOTE: only using positions to calculate distance. Should use
         # orientations as well in the near future.
-        from_ee = robot.forward_kinematics(from_pt).position
-        to_ee = robot.forward_kinematics(to_pt).position
-        return sum(np.subtract(from_ee, to_ee)**2)
+        return sum(np.subtract(_ee_position(from_pt), _ee_position(to_pt))**2)
 
     birrt = utils.BiRRT(_sample_fn,
                         _extend_fn,
@@ -667,12 +692,62 @@ def run_motion_planning(
         if direct_diagnostics is not None:
             direct_diagnostics.extend(reasons)
         return direct
+    ratio = max(1, CFG.pybullet_birrt_path_subsample_ratio)
     path = birrt.query(initial_positions, target_positions)
-    if path is not None and CFG.pybullet_birrt_path_subsample_ratio > 1:
-        ratio = CFG.pybullet_birrt_path_subsample_ratio
-        last = path[-1]
-        path = [path[i] for i in range(0, len(path), ratio)]
-        # Always include the final waypoint.
-        if path[-1] is not last:
-            path.append(last)
+    if path is None:
+        return None
+    last = path[-1]
+    path = [path[i] for i in range(0, len(path), ratio)]
+    # Always include the final waypoint.
+    if path[-1] is not last:
+        path.append(last)
+    if check_step <= 0:
+        return path
+
+    def _segment_clear(pt1: JointPositions, pt2: JointPositions) -> bool:
+        return not any(_collision_fn(pt) for pt in _fine_extend_fn(pt1, pt2))
+
+    if all(_segment_clear(a, b) for a, b in zip(path, path[1:])):
+        return path
+
+    # The path passes through a body between two of its samples (a carried
+    # jug went 11 mm into a standing one between samples 9 cm apart, Boil,
+    # 2026-12-31). Plan once more with samples close enough to see it. The
+    # budget counts collision checks, not seconds, so that a plan does not
+    # depend on the speed of the machine.
+    checks_left = CFG.pybullet_birrt_replan_max_checks
+
+    def _counted_collision_fn(pt: JointPositions) -> bool:
+        nonlocal checks_left
+        if checks_left <= 0:
+            raise _PlanningBudgetSpent()
+        checks_left -= 1
+        return _collision_fn(pt)
+
+    fine_birrt = utils.BiRRT(_sample_fn,
+                             _fine_extend_fn,
+                             _counted_collision_fn,
+                             _distance_fn,
+                             np.random.default_rng(seed),
+                             num_attempts=CFG.pybullet_birrt_num_attempts,
+                             num_iters=CFG.pybullet_birrt_num_iters,
+                             smooth_amt=CFG.pybullet_birrt_smooth_amt)
+    try:
+        fine_path = fine_birrt.query(initial_positions, target_positions)
+    except _PlanningBudgetSpent:
+        return None
+    if fine_path is None:
+        return None
+    # Thin it to about the spacing of a normal path, but take a shorter
+    # step wherever the long one would cut a corner through a body.
+    stride = max(1, int(round(ratio / (num_interp * check_step))))
+    path = [fine_path[0]]
+    i = 0
+    while i < len(fine_path) - 1:
+        step = min(stride, len(fine_path) - 1 - i)
+        while step > 1 and not _segment_clear(fine_path[i],
+                                              fine_path[i + step]):
+            step //= 2
+        i += step
+        path.append(fine_path[i])
     return path
