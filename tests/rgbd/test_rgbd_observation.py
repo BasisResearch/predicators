@@ -5,6 +5,7 @@ import pickle
 from typing import Any, Dict, List
 
 import numpy as np
+import pybullet as p
 import pytest
 
 from predicators import utils
@@ -14,8 +15,9 @@ from predicators.envs import create_new_env
 from predicators.ground_truth_models import get_gt_options
 from predicators.observation_noise import ObservationNoise
 from predicators.rgbd import rgbd_tools
-from predicators.rgbd.channel import MASK_FEATURE, ROBOT_ID, RGBDChannel, \
-    check_supported, masked_type, masked_types, tracked_type
+from predicators.rgbd.channel import MASK_FEATURE, ROBOT_ID, Camera, \
+    RGBDChannel, check_supported, look, masked_type, masked_types, \
+    tracked_type
 from predicators.run.continual import ContinualRun
 from predicators.run.level_players import create_level_player
 from predicators.structs import Dataset, Type
@@ -130,6 +132,56 @@ def test_fixed_parts_join_the_agents_list(tmp_path: Any, env_name: str,
     assert abs(points[:, 2].max() - 0.4) < 0.01
     if "ceiling" in names:
         assert rgbd_tools.object_points(views, ids["ceiling"])[:, 2].min() > 1
+
+
+@pytest.mark.parametrize("yaw,pitch,roll,width,height,fov",
+                         [(30, -40, 0, 320, 240, 60),
+                          (120, -25, 0, 320, 240, 45),
+                          (200, -60, 25, 240, 240, 70)])
+def test_points_lie_on_the_faces_they_show(yaw: float, pitch: float,
+                                           roll: float, width: int,
+                                           height: int, fov: float) -> None:
+    """The intrinsics place each pixel on the ray its depth was taken along:
+
+    with exact depth, the points of a box lie on its faces to a
+    hundredth of a millimetre, in rows and in columns.
+    """
+    half = np.array([0.3, 0.25, 0.2])
+    center = np.array([0.0, 0.0, 0.2])
+    client = p.connect(p.DIRECT)
+    try:
+        shape = p.createCollisionShape(p.GEOM_BOX,
+                                       halfExtents=half.tolist(),
+                                       physicsClientId=client)
+        looks = p.createVisualShape(p.GEOM_BOX,
+                                    halfExtents=half.tolist(),
+                                    physicsClientId=client)
+        box = p.createMultiBody(0,
+                                shape,
+                                looks,
+                                center.tolist(),
+                                physicsClientId=client)
+        cam = Camera(
+            "camera0",
+            tuple(
+                p.computeViewMatrixFromYawPitchRoll([0.0, 0.0, 0.3], 1.3, yaw,
+                                                    pitch, roll, 2)), fov,
+            width, height)
+        colour, depth, body = look(cam, client)
+    finally:
+        p.disconnect(client)
+    view = rgbd_tools.View("camera0", colour, depth, (body == box).astype(int),
+                           cam.intrinsics, cam.camera_to_world)
+    outside = np.abs(view.points(1) - center) - half
+    face = np.argmax(outside, axis=1)
+    # Leave out the points near an edge, where the nearest face is not the
+    # one the pixel shows.
+    others = np.sort(outside, axis=1)[:, 1]
+    inner = others < -0.03
+    seen = set(face[inner].tolist())
+    assert len(seen) == 3, seen
+    distance = outside[np.arange(len(face)), face][inner]
+    assert np.max(np.abs(distance)) < 1e-5
 
 
 def test_masked_points_lie_on_the_objects(tmp_path: Any) -> None:

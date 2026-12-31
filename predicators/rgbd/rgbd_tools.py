@@ -37,7 +37,9 @@ class View:
     rgb: np.ndarray  # (H, W, 3) uint8
     depth: np.ndarray  # (H, W) metres along the optical axis, 0 = no reading
     mask: np.ndarray  # (H, W) mask ids, 0 = no listed object
-    intrinsics: np.ndarray  # 3 x 3; pixel (column, row) = K (x, y, z) / z
+    # 3 x 3; (column + 0.5, row + 0.5) = K (x, y, z) / z for the point
+    # (x, y, z) that pixel (column, row) shows
+    intrinsics: np.ndarray
     camera_to_world: np.ndarray  # 4 x 4; camera x right, y down, z forward
 
     def points(self, mask_id: Optional[int] = None) -> np.ndarray:
