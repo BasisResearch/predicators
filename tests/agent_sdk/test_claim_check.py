@@ -80,6 +80,27 @@ def test_p_hat_triggers_fire_once_a_level() -> None:
     assert check.due("test", 2, 0, 0.5) is None
 
 
+def test_a_low_p_hat_refusal_says_what_the_draws_did() -> None:
+    """A plan that stops before the goal has a low P-hat with no lost draw, so
+    the refusal counts the draws that lose the level and calls no other draw
+    failing."""
+    check = ClaimCheck()
+    short = check.refusal(LOW_P_HAT, 0, 0.0, lost=0, scored=16)
+    assert "P-hat 0.00" in short and "failing" not in short
+    assert "not every draw reaches the goal by the plan's end" in short
+    assert "none of the 16 draws" in short and "dismisses" not in short
+    lost = check.refusal(LOW_P_HAT, 0, 0.25, lost=6, scored=16)
+    assert "6 of the 16 draws" in lost and "lose the level" in lost
+    assert "dismisses them" in lost
+    unscored = check.refusal(LOW_P_HAT, 0, 0.5)
+    assert "not every draw reaches the goal" in unscored
+    assert "evaluator" not in unscored
+    assert check.pending == LOW_P_HAT
+    for text in (short, lost, unscored):
+        assert text.startswith("Claim check: this request's rehearsal")
+        assert "call claims_record" in text
+
+
 def test_a_record_needs_its_form() -> None:
     """Each field is checked, and a test must cite a recording that exists."""
     check = ClaimCheck()

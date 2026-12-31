@@ -171,6 +171,21 @@ def test_the_note_shows_the_misses_only() -> None:
     assert "does not predict" in told
 
 
+def test_a_line_that_lost_the_level_is_set_against_the_draws() -> None:
+    """A real line that lost the level has no reading; the note says so and how
+    many scored draws lost by it, and nothing when none was scored."""
+    assert prediction_range.lost_note("line 2 (Push)", 0, 0) == ""
+    missed = prediction_range.lost_note("line 2 (Push)", 0, 16)
+    assert "line 2 (Push) lost the level" in missed
+    assert "0 of the 16 draws" in missed
+    assert "did not predict this loss" in missed
+    partly = prediction_range.lost_note("line 2 (Push)", 3, 16)
+    assert "3 of the 16 draws" in partly
+    assert "the other draws did not predict this loss" in partly
+    told = prediction_range.lost_note("line 2 (Push)", 16, 16)
+    assert "16 of the 16 draws" in told and "did not predict" not in told
+
+
 def test_the_checks_survive_a_restart_and_hold_the_last_level(
         tmp_path: Any) -> None:
     """The log gives a resumed run its training checks back, and the hold of
