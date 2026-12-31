@@ -71,10 +71,17 @@ class Camera:
 
     @property
     def intrinsics(self) -> np.ndarray:
-        """The 3 x 3 pinhole matrix, in pixels."""
+        """The 3 x 3 pinhole matrix, in pixels.
+
+        The centre of pixel (column, row) is the image point (column +
+        0.5, row + 0.5). The engine's software renderer takes the depth
+        of that pixel along the ray through (column, row + 1) of an
+        image centred on the optical axis, so the principal point lies
+        half a pixel from the image's centre in each direction.
+        """
         focal = 0.5 * self.height / np.tan(np.radians(self.fov) / 2)
-        return np.array([[focal, 0.0, self.width / 2],
-                         [0.0, focal, self.height / 2], [0.0, 0.0, 1.0]])
+        return np.array([[focal, 0.0, self.width / 2 + 0.5],
+                         [0.0, focal, self.height / 2 - 0.5], [0.0, 0.0, 1.0]])
 
     @property
     def camera_to_world(self) -> np.ndarray:
