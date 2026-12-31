@@ -908,3 +908,42 @@ def test_the_camera_prompt_says_to_compare_the_colour_images(arm: str) -> None:
     assert text not in prompt(continual_rgbd_observation=False,
                               continual_rgbd_perception=False,
                               continual_rgbd_compare_colour_images=True)
+
+
+@pytest.mark.parametrize("arm", ["model", "direct"])
+def test_the_camera_prompt_says_to_tie_values_to_what_is_seen(
+        arm: str) -> None:
+    """Under continual_rgbd_values_from_sight both arms that observe through
+    cameras are told to tie the values of their model to what they can see of
+    an object, in words that name no domain, and nothing else changes."""
+    config = {
+        "approach": "agent_continual_from_assets",
+        "continual_rgbd_observation": True,
+        "continual_rgbd_perception": arm == "model",
+        "continual_rgbd_compare_colour_images": True,
+    }
+    tools = play_tool_names(CONTINUAL_TOOL_NAMES)
+    if arm == "model":
+        tools = ["run_python"] + tools
+
+    def prompt(**overrides: Any) -> str:
+        utils.reset_config({**config, **overrides})
+        return play_prompts.build_play_system_prompt(
+            tools, scene_built=arm == "model")
+
+    text = ("\n\nA new level has other objects in other places. Tie each "
+            "value of your model to something you can see of an object, not "
+            "to its name or its place, or what you measured in training "
+            "won't carry over.")
+    plain = prompt()
+    told = prompt(continual_rgbd_values_from_sight=True)
+    assert text not in plain and told.count(text) == 1
+    assert told.replace(text, "") == plain
+    for word in ("balloon", "colour", "lift", "must"):
+        assert word not in text
+    # An arm that reads states gets no such line.
+    assert text not in prompt(continual_rgbd_observation=False,
+                              continual_rgbd_perception=False,
+                              continual_rgbd_compare_colour_images=False,
+                              continual_rgbd_values_from_sight=True)
+    utils.reset_config({})

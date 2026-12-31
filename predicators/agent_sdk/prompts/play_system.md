@@ -978,6 +978,10 @@ Masks and depth show where an object is, not how it looks.
 An object can change colour or gain a mark while its shape stays the same.
 After a step that tests an idea, compare the colour images from before and after it.
 
+<!-- section: rgbd_values_from_sight -->
+A new level has other objects in other places.
+Tie each value of your model to something you can see of an object, not to its name or its place, or what you measured in training won't carry over.
+
 <!-- section: rgbd_mean_colour -->
 - Every object also has `mean_red`, `mean_green` and `mean_blue`, which the harness measures: the mean colour of the object's pixels on the episode's first frame, from 0 to 1. They stay the same for the whole episode, so a colour that changes is yours to track. Light and shade change them a little between cameras and levels.
 
