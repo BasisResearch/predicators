@@ -7,7 +7,7 @@ Anything that varies between runs should be a command-line arg
 import os
 from collections import defaultdict
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 
@@ -2183,6 +2183,16 @@ class GlobalSettings:
     balloons_test_win_margin = 0.018
     balloons_test_miss_margin = 0.015
     balloons_test_margin_max_shift = 0.03
+    # The test level that ``balloons_test_clear_margins`` gives to a seed in
+    # place of the one near its drawn level: (box colour, balloon colours in
+    # rack order, band floor in m). A drawn test rack always holds each of the
+    # four colours once, so the draws have few different problems, and
+    # seeds 3 and 4 repeat those of seeds 1 and 0. These levels pass the same
+    # checks as the others. Seeds that are not listed keep the near level.
+    balloons_test_level_of_seed: Dict[int, Tuple[int, List[int], float]] = {
+        3: (1, [2, 3, 0, 2], 0.807),
+        4: (1, [3, 3, 0, 3], 0.858),
+    }
     balloons_hatch_box_half_extents = [0.10, 0.035, 0.018]
     balloons_hatch_attach_span = 0.09
     balloons_hatch_half_gap = 0.085

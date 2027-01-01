@@ -363,7 +363,7 @@ def test_a_high_training_level_needs_a_single_composition_test_level():
         utils.update_config({"balloons_train_reaches_test_height": False})
 
 
-@pytest.mark.parametrize("seed", [0, 1])
+@pytest.mark.parametrize("seed", [0, 1, 3, 4])
 def test_a_clear_test_level_has_one_set_that_wins_with_room(seed):
     """Every set of the rack wins or misses by its margin, one set wins, and
     going along the rack does not win."""
@@ -384,6 +384,11 @@ def test_a_clear_test_level_has_one_set_that_wins_with_room(seed):
             int(test.get(b, "color")) for b in env._active_balloons(test)
         ]
         assert len(colors) == 4
+        own = utils.CFG.balloons_test_level_of_seed.get(seed)
+        if own is not None:
+            # Seeds 3 and 4 would else repeat the levels of seeds 1 and 0.
+            assert box == own[0] and sorted(colors) == sorted(own[1])
+            assert lo == pytest.approx(own[2], abs=1e-6)
         winners = []
         for size in range(1, 5):
             for chosen in {
