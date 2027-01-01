@@ -20,15 +20,17 @@ def pytest_addoption(parser):
                      help="enable tests decorated with @longrun")
 
 
-@pytest.fixture(autouse=True, scope="session")
+@pytest.fixture(autouse=True, scope="module")
 def _default_config() -> None:
-    """Give CFG its default settings before the first test runs.
+    """Give CFG its default settings before each module's first test.
 
     The settings defined in predicators/args.py exist only after a
     reset_config() call, so a test that reads one without calling
     reset_config() itself (State.pretty_str() reads
     excluded_objects_in_state_str) passed or failed depending on whether
-    an earlier test in the same process had called it.
+    an earlier test in the same process had called it. Once per module,
+    and not once per session, so that the settings one module chooses
+    (skill_library="general", for example) do not reach the next one.
     """
     utils.reset_config()
 
