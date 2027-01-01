@@ -81,6 +81,19 @@ def render(template: str, section: str, **values: str) -> str:
     return _render_shared(template, section, **values)
 
 
+def _depth_noise_lines() -> str:
+    """What the agent is told of the cameras' depth errors: the noise and the
+    readings lost at edges, each only when the run has it."""
+    sigma = float(CFG.continual_rgbd_depth_noise)
+    lines = [
+        render("play_system", "rgbd_depth_noise", sigma=f"{sigma * 1000:g}")
+        if sigma > 0.0 else render("play_system", "rgbd_depth_exact")
+    ]
+    if float(CFG.continual_rgbd_edge_dropout) > 0.0:
+        lines.append(render("play_system", "rgbd_edge_dropout"))
+    return "\n".join(lines)
+
+
 def _loaded(built: str, loaded: str) -> str:
     """The prompt section for a scene the harness loads
     (``scene_manifest_loader``), else the one for a scene the agent builds."""
@@ -304,7 +317,7 @@ def build_play_system_prompt(
                 "play_system", "rgbd_cameras_wrist"
                 if CFG.continual_rgbd_wrist_camera else "rgbd_cameras_fixed"),
             stride=str(CFG.continual_rgbd_frame_stride),
-            depth_noise=f"{CFG.continual_rgbd_depth_noise * 1000:g}",
+            depth_noise=_depth_noise_lines(),
             fixed_objects=render(
                 "play_system", "rgbd_fixed_objects", names=fixed_names) +
             "\n" if fixed_names else "")
