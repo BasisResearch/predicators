@@ -3352,6 +3352,8 @@ def test_get_third_party_path():
 
 def test_create_video_from_partial_refinements():
     """Tests for create_video_from_partial_refinements()."""
+    # An earlier test can leave its settings behind, such as the skill library.
+    utils.reset_config({"env": "cover"})
     env = CoverEnv()
     PickPlace = list(get_gt_options(env.get_name()))[0]
     option = PickPlace.ground([],
