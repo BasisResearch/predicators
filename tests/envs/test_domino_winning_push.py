@@ -118,6 +118,33 @@ def test_one_push_is_judged_as_before() -> None:
     assert ok and not replay.layouts
 
 
+@pytest.mark.parametrize("name,role", [("green", "green start block"),
+                                       ("target", "target domino")])
+def test_a_block_held_after_the_push_began_is_rejected(name: str,
+                                                       role: str) -> None:
+    """A push whose hand lifts the green, and then drops it on the chain, does
+    not win, whatever the contacts or a replay say.
+
+    The blue dominoes stay the robot's to hold.
+    """
+    held = {name: (41, 43)}
+    falls = {"green": 46, "blue1": 48, "target": 50}
+    ok, reason, replay, _ = _judge(_objs(),
+                                   pushes=(_WIN, ),
+                                   clean=True,
+                                   falls=falls,
+                                   held_spans=held)
+    assert not ok and not replay.layouts
+    assert role in reason
+    assert "held at step 41, after the push began" in reason
+    ok, reason, _, _ = _judge(_objs(),
+                              pushes=(_WIN, ),
+                              clean=True,
+                              falls=falls,
+                              held_spans={"blue2": (41, 43)})
+    assert ok, reason
+
+
 def test_a_push_during_the_cascade_is_not_the_winning_push() -> None:
     """A push that begins while dominoes fall is not judged by the half-fallen
     scene: the push that began the cascade is, also where the two pushes follow

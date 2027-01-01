@@ -238,6 +238,32 @@ def test_make_run_video_replays_every_level(tmp_path: Any) -> None:
     assert frames[0][0].shape == frames[1][0].shape
 
 
+def test_the_video_shows_the_verdict_of_the_run(tmp_path: Any,
+                                                monkeypatch: Any) -> None:
+    """The replay has no skill labels, so its own verdict can differ: the last
+    frame of an episode shows what the scorecard recorded."""
+    run = _finished_run(tmp_path)
+    level = run.card.levels[0]
+    episodes = cv.read_level_episodes(os.path.join(run.run_dir, "L01"))
+    labels = []
+    compose = cv.compose_frame
+
+    def keep(render: np.ndarray, label: cv.FrameLabel) -> np.ndarray:
+        labels.append(label)
+        return compose(render, label)
+
+    monkeypatch.setattr(cv, "compose_frame", keep)
+    for end, state, banner in [
+        ("win", "WIN", "LEVEL WON"),
+        ("game_over:rejected: held", "GAME_OVER", "GAME OVER: rejected: held"),
+    ]:
+        level.episodes[-1].end = end
+        # pylint: disable-next=protected-access
+        list(cv.iter_level_frames(run._env, run.card, level, episodes, 1, 1))
+        assert labels[-1].state == state
+        assert labels[-1].banner == banner
+
+
 def test_make_run_video_with_nothing_recorded(tmp_path: Any) -> None:
     """A card whose levels have no recording yields no video."""
     run = _finished_run(tmp_path)
