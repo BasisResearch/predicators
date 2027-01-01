@@ -471,11 +471,12 @@ def check_cascade_legitimacy(
            the scene must stay standing until the push;
       (c)  every non-movable domino - the green start block, the
            targets, heavy blocks - is at its staged pose when the push
-           happens: never held up to that point, within
-           ``_stage_tolerance()`` of its staged xy, and upright (below
-           the tilting band, so a pre-tilted block cannot hand the
-           probe a half-fallen scene). Only the blue movable blocks are
-           the robot's to carry and place;
+           happens: within ``_stage_tolerance()`` of its staged xy, and
+           upright (below the tilting band, so a pre-tilted block cannot
+           hand the probe a half-fallen scene). Nor is it held at any
+           time until the targets have fallen: a push whose hand lifts
+           the green and drops it on the chain is no push. Only the blue
+           movable blocks are the robot's to carry and place;
       (d)  when the goal atoms hold at the episode's end, the cascade
            reached them without stopping: once the scene has come to
            rest with a target still standing (``_stopped_short``), that
@@ -503,7 +504,8 @@ def check_cascade_legitimacy(
 
     All of the episode up to the winning push is held to (b) and (c), not
     only the part since an earlier push, and the layout judged by (c) and
-    (e) is the one that stood when the winning push began.
+    (e) is the one that stood when the winning push began. Only the ban on
+    holding a non-movable domino runs on, until the targets have fallen.
 
     ``step_options`` labels each transition ``states[t] -> states[t+1]``
     (action index ``t``) with the producing option; when it is None or
@@ -602,18 +604,28 @@ def check_cascade_legitimacy(
     pre_push_idx = min(pre_push_idx, len(states) - 1)
     pre_push = states[pre_push_idx]
 
-    # Rule (c): staging integrity of every non-movable domino at the
-    # pre-push snapshot. Measured here rather than per-onset: robot
+    # Rule (c): no non-movable domino is held before the targets have
+    # fallen (fallen blocks may be picked up afterwards), and each has its
+    # staged pose at the pre-push snapshot. Measured here rather than
+    # per-onset: robot
     # staging necessarily precedes the push, while everything the
     # cascade itself does to a block (shoves, slides, topples) happens
     # after it, so the pre-push snapshot cleanly separates the two.
     stage_tol = _stage_tolerance()
+    falls = [
+        _fall_index(states, o) for atom in goal for o in atom.objects
+        if o in onsets
+    ]
+    felled = max((len(states) - 1 if t is None else t for t in falls),
+                 default=len(states) - 1)
     for d in non_movables:
-        for t in range(pre_push_idx + 1):
+        for t in range(max(pre_push_idx, felled) + 1):
             if states[t].get(d, "is_held") > 0.5:
+                when = "before the push" if t <= pre_push_idx else \
+                    "after the push began"
                 return False, (
                     f"the {_role_label(states[0], d)} {d.name} was picked up "
-                    f"(held at step {t}, before the push) - only the blue "
+                    f"(held at step {t}, {when}) - only the blue "
                     "movable blocks may be carried; it must be toppled where "
                     "it stands, not relocated")
         drift = math.hypot(
