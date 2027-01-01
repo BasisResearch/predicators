@@ -562,13 +562,19 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
     def _clear_margin_levels(
             self, train: List[EnvironmentTask], test: State
     ) -> Tuple[List[EnvironmentTask], List[EnvironmentTask]]:
-        """The levels with the test level of the first entry of
-        ``_clear_margin_racks`` that passes every check of a test level, in a
-        rack order that wins neither from left to right nor from right to left.
+        """The levels with the test level of ``balloons_test_level_of_seed``,
+        or that of the first entry of ``_clear_margin_racks`` that passes every
+        check of a test level, in a rack order that wins neither from left to
+        right nor from right to left.
 
         The training level on the test box changes only when its present
         rack does not go with the new test level.
         """
+        own = CFG.balloons_test_level_of_seed.get(CFG.seed)
+        if own is not None:
+            test = self.level_state(
+                own[0], own[1],
+                (own[2], own[2] + 2 * float(CFG.balloons_band_half)))
         box = int(round(test.get(self._box, "color")))
         racks = self._racks_of(train)
         # No losing set hangs the box nearer to the winner than both margins
@@ -577,7 +583,10 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
             float(CFG.balloons_train_reach_gap),
             float(CFG.balloons_test_win_margin) +
             float(CFG.balloons_test_miss_margin) + 0.01)
-        for colors, band in self._clear_margin_racks(test):
+        if own is not None:
+            # The nearest training rest to the level of seed 4 is 48 mm lower.
+            gap += 0.01
+        for colors, band in self._clear_margin_racks(test, own is None):
             orders = [colors] + [[
                 int(c) for c in self._test_rng.permutation(colors)
             ] for _ in range(20)]
@@ -612,11 +621,13 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
             "balloons_test_miss_margin.")
 
     def _clear_margin_racks(
-            self, test: State) -> List[Tuple[List[int], Tuple[float, float]]]:
+            self, test: State,
+            swap: bool) -> List[Tuple[List[int], Tuple[float, float]]]:
         """(balloon colours, band) of the test levels near ``test`` that one
         set of colours wins with room to spare, best first.
 
-        Each differs from ``test`` by at most one balloon and by at most
+        Each differs from ``test`` by at most one balloon, or by none
+        when ``swap`` is False, and by at most
         ``balloons_test_margin_max_shift`` in the band. The winning set
         hangs the box at least ``balloons_test_win_margin`` inside the
         band, and every other set that the rack allows hangs it at least
@@ -637,7 +648,7 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
         lo, hi = (float(test.get(self._band, f)) for f in ("lo", "hi"))
         steps = int(round(float(CFG.balloons_test_margin_max_shift) / 0.001))
         racks = {tuple(sorted(drawn)): drawn}
-        for i, color in product(range(len(drawn)),
+        for i, color in product(range(len(drawn) if swap else 0),
                                 range(len(self.BALLOON_PALETTE))):
             rack = drawn[:i] + [color] + drawn[i + 1:]
             racks.setdefault(tuple(sorted(rack)), rack)
