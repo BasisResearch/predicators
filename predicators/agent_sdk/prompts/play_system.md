@@ -60,6 +60,15 @@ You observe the scene through fixed, calibrated cameras.
 You observe the scene through calibrated cameras: fixed ones around it, and `wrist`, which moves with the hand.
 Each frame holds the pose of every camera at that step, so points from all of them share one world frame.
 
+<!-- section: rgbd_depth_noise -->
+- Depth noise has a sigma of about __SIGMA__ mm at one metre and grows with the square of the distance.
+
+<!-- section: rgbd_depth_exact -->
+- Depth has no noise: each reading is the true depth, rounded to a whole millimetre.
+
+<!-- section: rgbd_edge_dropout -->
+  Pixels at the edges of objects often have no reading.
+
 <!-- section: observations_rgbd -->
 ## Reading observations
 
@@ -77,8 +86,7 @@ __FIXED_OBJECTS__
   In a mask, 0 is anything that the state does not list and 1 is the robot.
 - `./reference/rgbd_tools.py` loads frames, turns masked pixels into world points, and fits a box to points.
   World points use the same frame and metres as the skills' parameters.
-- Depth noise has a sigma of about __DEPTH_NOISE__ mm at one metre and grows with the square of the distance.
-  Pixels at the edges of objects often have no reading.
+__DEPTH_NOISE__
 - A camera sees only the surfaces that face it, and the arm can hide objects.
 - `[render]` is the colour images of the cameras, side by side.
 
