@@ -57,7 +57,7 @@ from predicators.agent_sdk.tools.verdicts import ConditionKey, \
 from predicators.code_sim_learning.model_state import memory_written_note
 from predicators.code_sim_learning.range_history import losses_note
 from predicators.run.branch_view import BranchObserver
-from predicators.structs import Predicate, State, Task, \
+from predicators.structs import GroundAtom, Predicate, State, Task, \
     excluded_object_type_names
 
 if TYPE_CHECKING:
@@ -166,6 +166,9 @@ def _log_rehearsal(ctx: "ToolContext", plan_text: str,
         if d.get("lines") is not None:
             # A plan function's draw: the lines it yielded there.
             logged["lines"] = list(d["lines"])
+        if d.get("goal_end"):
+            # Whether each goal atom held where the draw ended.
+            logged["goal_atoms"] = dict(d["goal_end"]["atoms"])
     record = {
         "time": time.time(),
         "call": int(ctx.test_call_id),
@@ -494,6 +497,121 @@ def _failure_with_motion(draw: Dict[str, Any]) -> str:
             if moved else str(draw["failure"]))
 
 
+# How much of the goal's end the rehearsal report shows at most
+# (``continual_rehearsal_goal_lines``).
+_GOAL_ATOMS_SHOWN = 6
+_GOAL_OBJECTS_SHOWN = 4
+_GOAL_FEATURES_SHOWN = 4
+
+
+def _goal_end(goal: Set[GroundAtom], start: State,
+              end: State) -> Dict[str, Any]:
+    """Where a draw left the goal: whether each goal atom holds in ``end``
+    (None when it cannot be read there), the objects each atom names, and per
+    such object each feature's value in ``start`` and in ``end``."""
+    by_name = {obj.name: obj for obj in end if obj in start.data}
+    atoms: Dict[str, Optional[bool]] = {}
+    objects: Dict[str, List[str]] = {}
+    features: Dict[str, Dict[str, Tuple[float, float]]] = {}
+    for atom in sorted(goal, key=str):
+        try:
+            atoms[str(atom)] = bool(atom.holds(end))
+        except Exception:  # pylint: disable=broad-except
+            atoms[str(atom)] = None
+        objects[str(atom)] = [obj.name for obj in atom.objects]
+        for name in objects[str(atom)]:
+            obj = by_name.get(name)
+            if obj is None or name in features:
+                continue
+            features[name] = {
+                feature:
+                (float(start.get(obj, feature)), float(end.get(obj, feature)))
+                for feature in obj.type.feature_names
+            }
+    return {"atoms": atoms, "objects": objects, "features": features}
+
+
+def _span(values: Sequence[float]) -> str:
+    """The range of ``values`` as the report writes it."""
+    low, high = f"{min(values):.4g}", f"{max(values):.4g}"
+    return low if low == high else f"{low} to {high}"
+
+
+def _goal_lines(draws: List[Dict[str, Any]]) -> List[str]:
+    """The report's lines on the goal atoms that do not hold when the draws
+    end, and on where the draws leave the objects of those atoms; none when
+    every goal atom holds in every draw.
+
+    Of an object's features, the lines give those the plan changes by
+    more than the draws' starts differ, the largest change first, and
+    give the draws the object's atoms fail in apart from the draws they
+    hold in.
+    """
+    ends = [d["goal_end"] for d in draws if d.get("goal_end")]
+    if not ends:
+        return []
+    num = len(ends)
+    failing = [(atom, fails) for atom in ends[0]["atoms"] for fails in
+               [sum(1 for end in ends if end["atoms"].get(atom) is False)]
+               if fails]
+    if not failing:
+        return []
+    shown = [
+        f"{atom} in {fails} of {num}"
+        for atom, fails in failing[:_GOAL_ATOMS_SHOWN]
+    ]
+    if len(failing) > _GOAL_ATOMS_SHOWN:
+        shown.append(f"{len(failing) - _GOAL_ATOMS_SHOWN} more")
+    lines = [
+        "  Goal atoms that do not hold when the draws end: " +
+        "; ".join(shown) + "."
+    ]
+    names: List[str] = []
+    for atom, _ in failing:
+        names.extend(name for name in ends[0]["objects"][atom]
+                     if name not in names)
+    for name in names[:_GOAL_OBJECTS_SHOWN]:
+        own = [atom for atom, _ in failing if name in ends[0]["objects"][atom]]
+        # Per draw that has the object: its features, and whether one of
+        # its atoms fails there.
+        per_draw = [(end["features"][name],
+                     any(end["atoms"].get(atom) is False for atom in own))
+                    for end in ends if name in end["features"]]
+        if not per_draw:
+            continue
+        ranked: List[Tuple[bool, float, str]] = []
+        for feature in per_draw[0][0]:
+            first = [values[feature][0] for values, _ in per_draw]
+            last = [values[feature][1] for values, _ in per_draw]
+            # A change counts when it is more than the draws' starts differ.
+            floor = max(1e-4 * max(1.0, max(abs(v) for v in last)),
+                        max(first) - min(first))
+            change = max(abs(b - a) for a, b in zip(first, last))
+            if change <= floor:
+                continue
+            lost = [v for v, (_, fails) in zip(last, per_draw) if fails]
+            held = [v for v, (_, fails) in zip(last, per_draw) if not fails]
+            text = f"{feature} {_span(last)}"
+            # Whether the feature alone tells the two kinds of draws apart.
+            apart = bool(lost and held) and (max(lost) < min(held)
+                                             or max(held) < min(lost))
+            if lost and held and _span(lost) != _span(held):
+                text = (f"{feature} {_span(lost)} where the goal fails and "
+                        f"{_span(held)} where it holds")
+            ranked.append((not apart, -change / floor, text))
+        ranked.sort()
+        parts = [text for _, _, text in ranked]
+        more = len(parts) - _GOAL_FEATURES_SHOWN
+        text = "; ".join(parts[:_GOAL_FEATURES_SHOWN]) + (
+            f"; and {more} more features" if more > 0 else "")
+        lines.append(f"    {name} ends at: {text}" if parts else
+                     f"    {name}: the plan does not change its features")
+    if len(names) > _GOAL_OBJECTS_SHOWN:
+        lines.append(f"    ({len(names) - _GOAL_OBJECTS_SHOWN} more objects "
+                     "of those atoms are not shown)")
+    return lines
+
+
 @dataclasses.dataclass(repr=False)
 class ProbeJointResult(_StrLikeResult):
     """Outcome of ``BeliefProbe.run(plan)`` under the joint belief.
@@ -699,6 +817,7 @@ class ProbeJointResult(_StrLikeResult):
         unrunnable = self._unrunnable_note()
         if unrunnable:
             lines.append(unrunnable)
+        lines.extend(_goal_lines(self.draws))
         lines.extend(self.paths)
         lines.extend(self._condition_lines())
         for k, d in enumerate(self.draws):
@@ -1683,6 +1802,13 @@ class _ProbeCore(_RolloutCore):
                     if st.post_state is not None:
                         last = st.post_state
                 final = sanitize_state(last)
+            goal_end: Optional[Dict[str, Any]] = None
+            if CFG.continual_rehearsal_goal_lines:
+                ended = start
+                for st in r.steps:
+                    if st.post_state is not None:
+                        ended = st.post_state
+                goal_end = _goal_end(task_k.goal, start, ended)
             # What a request that starts this plan should leave behind,
             # line by line: the predictive check scores its real outcome
             # on these.
@@ -1692,6 +1818,9 @@ class _ProbeCore(_RolloutCore):
             return {
                 "final":
                 final,
+                # Where the draw left the goal, for the report.
+                "goal_end":
+                goal_end,
                 "line_states":
                 line_states,
                 "params":

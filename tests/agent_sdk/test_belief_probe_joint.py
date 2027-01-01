@@ -17,8 +17,8 @@ import pytest
 
 from predicators import utils
 from predicators.agent_sdk.belief_probe import BeliefProbe, ProbeJointResult, \
-    ProbeResult, _beyond_recordings, _faster_than_recorded, _line_states, \
-    _outcome_leads, _separating_ranges
+    ProbeResult, _beyond_recordings, _faster_than_recorded, _goal_lines, \
+    _line_states, _outcome_leads, _separating_ranges
 from predicators.agent_sdk.plan_execution import StepOutcome
 from predicators.agent_sdk.speed_support import SPEED_WINDOW
 from predicators.agent_sdk.tools.verdicts import task_evaluator
@@ -1034,3 +1034,89 @@ def test_a_fresh_single_run_starts_at_the_belief_mean():
     assert fresh.states[0].get(_block, "x") == pytest.approx(0.1)
     assert sim._require_state().allclose(observed)
     utils.reset_config({"belief_joint_draws": 0})
+
+
+def test_the_report_names_the_goal_atoms_that_fail_and_where_the_draws_end():
+    """Under ``continual_rehearsal_goal_lines`` the report says, right under
+    its headline, which goal atoms do not hold when the draws end and where the
+    draws leave the objects of those atoms; without the flag, and when every
+    draw reaches the goal, it says nothing of them."""
+    ctx, _, _, _ = _joint_ctx()
+    sim = BeliefProbe(ctx)
+    _on_observation(sim, ctx)
+    assert "Goal atoms" not in sim.run(_PLAN, render=False).text
+    ctx, _, _, _ = _joint_ctx()
+    utils.update_config({"continual_rehearsal_goal_lines": True})
+    sim = BeliefProbe(ctx)
+    _on_observation(sim, ctx)
+    res = sim.run(_PLAN, render=False)
+    lines = res.text.splitlines()
+    assert lines[0].startswith("Rehearsal on 4 joint draws")
+    atom = str(next(iter(ctx.current_task.goal)))
+    assert lines[1] == ("  Goal atoms that do not hold when the draws end: "
+                        f"{atom} in 2 of 4.")
+    # The two draws in the friction hole leave the block where it began.
+    assert lines[2] == ("    block0 ends at: x 0 where the goal fails and "
+                        "0.95 where it holds")
+    assert [d["goal_end"]["atoms"][atom] for d in res.draws] == \
+        [True, False, True, False]
+    ctx, _, _, _ = _joint_ctx(frictions=(0.3, 0.6))
+    utils.update_config({"continual_rehearsal_goal_lines": True})
+    sim = BeliefProbe(ctx)
+    _on_observation(sim, ctx)
+    assert "Goal atoms" not in sim.run(_PLAN, render=False).text
+    utils.reset_config({})
+
+
+def test_the_goal_lines_stay_short_and_give_what_the_plan_changes():
+    """At most six atoms, four objects and four features of each are named.
+
+    A feature is named when the plan changes it by more than the draws'
+    starts differ. One that tells the draws the goal fails in apart from
+    the others comes first, then the largest change.
+    """
+
+    def end(level: float, full: bool, x: float) -> Any:
+        atoms = {f"Full(jug{i}:jug)": full for i in range(8)}
+        atoms["Dry(table:table)"] = True
+        return {
+            "atoms": atoms,
+            "objects": {
+                **{f"Full(jug{i}:jug)": [f"jug{i}"]
+                   for i in range(8)}, "Dry(table:table)": ["table"]
+            },
+            "features": {
+                f"jug{i}": {
+                    # The draws' starts differ by more than the plan moves.
+                    "x": (x, x + 0.001),
+                    "temp": (0.0, 0.25),
+                    "level": (0.0, level),
+                    **{f"f{k}": (1.0, 1.5 + k)
+                       for k in range(4)}
+                }
+                for i in range(8)
+            },
+        }
+
+    draws = [{
+        "goal_end": end(0.74, False, 0.5)
+    }, {
+        "goal_end": end(0.76, False, 0.51)
+    }, {
+        "goal_end": end(0.79, True, 0.52)
+    }]
+    lines = _goal_lines(draws)
+    assert lines[0] == ("  Goal atoms that do not hold when the draws end: " +
+                        "; ".join(f"Full(jug{i}:jug) in 2 of 3"
+                                  for i in range(6)) + "; 2 more.")
+    assert lines[1] == (
+        "    jug0 ends at: level 0.74 to 0.76 where the goal fails and 0.79 "
+        "where it holds; f3 4.5; f2 3.5; f1 2.5; and 2 more features")
+    assert len(lines) == 6
+    assert lines[5] == "    (4 more objects of those atoms are not shown)"
+    assert not _goal_lines([{"goal_end": None}])
+    assert not _goal_lines([{"goal_end": end(0.79, True, 0.5)}])
+    still = end(0.0, False, 0.5)
+    still["features"]["jug0"] = {"x": (0.5, 0.5)}
+    assert _goal_lines([{"goal_end": still}])[1] == \
+        "    jug0: the plan does not change its features"

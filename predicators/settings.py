@@ -243,6 +243,13 @@ class GlobalSettings:
     # agents' own conditions were loose: in round es9's Fan runs they held
     # while the ball stopped centimetres from where every draw put it.
     continual_least_margin_prompt = False
+    # Whether a rehearsal's report says, right under its headline, which
+    # goal atoms do not hold when the draws end, in how many draws, and
+    # where the draws leave the objects those atoms name: the features the
+    # plan changes by more than the draws' starts differ, the largest change
+    # first, with the draws the goal fails in apart from the others. All of
+    # it comes from the goal atoms alone, so no domain has its own case.
+    continual_rehearsal_goal_lines = False
     continual_condition_kept_share = 0.9
     continual_rehearsal_win_share = 0.75
     # Whether a motion request on a training level waits, charging
