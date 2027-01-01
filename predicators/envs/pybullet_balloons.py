@@ -222,6 +222,10 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
                                          List[BalloonsProbeOutcome]]] = {}
         self._reaching_cache: Optional[Tuple[List[EnvironmentTask],
                                              List[EnvironmentTask]]] = None
+        if (CFG.balloons_test_clear_margins
+                and not CFG.balloons_train_reaches_test_height):
+            raise ValueError("balloons_test_clear_margins needs "
+                             "balloons_train_reaches_test_height")
         super().__init__(use_gui, **kwargs)
         self._InBand = Predicate(
             "InBand", [self._box_type, self._band_type],
@@ -536,27 +540,185 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
                                     rng=self._test_rng,
                                     train=False,
                                     train_racks=racks)
-            index, high, final = self._high_training_level(
-                [task.init for task in train], racks, test[0].init)
+            found = self._high_training_level(
+                [task.init for task in train], racks, test[0].init,
+                float(CFG.balloons_train_reach_gap))
+            if found is None:
+                raise RuntimeError(
+                    "No training rack hangs the test box near the height of "
+                    "the test level's reference without winning the test "
+                    "level.")
+            index, high, final = found
             train[index] = self._add_pybullet_state_to_tasks(
                 [self._level_task(*high)])[0]
-            if final is not None:
+            if final[0] is not test[0].init:
                 test = self._add_pybullet_state_to_tasks(
                     [self._level_task(*final)])
+            if CFG.balloons_test_clear_margins:
+                train, test = self._clear_margin_levels(train, test[0].init)
             self._reaching_cache = (train, test)
         return self._reaching_cache
 
+    def _clear_margin_levels(
+            self, train: List[EnvironmentTask], test: State
+    ) -> Tuple[List[EnvironmentTask], List[EnvironmentTask]]:
+        """The levels with the test level of the first entry of
+        ``_clear_margin_racks`` that passes every check of a test level, in a
+        rack order that wins neither from left to right nor from right to left.
+
+        The training level on the test box changes only when its present
+        rack does not go with the new test level.
+        """
+        box = int(round(test.get(self._box, "color")))
+        racks = self._racks_of(train)
+        # No losing set hangs the box nearer to the winner than both margins
+        # together, so training has to stay that far below it.
+        gap = max(
+            float(CFG.balloons_train_reach_gap),
+            float(CFG.balloons_test_win_margin) +
+            float(CFG.balloons_test_miss_margin) + 0.01)
+        for colors, band in self._clear_margin_racks(test):
+            orders = [colors] + [[
+                int(c) for c in self._test_rng.permutation(colors)
+            ] for _ in range(20)]
+            level = next(
+                (state for state in (self.level_state(box, order, band)
+                                     for order in orders)
+                 if not any(
+                     self._run_release_sequence(state, clips, settled=True).won
+                     for clips in (range(len(colors)),
+                                   range(len(colors))[::-1]))), None)
+            if level is None:
+                continue
+            found = self._high_training_level([task.init for task in train],
+                                              racks,
+                                              level,
+                                              gap,
+                                              keep_test=True)
+            if found is None:
+                continue
+            index, high, final = found
+            old = train[index].init
+            if self._racks_of([self._level_task(*high)])[0] != racks[index] \
+                    or abs(high[0].get(self._band, "lo") -
+                           old.get(self._band, "lo")) > 0.001:
+                train[index] = self._add_pybullet_state_to_tasks(
+                    [self._level_task(*high)])[0]
+            return train, self._add_pybullet_state_to_tasks(
+                [self._level_task(*final)])
+        raise RuntimeError(
+            "No test level near the drawn one has a single winning set and "
+            "the margins balloons_test_win_margin and "
+            "balloons_test_miss_margin.")
+
+    def _clear_margin_racks(
+            self, test: State) -> List[Tuple[List[int], Tuple[float, float]]]:
+        """(balloon colours, band) of the test levels near ``test`` that one
+        set of colours wins with room to spare, best first.
+
+        Each differs from ``test`` by at most one balloon and by at most
+        ``balloons_test_margin_max_shift`` in the band. The winning set
+        hangs the box at least ``balloons_test_win_margin`` inside the
+        band, and every other set that the rack allows hangs it at least
+        ``balloons_test_miss_margin`` outside, or bursts. The winning
+        set also wins when the box settles after each release. Best are
+        the levels on which the fewest simple release orders win
+        (strongest first, weakest first, the strongest and then the
+        weakest), then those with the least shift of the band, then
+        those whose other sets miss by the most.
+        """
+        win = float(CFG.balloons_test_win_margin)
+        miss = float(CFG.balloons_test_miss_margin)
+        box = int(round(test.get(self._box, "color")))
+        drawn = [
+            int(round(test.get(b, "color")))
+            for b in self._active_balloons(test)
+        ]
+        lo, hi = (float(test.get(self._band, f)) for f in ("lo", "hi"))
+        steps = int(round(float(CFG.balloons_test_margin_max_shift) / 0.001))
+        racks = {tuple(sorted(drawn)): drawn}
+        for i, color in product(range(len(drawn)),
+                                range(len(self.BALLOON_PALETTE))):
+            rack = drawn[:i] + [color] + drawn[i + 1:]
+            racks.setdefault(tuple(sorted(rack)), rack)
+
+        def room(shift: float, rests: Sequence[float]) -> Tuple[float, float]:
+            """(the room to spare of the tighter margin, the least miss); the
+            first is negative unless one height wins."""
+            inside = [
+                min(z - lo - shift, hi + shift - z) for z in rests
+                if lo + shift <= z <= hi + shift
+            ]
+            outside = min(
+                (max(lo + shift - z, z - hi - shift)
+                 for z in rests if not lo + shift <= z <= hi + shift),
+                default=1.0)
+            if len(inside) != 1:
+                return -1.0, outside
+            return min(inside[0] - win, outside - miss), outside
+
+        ranked = []
+        for key, rack in racks.items():
+            # By the float law the other sets hang far below the band.
+            near = {
+                colors
+                for size in range(1,
+                                  len(key) + 1)
+                for colors in combinations(key, size)
+                if (self.hover_height(box, colors) or 0.0) >= lo -
+                steps * 0.001 - miss - 0.02
+            }
+            hangs = {c: self._hang_height(box, c) for c in sorted(near)}
+            rests = [z for z in hangs.values() if z is not None]
+            shift = 0.0
+            if room(shift, rests)[0] < 0:
+                shifts = [k * 0.001 for k in range(-steps, steps + 1)]
+                shift = max((room(s, rests)[0], -abs(s), s) for s in shifts)[2]
+            spare, outside = room(shift, rests)
+            if spare < 0:
+                continue
+            band = (lo + shift, hi + shift)
+            winner = next(c for c, z in hangs.items()
+                          if z is not None and band[0] <= z <= band[1])
+            # An agent that lets the box settle after each release must be
+            # able to win too.
+            if not any(
+                    self._run_release_sequence(self.level_state(
+                        box, winner, band),
+                                               order,
+                                               settled=True).won
+                    for order in permutations(range(len(winner)))):
+                continue
+            level = self.level_state(box, rack, band)
+            weakest = self.weakest_first_order(self.unit_colors(level),
+                                               tuple(range(len(rack))))
+            simple = sum(
+                self._run_release_sequence(level, order, settled=True).won
+                for order in (weakest, weakest[::-1],
+                              weakest[-1:] + weakest[:-1]))
+            ranked.append(
+                (simple, abs(shift), -outside, key, list(rack), band))
+        return [(entry[4], entry[5]) for entry in sorted(ranked)]
+
     def _high_training_level(
-        self, train: Sequence[State],
-        racks: Sequence[Tuple[int, Tuple[int, ...]]], test: State
-    ) -> Tuple[int, Tuple[State, Tuple[int, ...]], Optional[Tuple[State, Tuple[
+        self,
+        train: Sequence[State],
+        racks: Sequence[Tuple[int, Tuple[int, ...]]],
+        test: State,
+        gap: float,
+        keep_test: bool = False
+    ) -> Optional[Tuple[int, Tuple[State, Tuple[int, ...]], Tuple[State, Tuple[
             int, ...], Tuple[int, ...]]]]:
         """(index of the training level to replace, its new state and reference
-        subset, the test level when its band has to move).
+        subset, the test level's state, reference and decoy), or None when no
+        training rack fits.
+
+        The test level is ``test``, with its band moved when that is
+        needed and ``keep_test`` is False.
 
         On the new rack some set of balloons, which does not win the
         test level, hangs the test level's box at most
-        ``balloons_train_reach_gap`` below the height at which the test
+        ``gap`` below the height at which the test
         level's reference hangs it. The new band is centred on that
         height, so the training level is won there. Racks that leave the
         test band alone come first, then the rack that was drawn, then
@@ -564,7 +726,6 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
         since the palette's own order is that of the pulls.
         """
         half = float(CFG.balloons_band_half)
-        gap = float(CFG.balloons_train_reach_gap)
         box = int(round(test.get(self._box, "color")))
         colors = [
             int(round(test.get(b, "color")))
@@ -587,6 +748,8 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
                     options.append((abs(moved - centre), rack != old, -size,
                                     index, rack, moved, new))
         for shift, _, _, index, rack, moved, new in sorted(options):
+            if keep_test and shift != 0:
+                break
             if not self.rests_identify_pulls(new):
                 continue
             state = test if shift == 0 else self.level_state(
@@ -617,11 +780,8 @@ class PyBulletBalloonsEnv(PyBulletBalloonsBaseEnv):
                     "Balloons training level %d: rack %s hangs box %d at "
                     "%.3f; the test reference hangs it at %.3f; test band "
                     "moved by %.3f", index, rack, box, z, target, shift)
-                return (index, (level, subset), None if shift == 0 else
-                        (state, reference, decoy))
-        raise RuntimeError(
-            "No training rack hangs the test box near the height of the "
-            "test level's reference without winning the test level.")
+                return index, (level, subset), (state, reference, decoy)
+        return None
 
     def _check_composition_level(
         self, state: State, train_racks: Sequence[Tuple[int, Tuple[int, ...]]]

@@ -2292,6 +2292,18 @@ class GlobalSettings:
     # only well below the height that the test level needs.
     balloons_train_reaches_test_height = False
     balloons_train_reach_gap = 0.03
+    # Give the test level a single winning set of colours that has room to
+    # spare: it hangs the box at least ``balloons_test_win_margin`` (m) inside
+    # each edge of the band, and every other set of the rack hangs it at least
+    # ``balloons_test_miss_margin`` outside, or bursts. At most one balloon of
+    # the drawn rack changes, and the band moves by at most
+    # ``balloons_test_margin_max_shift``. Needs
+    # ``balloons_train_reaches_test_height``. When False, a set may win or
+    # miss by a few millimetres.
+    balloons_test_clear_margins = False
+    balloons_test_win_margin = 0.018
+    balloons_test_miss_margin = 0.015
+    balloons_test_margin_max_shift = 0.03
     balloons_hatch_box_half_extents = [0.10, 0.035, 0.018]
     balloons_hatch_attach_span = 0.09
     balloons_hatch_half_gap = 0.085

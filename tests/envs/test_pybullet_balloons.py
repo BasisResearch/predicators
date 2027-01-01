@@ -12,7 +12,8 @@ model builds on the lift-law helpers.
 # pylint: disable=protected-access
 from __future__ import annotations
 
-from itertools import permutations
+from collections import Counter
+from itertools import combinations, permutations
 
 import numpy as np
 import pybullet as p
@@ -360,6 +361,67 @@ def test_a_high_training_level_needs_a_single_composition_test_level():
         env.dispose()
         # Later tests share an environment and read these settings.
         utils.update_config({"balloons_train_reaches_test_height": False})
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+def test_a_clear_test_level_has_one_set_that_wins_with_room(seed):
+    """Every set of the rack wins or misses by its margin, one set wins, and
+    going along the rack does not win."""
+    _, env = _make_env(seed=seed,
+                       num_train_tasks=2,
+                       balloons_centred_pull=True,
+                       balloons_side_walls=False,
+                       balloons_train_rests_identify_pulls=True,
+                       balloons_test_hides_shown_rests=True,
+                       balloons_train_reaches_test_height=True,
+                       balloons_test_clear_margins=True)
+    try:
+        racks = env._racks_of(env.get_train_tasks())
+        test = env.get_test_tasks()[0].init
+        box = int(test.get(env._box, "color"))
+        lo, hi = (test.get(env._band, f) for f in ("lo", "hi"))
+        colors = [
+            int(test.get(b, "color")) for b in env._active_balloons(test)
+        ]
+        assert len(colors) == 4
+        winners = []
+        for size in range(1, 5):
+            for chosen in {
+                    tuple(sorted(c))
+                    for c in combinations(colors, size)
+            }:
+                z = env._hang_height(box, chosen)
+                if z is None:
+                    continue
+                if lo <= z <= hi:
+                    winners.append(chosen)
+                    assert min(z - lo, hi - z) >= 0.018 - 1e-6
+                else:
+                    assert max(lo - z, z - hi) >= 0.015 - 1e-6
+        assert len(winners) == 1
+        # Training never holds the winning set on this box.
+        assert not any(b == box and not Counter(winners[0]) - Counter(rack)
+                       for b, rack in racks)
+        assert env.rests_identify_pulls(racks)
+        for order in ([0, 1, 2, 3], [3, 2, 1, 0]):
+            assert not env._run_release_sequence(test, order, settled=True).won
+        assert env.solution_subset(test) is not None
+    finally:
+        env.dispose()
+        # Later tests share an environment and read these settings.
+        utils.update_config({
+            "balloons_train_reaches_test_height": False,
+            "balloons_test_clear_margins": False
+        })
+
+
+def test_clear_margins_need_the_high_training_level():
+    """The setting is refused alone, since it would do nothing."""
+    try:
+        with pytest.raises(ValueError):
+            _make_env(balloons_test_clear_margins=True)
+    finally:
+        utils.update_config({"balloons_test_clear_margins": False})
 
 
 def test_reaching_the_ceiling_bursts_and_loses(env_module):
