@@ -120,6 +120,48 @@ def test_release_frees_a_jammed_hand(jam: Tuple[Any, State]) -> None:
     assert state.get(robot, "x") == pytest.approx(0.75, abs=0.02)
 
 
+def _hand_orientation(env: Any, state: State) -> np.ndarray:
+    """The hand's real orientation, from the joints."""
+    joints = list(state.joint_positions)  # type: ignore[attr-defined]
+    robot = env._pybullet_robot
+    return np.array(robot.forward_kinematics(joints).orientation)
+
+
+@pytest.mark.parametrize("yaw", [0.0, 0.8, -1.57])
+@pytest.mark.parametrize("shift", [0.0, 1.2, -2.0])
+def test_release_does_not_turn_the_hand(jam: Tuple[Any, State], yaw: float,
+                                        shift: float) -> None:
+    """A level hand has many (roll, wrist) pairs for one pose.
+
+    Release keeps the pose with each of them. It once read only the
+    wrist feature, and turned the hand by the roll around what it had
+    just let go of.
+    """
+    env, state = jam
+    state = _run(env, state, "Release", 0.7)
+    state = _run(env, state, "MoveTo", 0.75, 1.3, 0.6, yaw, 0.7)
+    before = _hand_orientation(env, state)
+    robot = env._robot
+
+    def same_pose(state: State) -> State:
+        # At a tilt of 90 degrees, a turn added to both is no turn.
+        state = state.copy()
+        for feature in ("roll", "wrist"):
+            state.set(robot, feature, state.get(robot, feature) + shift)
+        return state
+
+    option = {o.name: o for o in get_gt_options("pybullet_bridge")}["Release"]
+    skill = option.ground([robot], np.array([0.7], dtype=np.float32))
+    assert skill.initiable(same_pose(state))
+    for _ in range(50):
+        state = env.step(skill.policy(same_pose(state)))
+        if skill.terminal(same_pose(state)):
+            break
+    assert state.get(robot, "z") == pytest.approx(0.7, abs=0.02)
+    dot = abs(float(np.dot(before, _hand_orientation(env, state))))
+    assert 2 * np.arccos(min(1.0, dot)) < 0.1
+
+
 def test_release_does_the_same_in_a_rehearsal(jam: Tuple[Any, State]) -> None:
     """An option model's rollout of Release ends where the real one does."""
     env, state = jam
@@ -132,10 +174,18 @@ def test_release_does_the_same_in_a_rehearsal(jam: Tuple[Any, State]) -> None:
     env._set_state(state)
     env._current_observation = env._get_state()
     real = _run(env, env._get_state(), "Release", 0.7)
-    for feature in ("x", "y", "z", "fingers"):
+    # The jammed hand slides a few millimetres as the fingers open, and not
+    # by the same amount in the two.
+    for feature, tol in (("x", 0.01), ("y", 0.01), ("z", 0.005), ("fingers",
+                                                                  0.005)):
         assert after.get(env._robot, feature) == pytest.approx(real.get(
             env._robot, feature),
-                                                               abs=0.005)
+                                                               abs=tol)
+    dot = abs(
+        float(
+            np.dot(_hand_orientation(env, after), _hand_orientation(env,
+                                                                    real))))
+    assert 2 * np.arccos(min(1.0, dot)) < 0.1
 
 
 def test_move_to_can_leave_a_fixed_body_it_is_pressed_on(
