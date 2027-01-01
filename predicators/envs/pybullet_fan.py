@@ -125,6 +125,16 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
     # -------------------------------------------------------------------------
     # num_walls_per_task will be set dynamically based on train/test mode
     position_tolerance: ClassVar[float] = 0.01
+    # Where the target stands on the long training deck, against its place on
+    # the other training course.
+    train_long_deck_target_shift: ClassVar[float] = -0.06
+    # Without its fence the training course keeps clear of the fan housings
+    # by more than a ball's width. Closer than that, a housing beside a deck
+    # stops the ball like a fence. The course moves along x by this shift, and
+    # its decks end at this x and begin at this y.
+    train_open_shift: ClassVar[float] = 0.08
+    train_open_end_x: ClassVar[float] = 1.47
+    train_open_near_y: ClassVar[float] = 1.35
 
     # =========================================================================
     # DERIVED/CALCULATED VALUES
@@ -993,6 +1003,37 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
                                 evaluator=evaluator))
         return self._add_pybullet_state_to_tasks(tasks)
 
+    @staticmethod
+    def _train_course() -> Tuple[List[Tuple[float, float]], float]:
+        """The training course along x: the middle and the length of its first
+        deck, ramp and second deck, and the ramp's drop, in metres."""
+        start, ramp = CFG.fan_train_start_length, CFG.fan_train_ramp_length
+        if start == ramp == CFG.fan_train_ramp_rise == 0:
+            if CFG.fan_train_open_edges:
+                raise ValueError("Open training edges require a fan train "
+                                 "start length and ramp length")
+            return [(0.51, 0.32), (0.87, 0.40),
+                    (1.26, 0.38)], CFG.fan_ramp_rise
+        if not 0.14 <= start <= 0.50:
+            raise ValueError("Fan train start length must be in [0.14, 0.50]")
+        inset = CFG.fan_train_ball_inset
+        if inset and not 0.05 <= inset <= start - 0.05:
+            raise ValueError("Fan train ball inset must be 0 or in "
+                             "[0.05, start length - 0.05]")
+        if not 0.04 <= ramp <= 0.40:
+            raise ValueError("Fan train ramp length must be in [0.04, 0.40]")
+        rise = CFG.fan_train_ramp_rise or CFG.fan_ramp_rise
+        if not 0.0 < rise <= 0.004:
+            raise ValueError("Fan train ramp rise must be in (0, 0.004]")
+        # The fence stands at x = 0.35 and 1.45, as around the other course.
+        lo_x, hi_x = 0.35, 1.45
+        if CFG.fan_train_open_edges:
+            lo_x += PyBulletFanEnv.train_open_shift
+            hi_x = PyBulletFanEnv.train_open_end_x
+        edges = [lo_x, lo_x + start, lo_x + start + ramp, hi_x]
+        return [((lo + hi) / 2, hi - lo)
+                for lo, hi in zip(edges, edges[1:])], rise
+
     def _exposed_layout(self, initial: Dict[Object, Dict[str, float]],
                         rng: np.random.Generator,
                         transfer: bool) -> Dict[Object, Dict[str, float]]:
@@ -1064,9 +1105,8 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
                 raise ValueError(
                     "Fan ramp landing extension must be in [0, 0.10]")
             # The test course can add a second ramp and a slot to its last
-            # leg. Each ramp drops by the same rise, so the decks before the
-            # second ramp stand one rise higher and the target deck stays at
-            # table height.
+            # leg. The decks before the second ramp stand higher by its drop,
+            # so the target deck stays at table height.
             slot = CFG.fan_test_slot_width if transfer else 0.0
             ramp2 = CFG.fan_test_second_ramp_length if transfer else 0.0
             if not 0.0 <= slot <= 0.04:
@@ -1074,7 +1114,12 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
             if not 0.0 <= ramp2 <= 0.20:
                 raise ValueError(
                     "Fan test second ramp length must be in [0, 0.20]")
-            mid = self.table_height + (rise if ramp2 > 0 else 0.0)
+            rise2 = ((CFG.fan_test_second_ramp_rise or rise)
+                     if ramp2 > 0 else 0.0)
+            if not 0.0 <= rise2 <= 0.004:
+                raise ValueError(
+                    "Fan test second ramp rise must be in [0, 0.004]")
+            mid = self.table_height + rise2
             top = mid + rise
             if transfer:
                 leg_y = start_y + 0.14
@@ -1100,7 +1145,7 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
                     initial[self._platforms[4]] = dict(slab(
                         turn_x, leg_y + ramp2 / 2, 0.28, ramp2, mid, mid / 2),
                                                        rot=np.pi / 2,
-                                                       rise=rise)
+                                                       rise=rise2)
                 if length:
                     initial[self._target]["y"] = deck_y + 0.07
                 elif ramp2 > 0 or slot > 0:
@@ -1112,12 +1157,18 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
                                          "for the target deck")
                     initial[self._target]["y"] = float(
                         np.clip(target_xy[1], lo, hi))
+                ramp = (0.87, 0.40)
                 ramp_width = 0.28
             else:
-                initial[self._platforms[0]] = slab(
-                    0.51, 1.65, 0.32, 0.70, self.table_height + rise,
-                    (self.table_height + rise) / 2)
-                initial[self._platforms[1]] = slab(1.26, 1.65, 0.38, 0.70,
+                (first, ramp, second), rise = self._train_course()
+                top = self.table_height + rise
+                near_y = (self.train_open_near_y
+                          if CFG.fan_train_open_edges else 1.30)
+                ramp_y, ramp_width = (near_y + 2.00) / 2, 2.00 - near_y
+                initial[self._platforms[0]] = slab(first[0], ramp_y, first[1],
+                                                   ramp_width, top, top / 2)
+                initial[self._platforms[1]] = slab(second[0], ramp_y,
+                                                   second[1], ramp_width,
                                                    self.table_height,
                                                    self.table_height / 2)
                 initial[self._boundaries[1]] = slab(
@@ -1127,12 +1178,25 @@ class PyBulletFanEnv(PyBulletFanBaseEnv):
                     initial[self._boundaries[i]] = slab(
                         0.90, y, 1.10, 0.002, self.boundary_wall_height,
                         self.table_height + self.boundary_wall_height / 2)
-                ramp_width = 0.70
+                if CFG.fan_train_open_edges:
+                    for boundary in self._boundaries:
+                        del initial[boundary]
+                if CFG.fan_train_start_length > 0:
+                    # The ball starts in the middle of the first deck, or at
+                    # the given distance from its outer end. The target
+                    # stands far enough past the ramp for a free roll.
+                    initial[self._ball]["x"] = (first[0] - first[1] / 2 +
+                                                CFG.fan_train_ball_inset
+                                                if CFG.fan_train_ball_inset
+                                                else first[0])
+                    turn_x += self.train_long_deck_target_shift
+                    if CFG.fan_train_open_edges:
+                        turn_x += self.train_open_shift
             initial[self._platforms[3]] = dict(slab(
-                0.87, start_y if transfer else 1.65, 0.40, ramp_width, top,
-                top / 2),
+                ramp[0], start_y if transfer else ramp_y, ramp[1], ramp_width,
+                top, top / 2),
                                                rise=rise)
-            initial[self._ball]["z"] += rise * (2 if ramp2 > 0 else 1)
+            initial[self._ball]["z"] += rise + rise2
             initial[self._target]["x"] = turn_x
             if transfer and CFG.fan_test_mirror_x:
                 # Mirror the course about the midline of the left and right

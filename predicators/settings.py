@@ -1273,6 +1273,12 @@ class GlobalSettings:
     # EE yaw relative to the pushed object's yaw during Push. None (the
     # default) takes it from the robot.
     skill_push_ee_yaw_offset = None
+    # Whether a Push ends with the arm in one fixed joint posture, the one
+    # it has when a level starts. The retreat alone brings back the hand's
+    # position, not the seven joints, so how long the next skill takes
+    # depends on what the arm did before. It only acts when skills plan
+    # their motion.
+    skill_push_end_at_home_joints = False
     # Place settle-stroke preload (N): when > 0, the guarded settle ends
     # at this much support normal force instead of first touch, pressing
     # the arm's position-control sag out against the support before the
@@ -1739,11 +1745,32 @@ class GlobalSettings:
     # A second downhill ramp of this length, in metres, in front of the
     # target deck (and of the slot, when there is one).
     fan_test_second_ramp_length = 0.0
+    # The drop of that second ramp, in metres. At 0 it drops by fan_ramp_rise,
+    # like the first ramp.
+    fan_test_second_ramp_rise = 0.0
     # The length of the target deck, in metres, the same on every test level.
     # The deck then moves with the start row and the target stands 7 cm from
     # its near end. At 0 the deck ends at a fixed far edge, so its length
     # varies with the start row.
     fan_test_deck_length = 0.0
+    # The training course with a short first deck, a short ramp and a long
+    # second deck, inside the same fence: the lengths of the first deck and
+    # of the ramp, in metres. The second deck fills the rest, and the target
+    # stands near its middle. Set both, or leave both at 0 for the course with a
+    # 0.32 m first deck, a 0.40 m ramp and a 0.38 m second deck. The test
+    # course does not depend on them.
+    fan_train_start_length = 0.0
+    fan_train_ramp_length = 0.0
+    # The drop of that short training ramp, in metres. At 0 it drops by
+    # fan_ramp_rise, like the ramps of the test course.
+    fan_train_ramp_rise = 0.0
+    # Leave out the fence around the training course, so a ball that overshoots
+    # falls, as on the test course. The test course does not depend on it.
+    fan_train_open_edges = False
+    # How far the ball starts from the outer end of that first deck, in metres.
+    # At 0 it starts in the middle. A long first deck with the ball near its
+    # outer end gives a long level roll before the ramp.
+    fan_train_ball_inset = 0.0
     # Mirror the test course left to right: its first ramp then descends
     # toward -x, the opposite of the training level's ramp.
     fan_test_mirror_x = False

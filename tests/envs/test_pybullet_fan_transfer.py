@@ -8,8 +8,10 @@ import pytest
 from predicators import utils
 from predicators.code_sim_learning.base_simulator import base_simulator_class
 from predicators.code_sim_learning.commands import ApplyForce
+from predicators.code_sim_learning.config import SysIdConfig
 from predicators.envs.pybullet_fan import PyBulletFanEnv
 from predicators.ground_truth_models import augment_task_with_helper_objects
+from predicators.observation_noise import ObservationNoise
 from predicators.run.episode import EpisodeRunner, EpisodeState
 from predicators.settings import CFG
 from predicators.structs import Action
@@ -87,6 +89,375 @@ def test_launch_target_pad_slows_the_ball_no_more_than_the_deck():
                 {_contact(env._target.id)}
     finally:
         p.disconnect(client)
+
+
+def _general_fan_env(setting):
+    """The Fan env of one general-skills setting, with both levels made."""
+    config = next(
+        iter(
+            generate_run_configs("empiric/benchmark.yaml",
+                                 batch_seeds=True,
+                                 envs=[setting],
+                                 approaches=["from_assets_opus"])))
+    flags = {
+        key: utils.string_to_python_object(str(value))
+        for key, value in config.flags.items() if key.startswith("fan_")
+    }
+    utils.reset_config(
+        dict(flags,
+             env=config.env,
+             seed=0,
+             num_train_tasks=1,
+             num_test_tasks=1))
+    env = PyBulletFanEnv(use_gui=False)
+    return env, env.get_train_tasks()[0].init, env.get_test_tasks()[0].init
+
+
+def _features(state):
+    return {o.name: np.asarray(state[o]) for o in state}
+
+
+def test_long_training_deck_leaves_the_test_level_alone():
+    """The long-deck setting changes the training decks, ramp, ball and target,
+    inside the same fence, and nothing on the test level."""
+    old_env, old_train, old_test = _general_fan_env("fan_v3_general")
+    p.disconnect(old_env._physics_client_id)
+    env, train, test = _general_fan_env("fan_v4_general")
+    try:
+        before, after = _features(old_test), _features(test)
+        assert before.keys() == after.keys()
+        for name, values in before.items():
+            assert np.array_equal(values, after[name]), name
+        before, after = _features(old_train), _features(train)
+        moved = {n for n in before if not np.allclose(before[n], after[n])}
+        assert moved == {
+            "platform_0", "platform_1", "ramp_0", "ball", "target"
+        }
+        by_name = {o.name: o for o in train}
+
+        def _span(name):
+            x, length = (train.get(by_name[name], f) for f in ("x", "x_len"))
+            return x - length / 2, x + length / 2
+
+        first, ramp, second = map(_span,
+                                  ("platform_0", "ramp_0", "platform_1"))
+        assert np.isclose(first[1], ramp[0])
+        assert np.isclose(ramp[1], second[0])
+        assert np.isclose(first[1] - first[0], 0.16)
+        assert second[1] - second[0] > 0.8
+        target_x = train.get(by_name["target"], "x")
+        assert target_x - second[0] > 0.4
+        # A ball that leans on the far fence is a long roll from the target.
+        assert second[1] - env.ball_radius - target_x > 0.2
+    finally:
+        p.disconnect(env._physics_client_id)
+
+
+def test_short_push_ends_in_a_long_roll_on_the_long_training_deck():
+    """On the long deck a short push takes the ball over the ramp, without a
+    hop, and it then rolls freely for a long way and rests short of the
+    fence."""
+    env, _, _ = _general_fan_env("fan_v4_general")
+    client = env._physics_client_id
+    try:
+        state = env.reset("train", 0).copy()
+        ramp = next(o for o in state if o.type.name == "ramp")
+        ramp_end = state.get(ramp, "x") + state.get(ramp, "x_len") / 2
+        deck = env.table_height + env.ball_radius
+        state.set(env._switches[0], "is_on", 1.0)
+        for _ in range(28):
+            state = env.simulate(state, _noop(state))
+        state = state.copy()
+        state.set(env._switches[0], "is_on", 0.0)
+        xs = [state.get(env._ball, "x")]
+        for _ in range(330):
+            state = env.simulate(state, _noop(state))
+            xs.append(state.get(env._ball, "x"))
+            if xs[-1] > ramp_end:
+                assert abs(state.get(env._ball, "z") - deck) < 2e-4
+        assert xs[-1] - ramp_end > 0.4
+        assert abs(xs[-1] - xs[-20]) < 1e-3
+        assert max(xs) < 1.45 + env.ramp_scene_x_offset - env.ball_radius
+    finally:
+        p.disconnect(client)
+
+
+def test_open_training_edges_leave_the_test_level_alone():
+    """Without its fence the training course keeps its ball, ramp and target at
+    the same distances, and nothing changes on the test level."""
+    old_env, old_train, old_test = _general_fan_env("fan_v4_general")
+    p.disconnect(old_env._physics_client_id)
+    env, train, test = _general_fan_env("fan_v5_general")
+    try:
+        before, after = _features(old_test), _features(test)
+        assert before.keys() == after.keys()
+        for name, values in before.items():
+            assert np.array_equal(values, after[name]), name
+        before, after = _features(old_train), _features(train)
+        assert not [n for n in after if n.startswith("boundary")]
+        assert {n
+                for n in before if n not in after} == {
+                    "boundary_left", "boundary_right", "boundary_down",
+                    "boundary_up"
+                }
+        old, new = ({o.name: o for o in s} for s in (old_train, train))
+        for name in ("ball", "platform_0", "ramp_0", "target"):
+            assert np.isclose(
+                train.get(new[name], "x") - old_train.get(old[name], "x"),
+                env.train_open_shift)
+        for name in ("ball", "target"):
+            assert train.get(new[name], "y") == old_train.get(old[name], "y")
+    finally:
+        p.disconnect(env._physics_client_id)
+
+
+def test_fan_v6_changes_only_the_position_noise():
+    """fan_v6_general is fan_v5_general with 2 mm of position noise, for both
+    agents, and the text for the agents and the fit's scale follow it."""
+    for agent in ("from_assets_opus", "direct_opus"):
+        old, new = (next(
+            iter(
+                generate_run_configs("empiric/benchmark.yaml",
+                                     batch_seeds=True,
+                                     envs=[setting],
+                                     approaches=[agent]))).flags
+                    for setting in ("fan_v5_general", "fan_v6_general"))
+        assert {
+            k
+            for k in old.keys() | new.keys() if old.get(k) != new.get(k)
+        } == {"continual_obs_noise_position"}
+        assert new["continual_obs_noise_position"] == 0.002
+        utils.reset_config({
+            key: value
+            for key, value in new.items()
+            if key.startswith("continual_obs_noise")
+        })
+        noise = ObservationNoise.from_cfg()
+        assert "positions (x, y, z) sigma 0.002 m" in noise.describe()
+        fit_noise = SysIdConfig.from_cfg().observation_noise
+        assert fit_noise is not None and fit_noise.position == 0.002
+
+
+def test_fan_v7_gives_a_long_level_roll_before_a_smaller_drop():
+    """fan_v7_general keeps the test level, the ball and the target of
+    fan_v6_general.
+
+    Only the training decks and ramp differ, and a short push now rolls
+    and stops before the ramp.
+    """
+    old_env, old_train, old_test = _general_fan_env("fan_v6_general")
+    p.disconnect(old_env._physics_client_id)
+    env, train, test = _general_fan_env("fan_v7_general")
+    try:
+        before, after = _features(old_test), _features(test)
+        assert before.keys() == after.keys()
+        for name, values in before.items():
+            assert np.array_equal(values, after[name]), name
+        before, after = _features(old_train), _features(train)
+        assert before.keys() == after.keys()
+        moved = {n for n in before if not np.allclose(before[n], after[n])}
+        assert moved == {"platform_0", "platform_1", "ramp_0", "ball"}
+        old, new = ({o.name: o for o in s} for s in (old_train, train))
+        for name in ("x", "y"):
+            assert np.isclose(train.get(new["ball"], name),
+                              old_train.get(old["ball"], name))
+        ramp_start = (train.get(new["ramp_0"], "x") -
+                      train.get(new["ramp_0"], "x_len") / 2)
+        assert np.isclose(ramp_start - train.get(new["ball"], "x"), 0.34)
+        assert np.isclose(train.get(new["ramp_0"], "rise"), 0.0005)
+        state = env.reset("train", 0).copy()
+        height = state.get(env._ball, "z")
+        state.set(env._switches[0], "is_on", 1.0)
+        for _ in range(30):
+            state = env.simulate(state, _noop(state))
+        state = state.copy()
+        state.set(env._switches[0], "is_on", 0.0)
+        for _ in range(150):
+            state = env.simulate(state, _noop(state))
+        rolled = state.get(env._ball, "x") - train.get(new["ball"], "x")
+        assert 0.1 < rolled < 0.3
+        assert abs(state.get(env._ball, "z") - height) < 2e-4
+    finally:
+        p.disconnect(env._physics_client_id)
+
+
+def test_fan_v8_removes_the_slot_and_lowers_the_second_ramp():
+    """fan_v8_general keeps the training level of fan_v7_general.
+
+    On the test level the target deck touches the second ramp, which
+    drops 1.8 mm, and a ball that comes slowly over that ramp against
+    the brake fan stays on the deck.
+    """
+    old_env, old_train, old_test = _general_fan_env("fan_v7_general")
+    p.disconnect(old_env._physics_client_id)
+    env, train, test = _general_fan_env("fan_v8_general")
+    try:
+        before, after = _features(old_train), _features(train)
+        assert before.keys() == after.keys()
+        for name, values in before.items():
+            assert np.array_equal(values, after[name]), name
+        before, after = _features(old_test), _features(test)
+        assert before.keys() == after.keys()
+        moved = {n for n in before if not np.allclose(before[n], after[n])}
+        assert moved == {
+            "platform_0", "platform_1", "platform_2", "ramp_0", "ramp_1",
+            "ball", "target"
+        }
+        objs = {o.name: o for o in test}
+        ramp, deck = objs["ramp_1"], objs["platform_2"]
+        near = test.get(deck, "y") - test.get(deck, "y_len") / 2
+        far = near + test.get(deck, "y_len")
+        assert np.isclose(
+            test.get(ramp, "y") + test.get(ramp, "y_len") / 2, near)
+        assert np.isclose(test.get(deck, "y_len"), 0.2)
+        assert np.isclose(test.get(ramp, "rise"), 0.0018)
+        assert np.isclose(test.get(objs["ramp_0"], "rise"), 0.003)
+        assert np.isclose(test.get(objs["target"], "y"), near + 0.07)
+        state = env.reset("test", 0).copy()
+        top = near - test.get(ramp, "y_len")
+        state.set(env._ball, "x", test.get(deck, "x"))
+        state.set(env._ball, "y", top + 0.001)
+        state.set(env._ball, "z", env.table_height + 0.0018 + env.ball_radius)
+        state.set(env._switches[3], "is_on", 1.0)
+        farthest = top
+        for _ in range(80):
+            state = env.simulate(state, _noop(state))
+            farthest = max(farthest, state.get(env._ball, "y"))
+        assert near + 0.07 < farthest < far
+        assert state.get(env._ball, "z") > env.table_height
+    finally:
+        p.disconnect(env._physics_client_id)
+
+
+def test_fan_v9_gives_a_training_ramp_as_steep_as_the_test_ramp():
+    """fan_v9_general keeps the test level of fan_v8_general.
+
+    On the training level the ball still has a level stretch to roll and
+    stop on. Past it, a 30 cm ramp with the slope of the first test ramp
+    speeds the ball up, and both decks and the target stay in reach.
+    """
+    old_env, old_train, old_test = _general_fan_env("fan_v8_general")
+    p.disconnect(old_env._physics_client_id)
+    env, train, test = _general_fan_env("fan_v9_general")
+    try:
+        before, after = _features(old_test), _features(test)
+        assert before.keys() == after.keys()
+        for name, values in before.items():
+            assert np.array_equal(values, after[name]), name
+        before, after = _features(old_train), _features(train)
+        assert before.keys() == after.keys()
+        moved = {n for n in before if not np.allclose(before[n], after[n])}
+        assert moved == {"platform_0", "platform_1", "ramp_0", "ball"}
+        old, new = ({o.name: o for o in s} for s in (old_train, train))
+        for name in ("x", "y"):
+            assert np.isclose(train.get(new["ball"], name),
+                              old_train.get(old["ball"], name))
+        ramp, deck = new["ramp_0"], new["platform_1"]
+        length, rise = train.get(ramp, "x_len"), train.get(ramp, "rise")
+        top = train.get(ramp, "x") - length / 2
+        start = train.get(new["ball"], "x")
+        assert np.isclose(length, 0.3)
+        assert np.isclose(top - start, 0.26)
+        test_ramp = {o.name: o for o in test}["ramp_0"]
+        assert np.isclose(
+            rise / length,
+            test.get(test_ramp, "rise") / test.get(test_ramp, "x_len"))
+        near = train.get(deck, "x") - train.get(deck, "x_len") / 2
+        assert np.isclose(near, top + length)
+        assert train.get(new["target"], "x") > near + 0.04
+        rolled, speeds = {}, {}
+        for steps in (30, 45):
+            state = env.reset("train", 0).copy()
+            state.set(env._switches[0], "is_on", 1.0)
+            places = [start]
+            for k in range(100):
+                if k == steps:
+                    state = state.copy()
+                    state.set(env._switches[0], "is_on", 0.0)
+                state = env.simulate(state, _noop(state))
+                places.append(state.get(env._ball, "x"))
+            rolled[steps] = places[-1] - start
+            speeds[steps] = np.diff(places)
+        # A short push stops on the level. A longer one speeds up on the ramp
+        # with every fan off.
+        assert 0.1 < rolled[30] < 0.26
+        assert speeds[30][-1] < 1e-4
+        assert rolled[45] > 0.3
+        assert speeds[45][-1] > speeds[45][60:].min() + 1e-4
+    finally:
+        p.disconnect(env._physics_client_id)
+
+
+@pytest.mark.parametrize("name, value", [("start_length", 0.6),
+                                         ("ball_inset", 0.4),
+                                         ("ball_inset", 0.01)])
+def test_training_ball_must_start_on_the_first_deck(name, value):
+    """A first deck that is too long, or a ball at or past its end, is an
+    error."""
+    flags = {"start_length": 0.42, "ball_inset": 0.08, name: value}
+    utils.reset_config({
+        "env": "pybullet_fan",
+        "fan_train_ramp_length": 0.05,
+        **{f"fan_train_{k}": v
+           for k, v in flags.items()}
+    })
+    with pytest.raises(ValueError, match="Fan train"):
+        PyBulletFanEnv._train_course()
+
+
+@pytest.mark.parametrize("side", range(4))
+def test_ball_falls_off_every_open_training_edge(side):
+    """No fan housing beside a deck stops the ball, and a fall ends the episode
+    as a loss."""
+    env, _, _ = _general_fan_env("fan_v5_general")
+    evaluator = env.get_train_tasks()[0].evaluator
+    assert evaluator is not None
+    dx, dy = [(1, 0), (-1, 0), (0, 1), (0, -1)][side]
+    try:
+        start = env.reset("train", 0).copy()
+        decks = [o for o in start if o.type.name == "platform"]
+        spans = {}
+        for axis in "xy":
+            ends = [(start.get(o, axis) - start.get(o, axis + "_len") / 2,
+                     start.get(o, axis) + start.get(o, axis + "_len") / 2)
+                    for o in decks]
+            spans[axis] = min(e[0] for e in ends), max(e[1] for e in ends)
+        inset = env.ball_radius
+        along = "y" if dx else "x"
+        low, high = spans[along]
+        for place in np.linspace(low + inset, high - inset, 5):
+            state = start.copy()
+            axis, sign = ("x", dx) if dx else ("y", dy)
+            edge = spans[axis][1 if sign > 0 else 0]
+            state.set(env._ball, axis, edge - sign * inset)
+            state.set(env._ball, along, place)
+            state.set(env._ball, "z", 0.442)
+            state.set(env._switches[side], "is_on", 1.0)
+            for _ in range(120):
+                state = env.simulate(state, _noop(state))
+                if evaluator.lost(state):
+                    break
+            assert evaluator.lost(state), (axis, sign, place)
+            assert evaluator.terminated(state)
+    finally:
+        p.disconnect(env._physics_client_id)
+
+
+def test_open_training_edges_need_the_short_course():
+    """The open course is laid out for the short deck and ramp only."""
+    utils.reset_config({"env": "pybullet_fan", "fan_train_open_edges": True})
+    with pytest.raises(ValueError):
+        PyBulletFanEnv._train_course()
+
+
+@pytest.mark.parametrize("name,value", [("fan_train_start_length", 0.16),
+                                        ("fan_train_ramp_length", 0.05),
+                                        ("fan_train_ramp_rise", 0.002)])
+def test_half_set_training_course_is_refused(name, value):
+    """The short deck and the short ramp come together or not at all."""
+    utils.reset_config({"env": "pybullet_fan", name: value})
+    with pytest.raises(ValueError):
+        PyBulletFanEnv._train_course()
 
 
 @pytest.fixture(name="env", params=[False, True], ids=["r1", "inertial"])
