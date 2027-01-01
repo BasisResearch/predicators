@@ -681,6 +681,23 @@ def create_place_skill(
                       base_mode="home").build()
 
 
+def _level_yaw(state: State, robot: Object, cfg: SkillConfig) -> float:
+    """The yaw of the level hand pose that is nearest to the hand's pose.
+
+    Every move puts the hand at roll 0 and tilt ``robot_init_tilt``. At
+    a tilt of 90 degrees the Euler angles of one pose are not unique,
+    and the roll and wrist features can hold any split of the hand's
+    turn between them. The wrist feature alone is then not the yaw, and
+    a move to it turns the hand by the roll.
+    """
+    hand = p.getQuaternionFromEuler(
+        [state.get(robot, feature) for feature in ("roll", "tilt", "wrist")])
+    level = p.getQuaternionFromEuler([0, cfg.robot_init_tilt, 0])
+    _, back = p.invertTransform((0, 0, 0), level)
+    _, turn = p.multiplyTransforms((0, 0, 0), hand, (0, 0, 0), back)
+    return float(2 * np.arctan2(turn[2], turn[3]))
+
+
 def create_release_skill(
     name: str,
     types: Sequence[Type],
@@ -704,11 +721,10 @@ def create_release_skill(
         params: Array,
         cfg: SkillConfig,
     ) -> Tuple[float, float, float, float]:
-        del cfg
         robot = objects[0]
         z = state.get(robot, "z")
         return (state.get(robot, "x"), state.get(robot, "y"),
-                max(z, float(params[0])), state.get(robot, "wrist"))
+                max(z, float(params[0])), _level_yaw(state, robot, cfg))
 
     return PhaseSkill(name,
                       types,
