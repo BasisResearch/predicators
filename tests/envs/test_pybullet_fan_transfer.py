@@ -329,6 +329,65 @@ def test_fan_v8_removes_the_slot_and_lowers_the_second_ramp():
         p.disconnect(env._physics_client_id)
 
 
+def test_fan_v9_gives_a_training_ramp_as_steep_as_the_test_ramp():
+    """fan_v9_general keeps the test level of fan_v8_general.
+
+    On the training level the ball still has a level stretch to roll and
+    stop on. Past it, a 30 cm ramp with the slope of the first test ramp
+    speeds the ball up, and both decks and the target stay in reach.
+    """
+    old_env, old_train, old_test = _general_fan_env("fan_v8_general")
+    p.disconnect(old_env._physics_client_id)
+    env, train, test = _general_fan_env("fan_v9_general")
+    try:
+        before, after = _features(old_test), _features(test)
+        assert before.keys() == after.keys()
+        for name, values in before.items():
+            assert np.array_equal(values, after[name]), name
+        before, after = _features(old_train), _features(train)
+        assert before.keys() == after.keys()
+        moved = {n for n in before if not np.allclose(before[n], after[n])}
+        assert moved == {"platform_0", "platform_1", "ramp_0", "ball"}
+        old, new = ({o.name: o for o in s} for s in (old_train, train))
+        for name in ("x", "y"):
+            assert np.isclose(train.get(new["ball"], name),
+                              old_train.get(old["ball"], name))
+        ramp, deck = new["ramp_0"], new["platform_1"]
+        length, rise = train.get(ramp, "x_len"), train.get(ramp, "rise")
+        top = train.get(ramp, "x") - length / 2
+        start = train.get(new["ball"], "x")
+        assert np.isclose(length, 0.3)
+        assert np.isclose(top - start, 0.26)
+        test_ramp = {o.name: o for o in test}["ramp_0"]
+        assert np.isclose(
+            rise / length,
+            test.get(test_ramp, "rise") / test.get(test_ramp, "x_len"))
+        near = train.get(deck, "x") - train.get(deck, "x_len") / 2
+        assert np.isclose(near, top + length)
+        assert train.get(new["target"], "x") > near + 0.04
+        rolled, speeds = {}, {}
+        for steps in (30, 45):
+            state = env.reset("train", 0).copy()
+            state.set(env._switches[0], "is_on", 1.0)
+            places = [start]
+            for k in range(100):
+                if k == steps:
+                    state = state.copy()
+                    state.set(env._switches[0], "is_on", 0.0)
+                state = env.simulate(state, _noop(state))
+                places.append(state.get(env._ball, "x"))
+            rolled[steps] = places[-1] - start
+            speeds[steps] = np.diff(places)
+        # A short push stops on the level. A longer one speeds up on the ramp
+        # with every fan off.
+        assert 0.1 < rolled[30] < 0.26
+        assert speeds[30][-1] < 1e-4
+        assert rolled[45] > 0.3
+        assert speeds[45][-1] > speeds[45][60:].min() + 1e-4
+    finally:
+        p.disconnect(env._physics_client_id)
+
+
 @pytest.mark.parametrize("name, value", [("start_length", 0.6),
                                          ("ball_inset", 0.4),
                                          ("ball_inset", 0.01)])
