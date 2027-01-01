@@ -9,6 +9,7 @@ import pybullet as p
 import pytest
 
 from predicators import utils
+from predicators.agent_sdk import play_prompts
 from predicators.agent_sdk.sandbox_setup import trajectories_path
 from predicators.approaches import create_approach
 from predicators.envs import create_new_env
@@ -335,6 +336,8 @@ def test_direct_agent_plays_from_frames(tmp_path: Any) -> None:
     prompt = approach._play_system_prompt()
     assert "rgbd_tools.py" in prompt and "__" not in prompt
     assert "You choose which features to use" in prompt
+    assert "Depth noise has a sigma of about 2.7 mm at one metre" in prompt
+    assert "  Pixels at the edges of objects often have no reading." in prompt
 
 
 def test_a_wet_glue_patch_can_carry_its_blocks_mask_id(tmp_path: Any) -> None:
@@ -413,3 +416,20 @@ def test_a_glue_patch_can_fade_in_before_the_face_is_wet(
     assert (_shot(0.4)["rgb"] == second["rgb"]).all()
     # A value that returns to zero takes the patch away again.
     assert (_shot(0.0)["rgb"] == dry["rgb"]).all()
+
+
+@pytest.mark.parametrize("noise, dropout", [(0.0, 0.0), (0.0, 0.5),
+                                            (0.002, 0.0)])
+def test_the_prompt_tells_of_the_depth_errors_the_run_has(
+        tmp_path: Any, noise: float, dropout: float) -> None:
+    """The depth noise and the lost edge readings are each named only when the
+    cameras have them."""
+    _config(tmp_path,
+            **_SMALL,
+            continual_rgbd_depth_noise=noise,
+            continual_rgbd_edge_dropout=dropout)
+    text = play_prompts._depth_noise_lines()
+    assert ("Depth noise has a sigma of about 2 mm" in text) == (noise > 0)
+    assert ("Depth has no noise" in text) == (noise == 0)
+    assert ("Pixels at the edges" in text) == (dropout > 0)
+    assert text.startswith("- ") and "__" not in text
