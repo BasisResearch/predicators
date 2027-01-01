@@ -409,6 +409,16 @@ def _render(env: BaseEnv) -> Optional[np.ndarray]:
     return np.asarray(frames[0])
 
 
+def _recorded_verdict(end: str) -> Optional[Tuple[EpisodeState, str]]:
+    """The state and the reason that an episode's recorded end stands for, or
+    None when the run did not judge the episode."""
+    if end == "win":
+        return EpisodeState.WIN, ""
+    if end.startswith("game_over:"):
+        return EpisodeState.GAME_OVER, end.split(":", 1)[1]
+    return None
+
+
 def iter_level_frames(env: BaseEnv, card: RunCard, level: LevelCard,
                       episodes: Sequence[EpisodeRecord], stride: int,
                       hold: int) -> Iterator[Tuple[np.ndarray, int]]:
@@ -430,8 +440,9 @@ def iter_level_frames(env: BaseEnv, card: RunCard, level: LevelCard,
     level_steps = 0
     level_resets = 0
     # How the scorecard says each episode ended ("game_over:<reason>",
-    # "win", "reset", "in_progress"), for a game over the replay's
-    # runner does not raise itself.
+    # "win", "reset", "in_progress"). The run's own verdict is the one to
+    # show: the replayed actions carry no skill labels, so an evaluator
+    # that reads them can judge the replay differently.
     recorded_end = {rec.index: rec.end for rec in level.episodes}
     try:
         for ep in episodes:
@@ -444,6 +455,7 @@ def iter_level_frames(env: BaseEnv, card: RunCard, level: LevelCard,
             def label(step: int,
                       banner: str = "",
                       color: Tuple[int, int, int] = PANEL_ACCENT,
+                      verdict: Optional[Tuple[EpisodeState, str]] = None,
                       ep: EpisodeRecord = ep) -> FrameLabel:
                 inv = ep.invocation_at(step)
                 ended = None
@@ -451,6 +463,8 @@ def iter_level_frames(env: BaseEnv, card: RunCard, level: LevelCard,
                     # Between invocations: show the one that just ended.
                     ended = ep.invocation_at(step - 1)
                 cur = inv if inv is not None else ended
+                state, reason = verdict or (runner.episode_state,
+                                            runner.reason)
                 return FrameLabel(
                     env=card.env,
                     arm=card.arm,
@@ -473,8 +487,8 @@ def iter_level_frames(env: BaseEnv, card: RunCard, level: LevelCard,
                     run_resets=run_resets_before + level_resets,
                     reset_cost=reset_cost,
                     resets_allowed=resets_allowed,
-                    state=runner.episode_state.value,
-                    reason=runner.reason,
+                    state=state.value,
+                    reason=reason,
                     banner=banner,
                     banner_color=color,
                 )
@@ -513,24 +527,19 @@ def iter_level_frames(env: BaseEnv, card: RunCard, level: LevelCard,
                 render = _render(level_env)
                 if render is None:
                     continue
-                if outcome.state is EpisodeState.WIN:
-                    yield compose_frame(render,
-                                        label(i, "LEVEL WON",
-                                              PANEL_GOOD)), 2 * hold
-                elif outcome.state is EpisodeState.GAME_OVER:
+                verdict = (outcome.state, outcome.reason)
+                if i + 1 == n:
+                    verdict = _recorded_verdict(recorded_end.get(
+                        ep.index, "")) or verdict
+                if verdict[0] is EpisodeState.WIN:
+                    yield compose_frame(
+                        render, label(i, "LEVEL WON", PANEL_GOOD,
+                                      verdict)), 2 * hold
+                elif verdict[0] is EpisodeState.GAME_OVER:
                     yield compose_frame(
                         render,
-                        label(i, f"GAME OVER: {outcome.reason}",
-                              PANEL_BAD)), 2 * hold
-                elif i + 1 == n and recorded_end.get(
-                        ep.index, "").startswith("game_over:"):
-                    # A recording made under an episode horizon the
-                    # current run has none of: the runner replays past
-                    # it, the scorecard still says how the episode ended.
-                    reason = recorded_end[ep.index].split(":", 1)[1]
-                    yield compose_frame(
-                        render, label(i, f"GAME OVER: {reason}",
-                                      PANEL_BAD)), 2 * hold
+                        label(i, f"GAME OVER: {verdict[1]}", PANEL_BAD,
+                              verdict)), 2 * hold
                 else:
                     yield compose_frame(render, label(i)), 1
     finally:
