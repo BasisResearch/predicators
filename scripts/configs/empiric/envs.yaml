@@ -940,6 +940,32 @@ ENVS:
       balloons_test_hides_shown_rests: true
       balloons_side_walls: false
       balloons_train_reaches_test_height: true
+  # balloons_v5_general whose test level has one winning set of colours, which
+  # wins with room to spare, and no other set that misses narrowly.
+  balloons_v6_general:
+    NAME: pybullet_balloons
+    SKIP: true
+    FLAGS:
+      skill_library: general
+      # Every Push ends in one arm posture, so the same press takes the same time.
+      skill_push_end_at_home_joints: true
+      max_initial_demos: 0
+      horizon: 1500
+      sesame_check_expected_atoms: false
+      pybullet_birrt_path_subsample_ratio: 2
+      balloons_require_jam_decoy: false
+      balloons_goal_dwell_steps: 25
+      continual_obs_noise_position: 0.01
+      continual_obs_noise_orientation: 0.02
+      continual_obs_noise_scalar: 0.0
+      continual_steps_per_level: 5000
+      num_train_tasks: 2
+      balloons_centred_pull: true
+      balloons_train_rests_identify_pulls: true
+      balloons_test_hides_shown_rests: true
+      balloons_side_walls: false
+      balloons_train_reaches_test_height: true
+      balloons_test_clear_margins: true
   boil_v4_general:
     NAME: pybullet_boil
     SKIP: true

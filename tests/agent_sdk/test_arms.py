@@ -187,10 +187,11 @@ def test_baselines() -> None:
 
 @pytest.mark.parametrize("name", [
     "domino_turn_v2_general", "balance2_v2_general", "balloons_general",
-    "boil_v5_general", "fan_v3_general", "fan_v4_general", "fan_v5_general",
-    "balloons_v2_general", "balloons_v3_general", "balloons_v4_general",
-    "balloons_v5_general", "boil_v6_general", "fan_v6_general",
-    "fan_v7_general", "bridge_general"
+    "boil_v5_general", "fan_v3_general", "balloons_v2_general",
+    "balloons_v3_general", "balloons_v4_general", "balloons_v5_general",
+    "balloons_v6_general", "boil_v7_general", "fan_v4_general",
+    "fan_v5_general", "fan_v6_general", "fan_v7_general", "fan_v8_general",
+    "fan_v9_general"
 ])
 def test_empiric_and_direct_launch_with_the_same_flags(name: str) -> None:
     """A launch gives both agents the same flags, and those with the arm tables
