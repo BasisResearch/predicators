@@ -12,7 +12,7 @@ from predicators.envs import create_new_env
 from predicators.envs.pybullet_boil import PyBulletBoilEnv
 from predicators.observation_belief import belief_draw, change_point_belief
 from predicators.observation_noise import ObservationNoise
-from predicators.structs import Object, State, TaskEvaluator
+from predicators.structs import Action, Object, State, TaskEvaluator
 
 
 def _make_env(**flags: Any) -> PyBulletBoilEnv:
@@ -88,6 +88,64 @@ def test_water_with_no_jug_under_it_loses_the_level(
     assert not evaluator.lost(state)
     _pour(env, state, 1, monkeypatch)
     assert evaluator.lost(state)
+
+
+def _lay_down(env: PyBulletBoilEnv, water: float, angle: float) -> State:
+    """Lean a jug on the table by ``angle``, with ``water`` in it, and step
+    once with the arm still."""
+    state = env.reset("train", 0).copy()
+    jug = next(o for o in state if o.type.name == "jug")
+    state.set(jug, "water_volume", water)
+    env._set_state(state)
+    body = next(j for j in env._jugs if j.name == jug.name).id
+    pos, _ = p.getBasePositionAndOrientation(
+        body, physicsClientId=env._physics_client_id)
+    p.resetBasePositionAndOrientation(body, (pos[0], pos[1], pos[2] + 0.02),
+                                      p.getQuaternionFromEuler((angle, 0, 0)),
+                                      physicsClientId=env._physics_client_id)
+    joints = np.array(env._pybullet_robot.get_joints(), dtype=np.float32)
+    return env.step(Action(joints))
+
+
+@pytest.mark.parametrize("water, angle, spills", [(0.5, np.pi / 2, True),
+                                                  (0.0, np.pi / 2, False),
+                                                  (0.5, 0.2, False)])
+def test_a_jug_of_water_that_tips_over_spills(strict: Tuple[PyBulletBoilEnv,
+                                                            TaskEvaluator],
+                                              water: float, angle: float,
+                                              spills: bool) -> None:
+    """Water in a jug on its side is spilled, which loses the level.
+
+    An empty jug on its side spills nothing, and neither does a jug of
+    water that only leans.
+    """
+    env, evaluator = strict
+    after = _lay_down(env, water, angle)
+    assert (after.get(env._faucet, "spilled_level") > 0.0) == spills
+    assert evaluator.lost(after) == spills
+
+
+def test_a_tipped_jug_spills_with_no_grace_steps() -> None:
+    """The grace steps are for the faucet's overflow only."""
+    env = _make_env(boil_spill_grace_steps=20, boil_spill_loses_level=True)
+    after = _lay_down(env, 0.5, np.pi / 2)
+    assert after.get(env._faucet, "spilled_level") > 0.0
+    p.disconnect(env._physics_client_id)
+
+
+def test_a_jug_that_leans_in_the_hand_spills_nothing(
+        strict: Tuple[PyBulletBoilEnv,
+                      TaskEvaluator], monkeypatch: pytest.MonkeyPatch) -> None:
+    """A held jug can swing in the grasp, and the rule leaves it out."""
+    env, _ = strict
+    monkeypatch.setattr(env, "_jug_is_tipped", lambda _: True)
+    state = env.reset("train", 0).copy()
+    jug = next(o for o in state if o.type.name == "jug")
+    state.set(jug, "water_volume", 0.5)
+    for held, spills in ((1.0, False), (0.0, True)):
+        state.set(jug, "is_held", held)
+        env._handle_tipped_jugs(state)
+        assert (state.get(env._faucet, "spilled_level") > 0.0) == spills
 
 
 def test_the_goal_states_the_rules_that_are_on() -> None:

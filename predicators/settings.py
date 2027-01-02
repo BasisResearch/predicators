@@ -1888,7 +1888,7 @@ class GlobalSettings:
     # Overflow steps that spill nothing: the water that runs over a full jug
     # or onto the table shows up as a spill only after this many steps in
     # all. They are shared by every jug of the level. With 0 the first drop
-    # counts.
+    # counts. A jug with water in it that tips over spills at once.
     boil_spill_grace_steps = 20
     # End the level as lost at the first spill. When False, the level goes
     # on after a spill, although its goal can no longer be met.
