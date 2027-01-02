@@ -142,6 +142,7 @@ class BoilOracle(PyBulletBoilEnv):
     def _domain_specific_step(self) -> None:
         """Use the current environment's complete effect ordering."""
         state = self._get_state()
+        self._handle_tipped_jugs(state)
         self._handle_faucet_logic(state)
         self._handle_heating_logic(state)
         self._update_liquid_colors(state)

@@ -76,7 +76,8 @@ class BoilJugEvaluator(TaskEvaluator):
                          f"{100 * CFG.boil_jug_break_drop:g} cm breaks, and "
                          "a broken jug loses the level.")
         if CFG.boil_spill_loses_level:
-            rules.append("Any spilled water loses the level.")
+            rules.append("Any spilled water loses the level. Water also "
+                         "spills from a jug that tips over.")
         return " ".join(rules)
 
 
@@ -88,7 +89,8 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
     - Jugs can be placed on burners to heat water toward a red color.
     - Each burner and the faucet has a corresponding switch that can be toggled.
     - Spillage occurs if there is no jug under the faucet while
-      the faucet is on.
+      the faucet is on, if a full jug stays under it, or if a jug with
+      water in it tips over.
 
     Subclass of the observable sim core (see
     :mod:`predicators.envs.pybullet_boil_base`); this class adds the
@@ -118,6 +120,9 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
     # A jug that moves slower than this, in metres per second, is at rest
     # for the rule of CFG.boil_jug_breaks_on_fall.
     _jug_rest_speed: ClassVar[float] = 0.05
+    # A jug that leans further than this from upright, in radians, has
+    # tipped over, and the water in it spills unless the robot holds it.
+    jug_tipped_angle: ClassVar[float] = np.pi / 4
     # Half the room one jug needs along the shelf.
     shelf_jug_clearance: ClassVar[float] = 0.06
     jug_sample_x_margin: ClassVar[float] = 0.05
@@ -256,7 +261,7 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
         # was last held or at rest, by jug name.
         self._jug_ref_z: Dict[str, float] = {}
         # Where the spill block is drawn: None = at the faucet outlet, else
-        # the xy of the jug that boiled over.
+        # the xy of the jug that boiled over or tipped over.
         self._spill_xy: Optional[Tuple[float, float]] = None
 
         # Create humans - one for each possible jug
@@ -593,6 +598,7 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
         if CFG.boil_jug_breaks_on_fall:
             self._handle_jug_falls(self._get_state())
         state = self._get_state()
+        self._handle_tipped_jugs(state)
         self._handle_faucet_logic(state)
         self._handle_heating_logic(state)
         self._update_liquid_colors(state)
@@ -600,6 +606,28 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
         self._update_burner_colors(state)
         self._update_human_happiness(state)
         self._update_prev_on_states(state)
+
+    def _jug_is_tipped(self, jug: Object) -> bool:
+        """Whether the jug's body leans past ``jug_tipped_angle``.
+
+        The tilt is read from the body: a jug's state has only its yaw.
+        """
+        _, orn = p.getBasePositionAndOrientation(
+            jug.id, physicsClientId=self._physics_client_id)
+        up_z = p.getMatrixFromQuaternion(orn)[8]
+        return up_z < np.cos(self.jug_tipped_angle)
+
+    def _handle_tipped_jugs(self, state: State) -> None:
+        """Spill the water of each jug that has tipped over.
+
+        A jug in the hand is left out: it can swing in the grasp on a
+        fast carry, and it is upright again when it is put down.
+        """
+        for jug in state.get_objects(self._jug_type):
+            if (state.get(jug, "water_volume") > 0
+                    and state.get(jug, "is_held") <= 0.5
+                    and self._jug_is_tipped(jug)):
+                self._spill_from_jug(jug, state)
 
     def _handle_faucet_logic(self, state: State) -> None:
         """If faucet is on, fill any jug that is properly aligned; otherwise,
@@ -730,7 +758,7 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
                         self._heat_levels[jug_obj.name] = new_heat
                         heated.add(jug_obj.name)
                         if boil_over is not None and new_heat >= boil_over:
-                            self._boil_over(jug_obj, state)
+                            self._spill_from_jug(jug_obj, state)
         if CFG.boil_heat_decay > 0.0:
             for jug_obj in jugs:
                 if jug_obj.name not in heated:
@@ -738,8 +766,9 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
                         0.0,
                         self._heat_of(jug_obj) - CFG.boil_heat_decay)
 
-    def _boil_over(self, jug_obj: Object, state: State) -> None:
-        """Spill at once, at the jug: a boil-over has no grace steps."""
+    def _spill_from_jug(self, jug_obj: Object, state: State) -> None:
+        """Spill at once, at the jug: a jug that boils over or tips over has no
+        grace steps."""
         if self._spill_xy is None:
             self._spill_xy = (state.get(jug_obj, "x"), state.get(jug_obj, "y"))
         old_spill = max(0.0, self._faucet._spilled_level)  # pylint: disable=protected-access
@@ -863,7 +892,7 @@ class PyBulletBoilEnv(PyBulletBoilBaseEnv):
         The side length is 'spilled_size'.
         """
         # Center the spill where the faucet output is, or at the jug that
-        # boiled over.
+        # boiled over or tipped over.
         if self._spill_xy is not None:
             output_x, output_y = self._spill_xy
         else:
