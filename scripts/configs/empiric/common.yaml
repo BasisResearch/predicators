@@ -16,6 +16,10 @@ FLAGS:
   terminate_on_goal_reached: false
   pybullet_ik_validate: false
   pybullet_solver_residual_threshold: 0.0
+  # Check every planned arm path again with samples at most this far apart
+  # (radians), and plan once more if it hits a body. Without this the
+  # hand can pass through a body between two samples of the search.
+  pybullet_birrt_path_check_step: 0.01
   # Rules of the world and the harness that hold for every arm, so that
   # no arm is judged or limited differently from another: no agent
   # controls the joints itself (only its skills move the robot), a raw
