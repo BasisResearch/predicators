@@ -44,7 +44,7 @@ There is no added model-error allowance and no between-segment term; both were m
    A draw picks a basin by weight and samples its factor, so it never pairs one basin's value of a parameter with another basin's value of the next.
 
 The fit's consistency loop drops explainable segments that disagree; under the posterior view they are pooled (`code_sim_learning_rollout_consistency_factor = 0`), and their disagreement raises the estimated noise level.
-A segment is unexplainable when its own best replay over the parameter grid leaves a root-mean-square standardized error above `code_sim_learning_rollout_trim_rms_factor` (2); it stays excluded and is reported as evidence of a missing mechanism.
+A segment is unexplainable when its own best replay over the points the fit tries (the starting values and the whole-range design; the one-at-a-time grid too where the fit runs it) leaves a root-mean-square standardized error above `code_sim_learning_rollout_trim_rms_factor` (2); it stays excluded and is reported as evidence of a missing mechanism.
 The belief rides on `SysIdOutcome.belief`, and the MAP becomes the applied point.
 
 ## State factor (`observation_belief.py`)

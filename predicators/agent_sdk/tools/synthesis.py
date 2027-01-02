@@ -43,13 +43,21 @@ def _format_parameter_belief(belief: Any) -> List[str]:
 
 def _trim_search() -> str:
     """The parameter sets the trimming sweep tried, for its messages."""
-    # pylint: disable-next=import-outside-toplevel
+    # pylint: disable=import-outside-toplevel
+    from predicators.code_sim_learning.config import SysIdConfig
+    from predicators.code_sim_learning.orchestrator import search_replaces_grid
+    from predicators.code_sim_learning.parameter_belief import BeliefConfig
     from predicators.settings import CFG
+
+    # pylint: enable=import-outside-toplevel
+    points = int(CFG.code_sim_learning_rollout_global_design_points)
+    spread = f"{points} points spread over all the ranges together"
+    if search_replaces_grid(SysIdConfig.from_cfg(), BeliefConfig.from_cfg()):
+        return f"the starting values and {spread}"
     tried = ("the starting values and one-at-a-time sweeps across each "
              "declared range")
-    points = int(CFG.code_sim_learning_rollout_global_design_points)
     if CFG.code_sim_learning_prior_spans_bounds and points > 0:
-        tried += f", and {points} points spread over all the ranges together"
+        tried += f", and {spread}"
     return tried
 
 

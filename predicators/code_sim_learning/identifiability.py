@@ -473,6 +473,29 @@ def physics_sigma_points(applied: Dict[str, float],
     return points
 
 
+def bound_report(
+    result: FitResult,
+    param_specs: Sequence[ParamSpec],
+) -> Dict[str, Dict[str, Any]]:
+    """The report of a fit whose parameters a joint belief describes.
+
+    The belief gives each parameter's width and draws, so this report
+    holds no width and no contraction verdict. It names only the
+    parameters whose point estimate sits on an end of its box
+    (:attr:`Verdict.AT_BOUND` with its ``bound_edge``), which
+    :func:`bound_hits` reads. It replays nothing.
+    """
+    at_bound = _params_at_bound(result, param_specs,
+                                _result_scales(result, param_specs))
+    return {
+        name: {
+            "verdict": Verdict.AT_BOUND,
+            "bound_edge": edge
+        }
+        for name, edge in at_bound.items()
+    }
+
+
 def _params_at_bound(
     result: FitResult,
     param_specs: Optional[Sequence[ParamSpec]],

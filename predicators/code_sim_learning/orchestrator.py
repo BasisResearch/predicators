@@ -33,7 +33,7 @@ from predicators.code_sim_learning.evidence import LaplaceEvidence, \
     laplace_log_evidence
 from predicators.code_sim_learning.fit_space import FitResult, ParamSpec, \
     prior_widths, scalar_to_fit_space
-from predicators.code_sim_learning.identifiability import \
+from predicators.code_sim_learning.identifiability import bound_report, \
     identifiability_report, select_trustworthy_params
 from predicators.code_sim_learning.inference_result import \
     LegacyInferenceResult
@@ -360,6 +360,23 @@ def run_rollout_sysid(
         replay_drift=replay_drift)
 
 
+def search_replaces_grid(config: SysIdConfig,
+                         belief_config: Optional[BeliefConfig]) -> bool:
+    """Whether a fit runs without the one-at-a-time grid and the verdicts.
+
+    True for a fit that searches the whole box (the starting values are
+    guesses) and gives its parameters to a joint belief. The whole-box
+    design then places the fit in the right basin and is what the
+    trimming tries, and the belief gives each parameter's width. So the
+    grid sweep over one parameter at a time and the identifiability
+    report have no reader. On six saved fits, one per domain, the fit
+    without them found the same point estimate (2026-12-28).
+    """
+    return (belief_config is not None and belief_config.num_draws > 0
+            and config.anchors_are_guesses and config.global_design_points > 0
+            and config.global_starts > 0)
+
+
 def _log_data_health(report: Dict[str, Dict[str, Any]],
                      physical_specs: Sequence[ParamSpec]) -> None:
     """Warn when candidate fits disagree far beyond the posterior width.
@@ -417,6 +434,9 @@ def _compute_fit(
     the explainability verdicts in ``rms_cache`` too.
     """
     fit_t0 = time.monotonic()
+    belief_only = search_replaces_grid(config, belief_config)
+    if belief_only:
+        config = replace(config, grid_seed_points=0)
     physical_names = [s.name for s in physical_specs]
     init_params = {
         s.name: s.init_value
@@ -483,17 +503,23 @@ def _compute_fit(
                                    latent_init, scaling)
 
     all_specs = list(physical_specs) + list(rule_specs)
-    report = identifiability_report(
-        result,
-        rollout_sse_fn,
-        all_specs,
-        num_explainable=len(survivors),
-        min_posterior_width=(config.min_posterior_width),
-        belief_interval=config.interval_belief,
-        # The prior centres: the registry anchor where one is known,
-        # else the declared init (what the fit's prior was centred on).
-        anchors={s.name: anchors.get(s.name, s.init_value)
-                 for s in all_specs})
+    if belief_only:
+        report = bound_report(result, all_specs)
+    else:
+        report = identifiability_report(
+            result,
+            rollout_sse_fn,
+            all_specs,
+            num_explainable=len(survivors),
+            min_posterior_width=(config.min_posterior_width),
+            belief_interval=config.interval_belief,
+            # The prior centres: the registry anchor where one is known,
+            # else the declared init (what the fit's prior was centred
+            # on).
+            anchors={
+                s.name: anchors.get(s.name, s.init_value)
+                for s in all_specs
+            })
     evidence: Optional[LaplaceEvidence] = None
     if config.fit_evidence:
         evidence = laplace_log_evidence(
